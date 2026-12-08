@@ -4,7 +4,7 @@ services:
     container_name: opspilot-mysql
     restart: unless-stopped
     ports:
-      - "3306:3306"
+      - "${OPSPILOT_MYSQL_PORT:-13306}:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${OPSPILOT_MYSQL_PASSWORD:-opspilot_mysql_dev}
       TZ: Asia/Shanghai
@@ -30,7 +30,7 @@ services:
     container_name: opspilot-postgres
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "${OPSPILOT_PG_PORT:-15432}:5432"
     environment:
       POSTGRES_DB: ${OPSPILOT_PG_DB:-opspilot_rag}
       POSTGRES_USER: ${OPSPILOT_PG_USER:-opspilot}
@@ -52,7 +52,7 @@ services:
     container_name: opspilot-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "${OPSPILOT_REDIS_PORT:-16379}:6379"
     command:
       - redis-server
       - --requirepass
@@ -60,7 +60,7 @@ services:
       - --maxmemory
       - 256mb
       - --maxmemory-policy
-      - allkeys-lru
+      - volatile-lru
       - --slowlog-log-slower-than
       - "10000"
       - --slowlog-max-len

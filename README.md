@@ -4,7 +4,7 @@
 
 ## 模块结构（严格单向依赖）
 
-- `opspilot-common`：统一枚举（含合法状态跃迁矩阵）、错误码、`Result`、`TraceContext(TTL)` 与六边形 SPI 端口
+- `opspilot-common`：统一枚举（含合法状态跃迁矩阵）、错误码、`Result`、`TraceContext(TTL)`，预留六边形 SPI 端口（Phase 1 补齐）
 - `opspilot-alert`：告警风暴收敛、工单领域模型、MySQL CAS 状态机、工单查询布隆防穿透
 - `opspilot-rag`：SOP 文档 PG 事务入库、Java 中文运维分词与 `pgvector` + `tsvector` RRF 混合检索
 - `opspilot-gov`：Redis+Lua 优先级预留+老化防饥饿限流、三态熔断器、RocketMQ 延时消息封装

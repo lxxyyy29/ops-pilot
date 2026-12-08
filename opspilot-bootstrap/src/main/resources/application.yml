@@ -6,7 +6,7 @@ spring:
     name: ops-pilot
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://${OPSPILOT_MYSQL_HOST:127.0.0.1}:${OPSPILOT_MYSQL_PORT:3306}/opspilot?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    url: jdbc:mysql://${OPSPILOT_MYSQL_HOST:127.0.0.1}:${OPSPILOT_MYSQL_PORT:13306}/opspilot?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
     username: ${OPSPILOT_MYSQL_USER:root}
     password: ${OPSPILOT_MYSQL_PASSWORD:opspilot_mysql_dev}
     hikari:
@@ -17,7 +17,7 @@ spring:
   data:
     redis:
       host: ${OPSPILOT_REDIS_HOST:127.0.0.1}
-      port: ${OPSPILOT_REDIS_PORT:6379}
+      port: ${OPSPILOT_REDIS_PORT:16379}
       password: ${OPSPILOT_REDIS_PASSWORD:opspilot_redis_dev}
 
 opspilot:
@@ -29,12 +29,12 @@ opspilot:
     read-timeout-ms: 30000
   rag:
     pg:
-      url: jdbc:postgresql://${OPSPILOT_PG_HOST:127.0.0.1}:${OPSPILOT_PG_PORT:5432}/${OPSPILOT_PG_DB:opspilot_rag}
+      url: jdbc:postgresql://${OPSPILOT_PG_HOST:127.0.0.1}:${OPSPILOT_PG_PORT:15432}/${OPSPILOT_PG_DB:opspilot_rag}
       username: ${OPSPILOT_PG_USER:opspilot}
       password: ${OPSPILOT_PG_PASSWORD:opspilot_pg_dev}
   simulator:
     db:
-      url: jdbc:mysql://${OPSPILOT_MYSQL_HOST:127.0.0.1}:${OPSPILOT_MYSQL_PORT:3306}/opspilot_sim?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      url: jdbc:mysql://${OPSPILOT_MYSQL_HOST:127.0.0.1}:${OPSPILOT_MYSQL_PORT:13306}/opspilot_sim?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       username: ${OPSPILOT_MYSQL_USER:root}
       password: ${OPSPILOT_MYSQL_PASSWORD:opspilot_mysql_dev}
       max-pool-size: 5
