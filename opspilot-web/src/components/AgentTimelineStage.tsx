@@ -1,0 +1,290 @@
+import {
+  Bot,
+  CheckCircle2,
+  ClipboardCheck,
+  FileSearch,
+  Lock,
+  Radio,
+  ShieldAlert,
+  Terminal,
+  WifiOff,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { EvidenceEntry, HitlPendingAction, OpsTicket, OpsTicketEvent } from '../types/opspilot';
+
+interface AgentTimelineStageProps {
+  ticket: OpsTicket | null;
+  events: OpsTicketEvent[];
+  hitlAction: HitlPendingAction | null;
+  replaying: boolean;
+  onSimulateDisconnectReplay: () => void;
+  onHitlDecision: (ticketId: number, decision: 'APPROVE' | 'REJECT') => void;
+}
+
+const PIPELINE_STEPS = ['PENDING', 'INVESTIGATING', 'PENDING_APPROVAL', 'VERIFYING', 'RESOLVED'] as const;
+
+function parseJsonSafe(raw: string): Record<string, unknown> {
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return { raw };
+  }
+}
+
+export function AgentTimelineStage({
+  ticket,
+  events,
+  hitlAction,
+  replaying,
+  onSimulateDisconnectReplay,
+  onHitlDecision,
+}: AgentTimelineStageProps) {
+  const [activeTab, setActiveTab] = useState<'stream' | 'evidence' | 'rca'>('stream');
+
+  const evidenceList = useMemo<EvidenceEntry[]>(() => {
+    if (!ticket?.evidenceSnapshot) return [];
+    try {
+      const parsed = JSON.parse(ticket.evidenceSnapshot) as EvidenceEntry[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }, [ticket?.evidenceSnapshot]);
+
+  if (!ticket) {
+    return (
+      <section className="card panel" style={{ alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>
+        请在左侧选择一张工单，或点击「发起 P0 智能排障」观看实时多智能体排障流。
+      </section>
+    );
+  }
+
+  const currentIdx = PIPELINE_STEPS.indexOf(ticket.status as (typeof PIPELINE_STEPS)[number]);
+  const lastEventId = events.length > 0 ? events[events.length - 1].id : 0;
+
+  return (
+    <section className="card panel">
+      <div className="panel-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className="panel-title">
+            <Terminal size={15} color="#22d3ee" />
+            <span className="mono">{ticket.ticketNo}</span>
+          </span>
+          <span className={`badge badge-${ticket.severity.toLowerCase()}`}>{ticket.severity}</span>
+          <span className="badge badge-domain">{ticket.serviceName}</span>
+          {ticket.traceId && (
+            <span className="infra-pill">
+              traceId=<span style={{ color: '#22d3ee' }}>{ticket.traceId}</span>
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="infra-pill">
+            <Radio size={11} color="#10b981" /> Last-Event-ID: {lastEventId}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-cyan"
+            disabled={replaying || events.length < 2}
+            onClick={onSimulateDisconnectReplay}
+            title="清空后半段事件并携 Last-Event-ID 断线重连补发"
+          >
+            <WifiOff size={12} /> {replaying ? '正在补发...' : '模拟断线重连回放'}
+          </button>
+        </div>
+      </div>
+
+      <div className="stepper-bar">
+        <div className="stepper-track scroller">
+          {PIPELINE_STEPS.map((step, index) => {
+            const isDone =
+              ticket.status === 'RESOLVED' ||
+              (currentIdx > -1 && index < currentIdx) ||
+              (ticket.status === 'EXECUTING' && index <= 2);
+            const isCurrent = ticket.status === step || (ticket.status === 'EXECUTING' && step === 'PENDING_APPROVAL');
+            return (
+              <div key={step} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className={`step-node ${isCurrent ? 'current' : isDone ? 'done' : ''}`}>
+                  <span className={`dot ${isCurrent ? 'dot-cyan pulse' : isDone ? 'dot-green' : ''}`} />
+                  {step}
+                </span>
+                {index < PIPELINE_STEPS.length - 1 && <span className="step-connector" />}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="tabs-bar">
+        <div className="tabs-list" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'stream'}
+            className={`tab-btn ${activeTab === 'stream' ? 'active' : ''}`}
+            onClick={() => setActiveTab('stream')}
+          >
+            <Bot size={14} /> SSE 排障实时流 ({events.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'evidence'}
+            className={`tab-btn ${activeTab === 'evidence' ? 'active' : ''}`}
+            onClick={() => setActiveTab('evidence')}
+          >
+            <FileSearch size={14} /> 确定性证据台账 ({evidenceList.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'rca'}
+            className={`tab-btn ${activeTab === 'rca' ? 'active' : ''}`}
+            onClick={() => setActiveTab('rca')}
+          >
+            <ClipboardCheck size={14} /> 根因结论 (RCA)
+          </button>
+        </div>
+
+        <span className="mono" style={{ fontSize: 11, color: '#64748b' }}>
+          CAS v{ticket.version} · active_fp={ticket.activeFingerprint ? 'LOCKED' : 'NULL(已释放)'}
+        </span>
+      </div>
+
+      <div className="stream-body scroller">
+        {hitlAction && hitlAction.status === 'WAITING' && (
+          <div className="event-card ev-hitl_card">
+            <div className="event-head">
+              <div className="event-meta">
+                <ShieldAlert size={15} color="#f59e0b" />
+                <span style={{ color: '#fde68a', fontWeight: 700 }}>HITL 零信任高危修复审批闸门</span>
+                <span className="badge badge-approval">{hitlAction.riskLevel}</span>
+                <span className="event-id-pill">actionId: {hitlAction.actionId}</span>
+              </div>
+              <span className="mono" style={{ fontSize: 11, color: '#fcd34d' }}>
+                <Lock size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
+                参数已固化于 MySQL，前端不可篡改
+              </span>
+            </div>
+            <pre className="code-block">
+              {JSON.stringify({ toolName: hitlAction.toolName, lockedParams: hitlAction.lockedParams }, null, 2)}
+            </pre>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 11.5, color: '#cbd5e1' }}>
+                审批通过后将先双表短事务 CAS（action ➔ ticket），事务提交后再按纵深白名单执行修复并触发 VerifierAgent 复查。
+              </span>
+              <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => onHitlDecision(ticket.id, 'REJECT')}
+                >
+                  <XCircle size={13} /> 驳回
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  onClick={() => onHitlDecision(ticket.id, 'APPROVE')}
+                >
+                  <CheckCircle2 size={13} /> 批准并验证闭环
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'stream' &&
+          events.map((ev) => {
+            const payload = parseJsonSafe(ev.payloadJson);
+            const evIdTag = typeof payload.evidenceId === 'string' ? payload.evidenceId : null;
+
+            return (
+              <article key={ev.id} className={`event-card ev-${ev.eventType}`}>
+                <div className="event-head">
+                  <div className="event-meta">
+                    <span className="event-id-pill">id:{ev.id}</span>
+                    <span style={{ fontWeight: 650, color: '#e2e8f0' }}>{ev.eventType}</span>
+                    <span style={{ color: '#94a3b8' }}>@{ev.agentName || 'System'}</span>
+                    {evIdTag && <span className="ev-chip">{evIdTag}</span>}
+                  </div>
+                  <span className="mono" style={{ fontSize: 10.5, color: '#64748b' }}>
+                    {new Date(ev.createTime).toLocaleTimeString('zh-CN', { hour12: false })}
+                  </span>
+                </div>
+
+                {ev.eventType === 'thought' && (
+                  <div style={{ color: '#ddd6fe', fontSize: 12.5 }}>{String(payload.thought ?? '')}</div>
+                )}
+
+                {ev.eventType === 'rca_report' && (
+                  <div className="rca-markdown">{String(payload.summary ?? '')}</div>
+                )}
+
+                {ev.eventType === 'state_change' && (
+                  <div className="mono" style={{ fontSize: 12, color: '#cbd5e1' }}>
+                    {String(payload.from ?? 'NEW')} ➔ <strong style={{ color: '#22d3ee' }}>{String(payload.to)}</strong>
+                    {payload.reason ? `  // ${String(payload.reason)}` : ''}
+                  </div>
+                )}
+
+                {ev.eventType === 'tool_call' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                    <Wrench size={13} color="#3b82f6" />
+                    <span className="mono" style={{ color: '#93c5fd' }}>
+                      {String(payload.toolName)}({String(payload.arguments ?? '{}')})
+                    </span>
+                  </div>
+                )}
+
+                {(ev.eventType === 'tool_result' ||
+                  ev.eventType === 'hitl_card' ||
+                  ev.eventType === 'verify_result' ||
+                  ev.eventType === 'error' ||
+                  ev.eventType === 'done') && (
+                  <pre className="code-block">{JSON.stringify(payload, null, 2)}</pre>
+                )}
+              </article>
+            );
+          })}
+
+        {activeTab === 'evidence' &&
+          (evidenceList.length === 0 ? (
+            <div style={{ color: '#64748b', padding: 20 }}>暂无已入账证据，待只读探针工具返回后自动记录。</div>
+          ) : (
+            evidenceList.map((entry) => (
+              <article key={entry.evidenceId} className="event-card ev-tool_result">
+                <div className="event-head">
+                  <div className="event-meta">
+                    <span className="ev-chip">{entry.evidenceId}</span>
+                    <span style={{ fontWeight: 650 }}>{entry.toolName}</span>
+                    <span style={{ color: '#64748b' }}>args={entry.argumentsJson}</span>
+                  </div>
+                  <span className="mono" style={{ fontSize: 11, color: '#64748b' }}>
+                    {new Date(entry.collectedAt).toLocaleTimeString('zh-CN', { hour12: false })}
+                  </span>
+                </div>
+                <pre className="code-block">{JSON.stringify(entry.result, null, 2)}</pre>
+              </article>
+            ))
+          ))}
+
+        {activeTab === 'rca' && (
+          <article className="event-card ev-rca_report">
+            <div className="event-head">
+              <span className="panel-title">
+                <ClipboardCheck size={15} color="#10b981" /> 结构化根因分析报告
+              </span>
+              <span className="badge badge-resolved">模式: {ticket.diagnosisMode}</span>
+            </div>
+            <div className="rca-markdown">
+              {ticket.rcaSummary || '排障进行中，待 EvidenceLedger 收集完毕后生成带 [EV-x] 引用的根因报告。'}
+            </div>
+          </article>
+        )}
+      </div>
+    </section>
+  );
+}

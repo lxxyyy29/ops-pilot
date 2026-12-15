@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/api/opspilotapi.ts","./src/components/agenttimelinestage.tsx","./src/components/chaoslabview.tsx","./src/components/resilienceview.tsx","./src/components/telemetrystrip.tsx","./src/components/ticketqueuepanel.tsx","./src/components/topbar.tsx","./src/demo/demoengine.ts","./src/types/opspilot.ts"],"version":"5.6.3"}

@@ -1,0 +1,113 @@
+export type FaultDomain = 'DB' | 'REDIS' | 'MQ' | 'APP' | 'UNKNOWN';
+export type Severity = 'P0' | 'P1' | 'P2';
+export type TicketStatus =
+  | 'PENDING'
+  | 'INVESTIGATING'
+  | 'PENDING_APPROVAL'
+  | 'EXECUTING'
+  | 'VERIFYING'
+  | 'RESOLVED'
+  | 'DEGRADED_DONE'
+  | 'REJECTED'
+  | 'TIMEOUT_CLOSED'
+  | 'FAILED'
+  | 'EXEC_FAILED'
+  | 'MANUAL_REQUIRED';
+
+export interface OpsTicket {
+  id: number;
+  ticketNo: string;
+  serviceName: string;
+  alertFingerprint: string;
+  activeFingerprint: string | null;
+  faultDomain: FaultDomain;
+  severity: Severity;
+  status: TicketStatus;
+  diagnosisMode: 'AI' | 'RULE_DEGRADED';
+  alertCount: number;
+  lastFiredAt: string;
+  alertPayload: string;
+  rcaSummary: string | null;
+  evidenceSnapshot: string | null;
+  ownerNode: string | null;
+  version: number;
+  createTime: string;
+  traceId?: string;
+}
+
+export interface OpsTicketEvent {
+  id: number;
+  ticketId: number;
+  eventType:
+    | 'state_change'
+    | 'rag_hit'
+    | 'tool_call'
+    | 'tool_result'
+    | 'thought'
+    | 'rca_report'
+    | 'hitl_card'
+    | 'verify_result'
+    | 'error'
+    | 'done';
+  agentName: string;
+  payloadJson: string;
+  createTime: string;
+}
+
+export interface EvidenceEntry {
+  evidenceId: string;
+  toolName: string;
+  argumentsJson: string;
+  result: unknown;
+  collectedAt: string;
+}
+
+export interface PoolMetrics {
+  poolName: string;
+  activeConnections: number;
+  idleConnections: number;
+  totalConnections: number;
+  threadsAwaitingConnection: number;
+  maxPoolSize: number;
+}
+
+export interface ThreadPoolMetrics {
+  poolName: string;
+  activeCount: number;
+  poolSize: number;
+  maxPoolSize: number;
+  queueSize: number;
+  queueCapacity: number;
+  rejectedCount: number;
+}
+
+export interface SimulatorStatus {
+  simulator: {
+    dbFaultActive: boolean;
+    appNpeEnabled: boolean;
+    appPoolSaturated: boolean;
+    degradeSwitches: Record<string, boolean>;
+    appRejectedCount: number;
+    bufferedErrorLogs: number;
+  };
+  dbPool: PoolMetrics;
+  appThreadPool: ThreadPoolMetrics;
+  activeSlowSqlCount: number;
+}
+
+export interface CacheStats {
+  bloomBlockedCount: number;
+  nullCacheHitCount: number;
+  cacheHitCount: number;
+  dbFallbackCount: number;
+}
+
+export interface HitlPendingAction {
+  actionId: string;
+  ticketId: number;
+  toolName: string;
+  lockedParams: Record<string, unknown>;
+  riskLevel: 'HIGH' | 'CRITICAL';
+  status: 'WAITING' | 'APPROVED' | 'REJECTED' | 'EXECUTED';
+  expireSeconds: number;
+}
