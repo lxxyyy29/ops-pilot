@@ -1,6 +1,10 @@
 package com.opspilot.alert.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.opspilot.alert.cache.TicketQueryCacheService;
+import com.opspilot.alert.dedup.AlertStormAggregator;
+import com.opspilot.alert.dedup.AlertStormAggregator.DecisionType;
+import com.opspilot.alert.dedup.AlertStormAggregator.StormDecision;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.mapper.OpsTicketMapper;
 import com.opspilot.common.enums.DiagnosisMode;
@@ -26,24 +30,31 @@ import java.util.UUID;
 
 /**
  * 工单领域与 CAS 状态机唯一入口：
- * 1. 建单并发防重：依赖 MySQL uk_active_fingerprint 条件唯一键，冲突即原子累加 alert_count
+ * 1. 写路径防重三层防线：Redis Lua 活跃指纹收敛 -> 瞬时建单短锁 -> MySQL uk_active_fingerprint 条件唯一键兜底
  * 2. 状态跃迁双保险：代码枚举合法矩阵强校验 + MySQL WHERE status = fromStatus 原子 CAS 更新
- * 3. 终态释放：进入任意终态自动同步置 active_fingerprint = NULL，允许未来同指纹重建新单
+ * 3. 终态释放：进入任意终态自动同步置 active_fingerprint = NULL、显式 DEL Redis 活跃键、失效详情缓存并释放 SSE
  */
 @Service
 public class TicketStateMachineService {
 
     private static final Logger log = LoggerFactory.getLogger(TicketStateMachineService.class);
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+    private static final int MAX_LOCK_WAIT_ATTEMPTS = 30;
 
     private final OpsTicketMapper opsTicketMapper;
     private final TicketEventPublisher eventPublisher;
+    private final AlertStormAggregator stormAggregator;
+    private final TicketQueryCacheService queryCacheService;
 
     public TicketStateMachineService(
             OpsTicketMapper opsTicketMapper,
-            @Autowired(required = false) TicketEventPublisher eventPublisher) {
+            @Autowired(required = false) TicketEventPublisher eventPublisher,
+            @Autowired(required = false) AlertStormAggregator stormAggregator,
+            @Autowired(required = false) TicketQueryCacheService queryCacheService) {
         this.opsTicketMapper = opsTicketMapper;
         this.eventPublisher = eventPublisher;
+        this.stormAggregator = stormAggregator;
+        this.queryCacheService = queryCacheService;
     }
 
     public record CreateTicketResult(OpsTicket ticket, boolean deduplicated) {
@@ -72,7 +83,7 @@ public class TicketStateMachineService {
     }
 
     /**
-     * 创建工单或收敛至已有活跃工单（数据库条件唯一键 uk_active_fingerprint 兜底强一致）
+     * 创建工单或收敛至已有活跃工单（Redis Lua 前置收敛 + MySQL uk_active_fingerprint 兜底强一致）
      */
     public CreateTicketResult createOrConvergeTicket(
             String serviceName,
@@ -80,39 +91,47 @@ public class TicketStateMachineService {
             FaultDomain faultDomain,
             Severity severity,
             String alertPayloadJson) {
-        OpsTicket ticket = new OpsTicket();
-        ticket.setTicketNo(generateTicketNo());
-        ticket.setServiceName(serviceName);
-        ticket.setAlertFingerprint(alertFingerprint);
-        ticket.setActiveFingerprint(alertFingerprint);
-        ticket.setFaultDomain(faultDomain != null ? faultDomain.name() : FaultDomain.UNKNOWN.name());
-        ticket.setSeverity(severity != null ? severity.name() : Severity.P1.name());
-        ticket.setStatus(TicketStatus.PENDING.name());
-        ticket.setDiagnosisMode(DiagnosisMode.AI.name());
-        ticket.setAlertCount(1);
-        ticket.setLastFiredAt(LocalDateTime.now());
-        ticket.setAlertPayload(alertPayloadJson != null ? alertPayloadJson : "{}");
-        ticket.setReinvestigateCount(0);
-        ticket.setVersion(0);
-
-        try {
-            opsTicketMapper.insert(ticket);
-            log.info("新建工单成功: ticketId={}, ticketNo={}, fingerprint={}",
-                    ticket.getId(), ticket.getTicketNo(), alertFingerprint);
-            publishStateChange(ticket.getId(), null, TicketStatus.PENDING, "收到告警并建单");
-            return new CreateTicketResult(opsTicketMapper.selectById(ticket.getId()), false);
-        } catch (DuplicateKeyException ex) {
-            // 并发窗口下已被其他线程建出活跃工单：原子累加收敛次数并返回已有工单
-            opsTicketMapper.incrementAlertCountByActiveFingerprint(alertFingerprint);
-            OpsTicket existing = opsTicketMapper.selectByActiveFingerprint(alertFingerprint);
-            if (existing == null) {
-                throw new BizException(ErrorCode.STATE_CONCURRENT_CONFLICT,
-                        "活跃工单在收敛瞬间已进入终态，请重试建单");
-            }
-            log.info("告警命中活跃工单并收敛: ticketId={}, ticketNo={}, alertCount={}",
-                    existing.getId(), existing.getTicketNo(), existing.getAlertCount());
-            return new CreateTicketResult(existing, true);
+        if (stormAggregator == null) {
+            return insertOrConvergeInDatabase(serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
         }
+
+        for (int attempt = 0; attempt < MAX_LOCK_WAIT_ATTEMPTS; attempt++) {
+            StormDecision decision = stormAggregator.checkOrAcquireCreateLock(alertFingerprint);
+
+            if (decision.type() == DecisionType.HIT_ACTIVE && decision.activeTicketId() != null) {
+                int updated = opsTicketMapper.incrementAlertCountById(decision.activeTicketId());
+                if (updated > 0) {
+                    OpsTicket active = opsTicketMapper.selectById(decision.activeTicketId());
+                    if (active != null) {
+                        evictCache(active.getTicketNo());
+                        return new CreateTicketResult(active, true);
+                    }
+                }
+                // 极端竞态：DB 已先进入终态而 Redis 键尚未删净，清掉陈旧键后重试建新单
+                stormAggregator.releaseActiveFingerprint(alertFingerprint);
+                continue;
+            }
+
+            if (decision.type() == DecisionType.ACQUIRED_CREATE_LOCK) {
+                try {
+                    return insertOrConvergeInDatabase(
+                            serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+                } finally {
+                    stormAggregator.releaseCreateLock(alertFingerprint, decision.lockToken());
+                }
+            }
+
+            // BUSY_RETRY：另一线程正在毫秒级建单，短暂退避后立即命中 HIT_ACTIVE
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        // 自旋超时兜底：直接交由 MySQL uk_active_fingerprint 强一致仲裁
+        return insertOrConvergeInDatabase(serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
     }
 
     /**
@@ -150,6 +169,14 @@ public class TicketStateMachineService {
                             + ", expected=" + expectedFrom + ", target=" + targetTo);
         }
 
+        OpsTicket updated = opsTicketMapper.selectById(ticketId);
+        if (updated != null) {
+            evictCache(updated.getTicketNo());
+            if (releaseActiveFingerprint && stormAggregator != null) {
+                stormAggregator.releaseActiveFingerprint(updated.getAlertFingerprint());
+            }
+        }
+
         log.info("工单状态跃迁成功: ticketId={}, {} -> {}, releaseFingerprint={}",
                 ticketId, expectedFrom, targetTo, releaseActiveFingerprint);
 
@@ -157,7 +184,7 @@ public class TicketStateMachineService {
         if (releaseActiveFingerprint && eventPublisher != null) {
             eventPublisher.complete(ticketId);
         }
-        return opsTicketMapper.selectById(ticketId);
+        return updated;
     }
 
     public OpsTicket getById(Long ticketId) {
@@ -185,6 +212,62 @@ public class TicketStateMachineService {
                 .orderByDesc(OpsTicket::getId)
                 .last("LIMIT " + safeLimit);
         return opsTicketMapper.selectList(wrapper);
+    }
+
+    private CreateTicketResult insertOrConvergeInDatabase(
+            String serviceName,
+            String alertFingerprint,
+            FaultDomain faultDomain,
+            Severity severity,
+            String alertPayloadJson) {
+        OpsTicket ticket = new OpsTicket();
+        ticket.setTicketNo(generateTicketNo());
+        ticket.setServiceName(serviceName);
+        ticket.setAlertFingerprint(alertFingerprint);
+        ticket.setActiveFingerprint(alertFingerprint);
+        ticket.setFaultDomain(faultDomain != null ? faultDomain.name() : FaultDomain.UNKNOWN.name());
+        ticket.setSeverity(severity != null ? severity.name() : Severity.P1.name());
+        ticket.setStatus(TicketStatus.PENDING.name());
+        ticket.setDiagnosisMode(DiagnosisMode.AI.name());
+        ticket.setAlertCount(1);
+        ticket.setLastFiredAt(LocalDateTime.now());
+        ticket.setAlertPayload(alertPayloadJson != null ? alertPayloadJson : "{}");
+        ticket.setReinvestigateCount(0);
+        ticket.setVersion(0);
+
+        try {
+            opsTicketMapper.insert(ticket);
+            if (stormAggregator != null) {
+                stormAggregator.bindActiveFingerprint(alertFingerprint, ticket.getId());
+            }
+            if (queryCacheService != null) {
+                queryCacheService.registerTicketNo(ticket.getTicketNo());
+            }
+            log.info("新建工单成功: ticketId={}, ticketNo={}, fingerprint={}",
+                    ticket.getId(), ticket.getTicketNo(), alertFingerprint);
+            publishStateChange(ticket.getId(), null, TicketStatus.PENDING, "收到告警并建单");
+            return new CreateTicketResult(opsTicketMapper.selectById(ticket.getId()), false);
+        } catch (DuplicateKeyException ex) {
+            opsTicketMapper.incrementAlertCountByActiveFingerprint(alertFingerprint);
+            OpsTicket existing = opsTicketMapper.selectByActiveFingerprint(alertFingerprint);
+            if (existing == null) {
+                throw new BizException(ErrorCode.STATE_CONCURRENT_CONFLICT,
+                        "活跃工单在收敛瞬间已进入终态，请重试建单");
+            }
+            if (stormAggregator != null) {
+                stormAggregator.bindActiveFingerprint(alertFingerprint, existing.getId());
+            }
+            evictCache(existing.getTicketNo());
+            log.info("告警命中 MySQL 条件唯一键并收敛: ticketId={}, ticketNo={}, alertCount={}",
+                    existing.getId(), existing.getTicketNo(), existing.getAlertCount());
+            return new CreateTicketResult(existing, true);
+        }
+    }
+
+    private void evictCache(String ticketNo) {
+        if (queryCacheService != null) {
+            queryCacheService.evictCache(ticketNo);
+        }
     }
 
     private void publishStateChange(Long ticketId, TicketStatus from, TicketStatus to, String reason) {

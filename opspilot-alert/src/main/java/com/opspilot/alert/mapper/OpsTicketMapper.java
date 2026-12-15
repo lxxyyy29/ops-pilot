@@ -29,6 +29,16 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
 
     @Update("""
             UPDATE ops_ticket
+            SET alert_count = alert_count + 1,
+                last_fired_at = NOW(3),
+                update_time = NOW(3)
+            WHERE id = #{ticketId}
+              AND active_fingerprint IS NOT NULL
+            """)
+    int incrementAlertCountById(@Param("ticketId") Long ticketId);
+
+    @Update("""
+            UPDATE ops_ticket
             SET status = #{toStatus},
                 active_fingerprint = CASE WHEN #{releaseActiveFingerprint} THEN NULL ELSE active_fingerprint END,
                 fault_domain = COALESCE(#{faultDomain}, fault_domain),

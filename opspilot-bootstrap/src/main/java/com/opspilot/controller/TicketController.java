@@ -1,5 +1,7 @@
 package com.opspilot.controller;
 
+import com.opspilot.alert.cache.TicketQueryCacheService;
+import com.opspilot.alert.cache.TicketQueryCacheService.CacheStats;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.entity.OpsTicketEvent;
 import com.opspilot.alert.service.TicketStateMachineService;
@@ -17,19 +19,22 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.List;
 
 /**
- * 工单查询与 SSE 实时排障流接口（支撑 Last-Event-ID 断线回放）
+ * 工单查询与 SSE 实时排障流接口（读路径走 Redisson 布隆 + 空值缓存 + RLock 防穿透；流式接口支持 Last-Event-ID 回放）
  */
 @RestController
 @RequestMapping("/api/tickets")
 public class TicketController {
 
     private final TicketStateMachineService ticketService;
+    private final TicketQueryCacheService ticketQueryCacheService;
     private final SseTicketEventPublisher ssePublisher;
 
     public TicketController(
             TicketStateMachineService ticketService,
+            TicketQueryCacheService ticketQueryCacheService,
             SseTicketEventPublisher ssePublisher) {
         this.ticketService = ticketService;
+        this.ticketQueryCacheService = ticketQueryCacheService;
         this.ssePublisher = ssePublisher;
     }
 
@@ -42,9 +47,14 @@ public class TicketController {
         return Result.ok(ticketService.listTickets(status, faultDomain, severity, limit));
     }
 
+    @GetMapping("/cache/stats")
+    public Result<CacheStats> cacheStats() {
+        return Result.ok(ticketQueryCacheService.getStats());
+    }
+
     @GetMapping("/{ticketNo}")
     public Result<OpsTicket> getTicket(@PathVariable String ticketNo) {
-        return Result.ok(ticketService.getByTicketNo(ticketNo));
+        return Result.ok(ticketQueryCacheService.getByTicketNoSafe(ticketNo));
     }
 
     @GetMapping("/{id}/events")
