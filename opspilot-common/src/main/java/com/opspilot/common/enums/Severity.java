@@ -1,26 +1,20 @@
 package com.opspilot.common.enums;
 
 /**
- * 告警严重级别（同时决定 Redis+Lua 限流分级水位与排队权重）
+ * 告警与工单优先级（priorityRank 越小优先级越高，供分级限流与老化排序使用）
  */
 public enum Severity {
-    P0(1, 1.00),
-    P1(2, 0.70),
-    P2(3, 0.40);
+    P0(0),
+    P1(1),
+    P2(2);
 
     private final int priorityRank;
-    private final double capacityRatio;
 
-    Severity(int priorityRank, double capacityRatio) {
+    Severity(int priorityRank) {
         this.priorityRank = priorityRank;
-        this.capacityRatio = capacityRatio;
     }
 
     public int getPriorityRank() {
         return priorityRank;
-    }
-
-    public double getCapacityRatio() {
-        return capacityRatio;
     }
 }
