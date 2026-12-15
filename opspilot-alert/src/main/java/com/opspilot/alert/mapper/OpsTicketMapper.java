@@ -1,0 +1,57 @@
+package com.opspilot.alert.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.opspilot.alert.entity.OpsTicket;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDateTime;
+
+@Mapper
+public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
+
+    @Select("SELECT * FROM ops_ticket WHERE ticket_no = #{ticketNo} LIMIT 1")
+    OpsTicket selectByTicketNo(@Param("ticketNo") String ticketNo);
+
+    @Select("SELECT * FROM ops_ticket WHERE active_fingerprint = #{activeFingerprint} LIMIT 1")
+    OpsTicket selectByActiveFingerprint(@Param("activeFingerprint") String activeFingerprint);
+
+    @Update("""
+            UPDATE ops_ticket
+            SET alert_count = alert_count + 1,
+                last_fired_at = NOW(3),
+                update_time = NOW(3)
+            WHERE active_fingerprint = #{activeFingerprint}
+            """)
+    int incrementAlertCountByActiveFingerprint(@Param("activeFingerprint") String activeFingerprint);
+
+    @Update("""
+            UPDATE ops_ticket
+            SET status = #{toStatus},
+                active_fingerprint = CASE WHEN #{releaseActiveFingerprint} THEN NULL ELSE active_fingerprint END,
+                fault_domain = COALESCE(#{faultDomain}, fault_domain),
+                diagnosis_mode = COALESCE(#{diagnosisMode}, diagnosis_mode),
+                rca_summary = COALESCE(#{rcaSummary}, rca_summary),
+                evidence_snapshot = COALESCE(#{evidenceSnapshot}, evidence_snapshot),
+                owner_node = COALESCE(#{ownerNode}, owner_node),
+                heartbeat_time = COALESCE(#{heartbeatTime}, heartbeat_time),
+                version = version + 1,
+                update_time = NOW(3)
+            WHERE id = #{ticketId}
+              AND status = #{fromStatus}
+            """)
+    int casTransition(
+            @Param("ticketId") Long ticketId,
+            @Param("fromStatus") String fromStatus,
+            @Param("toStatus") String toStatus,
+            @Param("releaseActiveFingerprint") boolean releaseActiveFingerprint,
+            @Param("faultDomain") String faultDomain,
+            @Param("diagnosisMode") String diagnosisMode,
+            @Param("rcaSummary") String rcaSummary,
+            @Param("evidenceSnapshot") String evidenceSnapshot,
+            @Param("ownerNode") String ownerNode,
+            @Param("heartbeatTime") LocalDateTime heartbeatTime
+    );
+}
