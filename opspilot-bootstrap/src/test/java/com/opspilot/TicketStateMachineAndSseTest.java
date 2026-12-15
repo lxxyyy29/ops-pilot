@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 2. 非法跃迁拦截 + 10 并发 CAS 跃迁有且仅有 1 次成功
  * 3. SSE 事件先落 ops_ticket_event 再推送，模拟 Last-Event-ID 断线回放不重不漏且终态自动释放订阅
  */
-@SpringBootTest
+@SpringBootTest(properties = "opspilot.mq.consumers.enabled=false")
 class TicketStateMachineAndSseTest {
 
     @Autowired

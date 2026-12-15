@@ -20,6 +20,12 @@ spring:
       port: ${OPSPILOT_REDIS_PORT:16379}
       password: ${OPSPILOT_REDIS_PASSWORD:opspilot_redis_dev}
 
+rocketmq:
+  name-server: ${OPSPILOT_ROCKETMQ_NAMESRV:127.0.0.1:9876}
+  producer:
+    group: OPSPILOT_ALERT_TX_PRODUCER
+    send-message-timeout: 5000
+
 opspilot:
   llm:
     base-url: ${OPSPILOT_LLM_BASE_URL:https://api.deepseek.com/v1}

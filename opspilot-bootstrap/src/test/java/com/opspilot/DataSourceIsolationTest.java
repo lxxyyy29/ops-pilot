@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *    - 靶场第 6 个请求立即连接超时报错
  *    - 控制面主库与只读探针库毫秒级返回，且探针成功捕获靶场慢 SQL
  */
-@SpringBootTest
+@SpringBootTest(properties = "opspilot.mq.consumers.enabled=false")
 class DataSourceIsolationTest {
 
     @Autowired

@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 1. 100 并发相同告警指纹：Redis Lua + 条件唯一键仅建 1 单且 alert_count == 100，活跃键无 TTL；终态显式 DEL 后可重建新单
  * 2. 100 次恶意随机工单号扫描：Redisson 布隆过滤器零 DB 穿透拦截；20 并发冷读同一真实工单仅 1 次回源 DB（RLock 防击穿）且缓存带 5~10min TTL
  */
-@SpringBootTest
+@SpringBootTest(properties = "opspilot.mq.consumers.enabled=false")
 class AlertStormAndBloomCacheTest {
 
     @Autowired

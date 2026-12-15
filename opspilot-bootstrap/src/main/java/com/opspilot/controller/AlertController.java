@@ -2,9 +2,8 @@ package com.opspilot.controller;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.opspilot.agent.orchestrator.InvestigationOrchestrator;
 import com.opspilot.alert.entity.OpsTicket;
-import com.opspilot.alert.service.TicketStateMachineService;
+import com.opspilot.alert.service.AlertIngestService;
 import com.opspilot.alert.service.TicketStateMachineService.CreateTicketResult;
 import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.enums.Severity;
@@ -21,23 +20,19 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 告警接入入口（Phase 1 最小纵向切片）：
- * POST /api/alerts/ingest -> 条件唯一键建单/收敛 -> 异步拉起多智能体取证排障 -> 返回 SSE 订阅地址
+ * 告警接入入口（Phase 2 升级）：
+ * POST /api/alerts/ingest -> Redis Lua 活跃收敛 -> RocketMQ 事务消息 Half Message 建单 ->
+ * TicketInvestigateConsumer 带崩溃租约消费拉起排障 -> 返回工单与 SSE 订阅地址
  */
 @RestController
 @RequestMapping("/api/alerts")
 public class AlertController {
 
-    private final TicketStateMachineService ticketService;
-    private final InvestigationOrchestrator orchestrator;
+    private final AlertIngestService alertIngestService;
     private final ObjectMapper objectMapper;
 
-    public AlertController(
-            TicketStateMachineService ticketService,
-            InvestigationOrchestrator orchestrator,
-            ObjectMapper objectMapper) {
-        this.ticketService = ticketService;
-        this.orchestrator = orchestrator;
+    public AlertController(AlertIngestService alertIngestService, ObjectMapper objectMapper) {
+        this.alertIngestService = alertIngestService;
         this.objectMapper = objectMapper;
     }
 
@@ -56,22 +51,19 @@ public class AlertController {
         TraceContext.ensureTraceId();
         try {
             String payloadJson = serializePayload(request.payload());
-            CreateTicketResult created = ticketService.createOrConvergeTicket(
+            boolean triggerInvestigateMq = !Boolean.FALSE.equals(request.autoInvestigate());
+
+            CreateTicketResult created = alertIngestService.ingestAlert(
                     request.serviceName(),
                     request.alertFingerprint(),
                     request.faultDomain() != null ? request.faultDomain() : FaultDomain.UNKNOWN,
                     request.severity() != null ? request.severity() : Severity.P1,
-                    payloadJson
+                    payloadJson,
+                    triggerInvestigateMq
             );
 
             OpsTicket ticket = created.ticket();
             TraceContext.bindTicket(ticket.getId(), ticket.getTicketNo());
-
-            boolean shouldInvestigate = !created.deduplicated()
-                    && !Boolean.FALSE.equals(request.autoInvestigate());
-            if (shouldInvestigate) {
-                orchestrator.investigateAsync(ticket.getId());
-            }
 
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("ticketId", ticket.getId());

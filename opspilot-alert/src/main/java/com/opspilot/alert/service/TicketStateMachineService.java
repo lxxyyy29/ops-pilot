@@ -214,14 +214,39 @@ public class TicketStateMachineService {
         return opsTicketMapper.selectList(wrapper);
     }
 
+    /**
+     * 供 RocketMQ 本地事务监听器使用：用预先生成的 ticketNo 落库建单，或冲突收敛至已有活跃工单
+     */
+    public CreateTicketResult createOrConvergeWithPresetTicketNo(
+            String presetTicketNo,
+            String serviceName,
+            String alertFingerprint,
+            FaultDomain faultDomain,
+            Severity severity,
+            String alertPayloadJson) {
+        return insertOrConvergeInDatabase(
+                presetTicketNo, serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+    }
+
     private CreateTicketResult insertOrConvergeInDatabase(
             String serviceName,
             String alertFingerprint,
             FaultDomain faultDomain,
             Severity severity,
             String alertPayloadJson) {
+        return insertOrConvergeInDatabase(
+                generateTicketNo(), serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+    }
+
+    private CreateTicketResult insertOrConvergeInDatabase(
+            String ticketNo,
+            String serviceName,
+            String alertFingerprint,
+            FaultDomain faultDomain,
+            Severity severity,
+            String alertPayloadJson) {
         OpsTicket ticket = new OpsTicket();
-        ticket.setTicketNo(generateTicketNo());
+        ticket.setTicketNo(ticketNo != null && !ticketNo.isBlank() ? ticketNo : generateTicketNo());
         ticket.setServiceName(serviceName);
         ticket.setAlertFingerprint(alertFingerprint);
         ticket.setActiveFingerprint(alertFingerprint);
@@ -282,7 +307,7 @@ public class TicketStateMachineService {
         eventPublisher.publish(ticketId, TicketEventType.STATE_CHANGE, "StateMachine", payload);
     }
 
-    private String generateTicketNo() {
+    public String generateTicketNo() {
         String datePart = LocalDateTime.now().format(DATE_FMT);
         String randomPart = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
         return "OPS-" + datePart + "-" + randomPart;

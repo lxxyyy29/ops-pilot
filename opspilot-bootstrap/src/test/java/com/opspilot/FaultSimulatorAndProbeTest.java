@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 1. DB 故障触发 -> 探针读连接池打满 + 抓到带标签的 SLEEP 慢 SQL -> 一键恢复后归零
  * 2. APP 故障触发(NPE + 线程池打满) -> 探针抓到队列积压/拒绝数/错误日志 -> 降级开关兜底 + 一键恢复
  */
-@SpringBootTest
+@SpringBootTest(properties = "opspilot.mq.consumers.enabled=false")
 class FaultSimulatorAndProbeTest {
 
     @Autowired
