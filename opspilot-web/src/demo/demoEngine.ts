@@ -1,8 +1,9 @@
 import type {
   CacheStats,
   EvidenceEntry,
-  HitlPendingAction,
+  GovernanceStatus,
   OpsTicket,
+  OpsTicketAction,
   OpsTicketEvent,
   SimulatorStatus,
 } from '../types/opspilot';
@@ -10,12 +11,14 @@ import type {
 export interface DemoSnapshot {
   simulatorStatus: SimulatorStatus;
   cacheStats: CacheStats;
+  governanceStatus: GovernanceStatus;
   tickets: OpsTicket[];
   eventsByTicket: Record<number, OpsTicketEvent[]>;
-  hitlActions: Record<number, HitlPendingAction>;
+  actionsByTicket: Record<number, OpsTicketAction[]>;
 }
 
 const nowIso = () => new Date().toISOString();
+const plusMinutesIso = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
 
 export function createInitialDemoSnapshot(): DemoSnapshot {
   const dbEvidence: EvidenceEntry[] = [
@@ -101,6 +104,34 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     },
   ];
 
+  const redisMqEvidence: EvidenceEntry[] = [
+    {
+      evidenceId: 'EV-1',
+      toolName: 'scanBigKeys',
+      argumentsJson: '{"prefix":"sim:biz:","topN":5}',
+      collectedAt: nowIso(),
+      result: [
+        { key: 'sim:biz:bigkey:order-cache-1', sizeBytes: 524288, ttlSec: 1742 },
+        { key: 'sim:biz:bigkey:order-cache-2', sizeBytes: 524288, ttlSec: 1742 },
+      ],
+    },
+    {
+      evidenceId: 'EV-2',
+      toolName: 'getMqConsumerLag',
+      argumentsJson: '{"topic":"SIM_ORDER_EVENT_TOPIC","group":"SIM_ORDER_CONSUMER_GROUP"}',
+      collectedAt: nowIso(),
+      result: {
+        topic: 'SIM_ORDER_EVENT_TOPIC',
+        consumerGroup: 'SIM_ORDER_CONSUMER_GROUP',
+        paused: true,
+        consumerLag: 5000,
+        producedCount: 5000,
+        consumedCount: 0,
+        dlqCount: 5,
+      },
+    },
+  ];
+
   const ticket1: OpsTicket = {
     id: 101,
     ticketNo: 'OPS-20261216-9A4F2C',
@@ -156,6 +187,33 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     traceId: '246484c6fdf84ffe',
   };
 
+  const ticket3: OpsTicket = {
+    id: 103,
+    ticketNo: 'OPS-20261216-7C2E9B',
+    serviceName: 'trade-cache-gateway',
+    alertFingerprint: 'fp:compound-redis-bigkey-mq-lag',
+    activeFingerprint: null,
+    faultDomain: 'REDIS',
+    severity: 'P1',
+    status: 'RESOLVED',
+    diagnosisMode: 'AI',
+    alertCount: 42,
+    lastFiredAt: nowIso(),
+    alertPayload: JSON.stringify({
+      alertName: 'RedisBigKeyAndMqLagCompound',
+      summary: 'Redis sim:biz:* 大 Key 阻塞慢查询并引发 SIM_ORDER_CONSUMER_GROUP 5000 条消息积压',
+    }),
+    rcaSummary:
+      '【故障现象】缓存侧 RT 飙升伴随下游 RocketMQ 订单事件消费积压 5000 条与 5 条死信。\n' +
+      '【核心根因】HybridTriageRouter 精准识别 [REDIS, MQ] 跨域复合故障并启动 CompletableFuture 并行 DAG：依据 [EV-1] 捕获 2 个 512KB sim:biz:bigkey:* 大 Key；依据 [EV-2] SIM_ORDER_CONSUMER_GROUP 处于暂停态且积压 5000 条。\n' +
+      '【闭环结果】已结合 PG16 RRF SOP 完成异步 UNLINK 与恢复消费处置方案输出，工单闭环释放活跃指纹。',
+    evidenceSnapshot: JSON.stringify(redisMqEvidence),
+    ownerNode: 'opspilot-node-01',
+    version: 3,
+    createTime: nowIso(),
+    traceId: '891ac3d7e4b20c11',
+  };
+
   const events101: OpsTicketEvent[] = [
     {
       id: 1001,
@@ -184,17 +242,30 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     {
       id: 1003,
       ticketId: 101,
-      eventType: 'thought',
-      agentName: 'DB-Investigator',
+      eventType: 'rag_hit',
+      agentName: 'HybridRagRetriever',
       payloadJson: JSON.stringify({
-        step: 1,
-        thought:
-          '已通过技能动态遮蔽锁定 DB 域只读工具 [getHikariPoolMetrics, queryActiveSlowSql]。先采集靶场连接池实时水位与慢 SQL 现场证据。',
+        query: 'HikariPoolExhausted 慢SQL连接池耗尽',
+        topHitTitle: 'SOP-DB-01: HikariCP 连接池打满与慢 SQL 紧急止血手册',
+        rrfScore: 0.0328,
+        latencyMs: 8.3,
       }),
       createTime: nowIso(),
     },
     {
       id: 1004,
+      ticketId: 101,
+      eventType: 'thought',
+      agentName: 'DB-Investigator',
+      payloadJson: JSON.stringify({
+        step: 1,
+        thought:
+          '已通过双切面洋葱第 3 层动态技能遮蔽锁定 DB 域只读工具 [getHikariPoolMetrics, queryActiveSlowSql]。先采集靶场连接池水位与慢 SQL 现场证据。',
+      }),
+      createTime: nowIso(),
+    },
+    {
+      id: 1005,
       ticketId: 101,
       eventType: 'tool_call',
       agentName: 'DB-Investigator',
@@ -202,7 +273,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       createTime: nowIso(),
     },
     {
-      id: 1005,
+      id: 1006,
       ticketId: 101,
       eventType: 'tool_result',
       agentName: 'DB-Investigator',
@@ -215,7 +286,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       createTime: nowIso(),
     },
     {
-      id: 1006,
+      id: 1007,
       ticketId: 101,
       eventType: 'tool_call',
       agentName: 'DB-Investigator',
@@ -227,7 +298,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       createTime: nowIso(),
     },
     {
-      id: 1007,
+      id: 1008,
       ticketId: 101,
       eventType: 'tool_result',
       agentName: 'DB-Investigator',
@@ -240,7 +311,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       createTime: nowIso(),
     },
     {
-      id: 1008,
+      id: 1009,
       ticketId: 101,
       eventType: 'rca_report',
       agentName: 'RcaSynthesizer',
@@ -254,16 +325,16 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       createTime: nowIso(),
     },
     {
-      id: 1009,
+      id: 1010,
       ticketId: 101,
       eventType: 'hitl_card',
       agentName: 'HitlGateInterceptor',
       payloadJson: JSON.stringify({
-        actionId: 'ACT-78120491',
+        actionId: '1868492038471925761',
         toolName: 'killSlowQuery',
-        riskLevel: 'HIGH',
+        riskLevel: 'CRITICAL',
         lockedParams: { processId: 40812, targetDb: 'opspilot_sim', whitelistTag: 'opspilot-sim-slow-sql' },
-        notice: '高危参数已固化于 MySQL ops_ticket_action，前端仅可提交 APPROVE / REJECT',
+        notice: '高危参数已通过雪花 ID 固化于 MySQL ops_ticket_action，前端仅可提交 APPROVE / REJECT',
       }),
       createTime: nowIso(),
     },
@@ -285,7 +356,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       agentName: 'APP-Investigator',
       payloadJson: JSON.stringify({
         step: 1,
-        thought: '规则预分诊将 UNKNOWN 告警自动判为 APP 域，开始拉取错误日志与 JVM 线程池水位。',
+        thought: '混合分诊路由器将 UNKNOWN 告警自动判为 APP 域，开始拉取错误日志与 JVM 线程池水位。',
       }),
       createTime: nowIso(),
     },
@@ -339,12 +410,86 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     },
   ];
 
+  const events103: OpsTicketEvent[] = [
+    {
+      id: 2501,
+      ticketId: 103,
+      eventType: 'state_change',
+      agentName: 'HybridTriageRouter',
+      payloadJson: JSON.stringify({
+        from: 'PENDING',
+        to: 'INVESTIGATING',
+        reason: '词边界规则识别跨域复合故障 [REDIS, MQ]，并行拉起 REDIS-Investigator 与 MQ-Investigator DAG',
+      }),
+      createTime: nowIso(),
+    },
+    {
+      id: 2502,
+      ticketId: 103,
+      eventType: 'rag_hit',
+      agentName: 'HybridRagRetriever',
+      payloadJson: JSON.stringify({
+        query: 'Redis 大Key 慢查询 RocketMQ 消费积压',
+        topHitTitle: 'SOP-COMPOUND-20: Redis 大 Key 阻塞引发下游 MQ 消费积压联合排查手册',
+        rrfScore: 0.0321,
+        latencyMs: 8.1,
+      }),
+      createTime: nowIso(),
+    },
+    {
+      id: 2503,
+      ticketId: 103,
+      eventType: 'tool_result',
+      agentName: 'REDIS-Investigator',
+      payloadJson: JSON.stringify({
+        step: 1,
+        evidenceId: 'EV-1',
+        toolName: 'scanBigKeys',
+        result: redisMqEvidence[0].result,
+      }),
+      createTime: nowIso(),
+    },
+    {
+      id: 2504,
+      ticketId: 103,
+      eventType: 'tool_result',
+      agentName: 'MQ-Investigator',
+      payloadJson: JSON.stringify({
+        step: 1,
+        evidenceId: 'EV-2',
+        toolName: 'getMqConsumerLag',
+        result: redisMqEvidence[1].result,
+      }),
+      createTime: nowIso(),
+    },
+    {
+      id: 2505,
+      ticketId: 103,
+      eventType: 'rca_report',
+      agentName: 'RcaSynthesizer',
+      payloadJson: JSON.stringify({ summary: ticket3.rcaSummary, evidenceCount: 2, stepsExecuted: 2 }),
+      createTime: nowIso(),
+    },
+    {
+      id: 2506,
+      ticketId: 103,
+      eventType: 'done',
+      agentName: 'System',
+      payloadJson: JSON.stringify({ ticketId: 103, done: true, activeFingerprintReleased: true }),
+      createTime: nowIso(),
+    },
+  ];
+
   return {
     simulatorStatus: {
       simulator: {
         dbFaultActive: true,
         appNpeEnabled: false,
         appPoolSaturated: false,
+        redisFaultActive: false,
+        mqConsumerPaused: false,
+        mqConsumerLag: 0,
+        mqDlqCount: 0,
         degradeSwitches: { '/api/simulator/order': false },
         appRejectedCount: 17,
         bufferedErrorLogs: 12,
@@ -367,6 +512,16 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
         rejectedCount: 17,
       },
       activeSlowSqlCount: 5,
+      redisBigKeyCount: 0,
+      mqLag: {
+        topic: 'SIM_ORDER_EVENT_TOPIC',
+        consumerGroup: 'SIM_ORDER_CONSUMER_GROUP',
+        paused: false,
+        consumerLag: 0,
+        producedCount: 5000,
+        consumedCount: 5000,
+        dlqCount: 0,
+      },
     },
     cacheStats: {
       bloomBlockedCount: 148,
@@ -374,25 +529,57 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
       cacheHitCount: 412,
       dbFallbackCount: 19,
     },
-    tickets: [ticket1, ticket2],
+    governanceStatus: {
+      rateLimiter: {
+        maxCapacity: 10,
+        activePermits: 3,
+        queuedRequests: 0,
+        p0Granted: 24,
+        p1Granted: 11,
+        p2Granted: 6,
+        agedPromotedCount: 2,
+        rejectedCount: 0,
+        p1AgingMs: 15000,
+        p2AgingMs: 30000,
+      },
+      circuitBreaker: {
+        state: 'CLOSED',
+        windowSamples: 8,
+        windowFailureRate: 0.125,
+        consecutiveFailures: 0,
+        totalTrips: 1,
+        lastTripReason: '',
+        ttftTimeoutMs: 5000,
+        openCooldownMs: 30000,
+      },
+    },
+    tickets: [ticket1, ticket2, ticket3],
     eventsByTicket: {
       101: events101,
       102: events102,
+      103: events103,
     },
-    hitlActions: {
-      101: {
-        actionId: 'ACT-78120491',
-        ticketId: 101,
-        toolName: 'killSlowQuery',
-        lockedParams: {
-          processId: 40812,
-          targetDb: 'opspilot_sim',
-          whitelistTag: 'opspilot-sim-slow-sql',
+    actionsByTicket: {
+      101: [
+        {
+          id: '1868492038471925761',
+          ticketId: 101,
+          toolName: 'killSlowQuery',
+          toolParamsJson: JSON.stringify({
+            processId: 40812,
+            targetDb: 'opspilot_sim',
+            whitelistTag: 'opspilot-sim-slow-sql',
+          }),
+          riskLevel: 'CRITICAL',
+          approvalStatus: 'WAITING',
+          approver: null,
+          rejectReason: null,
+          executeResult: null,
+          expireTime: plusMinutesIso(15),
+          createTime: nowIso(),
+          updateTime: nowIso(),
         },
-        riskLevel: 'HIGH',
-        status: 'WAITING',
-        expireSeconds: 864,
-      },
+      ],
     },
   };
 }

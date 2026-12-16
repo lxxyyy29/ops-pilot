@@ -1,4 +1,5 @@
 export type FaultDomain = 'DB' | 'REDIS' | 'MQ' | 'APP' | 'UNKNOWN';
+export type SimFaultDomain = 'DB' | 'APP' | 'REDIS' | 'MQ';
 export type Severity = 'P0' | 'P1' | 'P2';
 export type TicketStatus =
   | 'PENDING'
@@ -81,11 +82,25 @@ export interface ThreadPoolMetrics {
   rejectedCount: number;
 }
 
+export interface MqConsumerLagInfo {
+  topic: string;
+  consumerGroup: string;
+  paused: boolean;
+  consumerLag: number;
+  producedCount: number;
+  consumedCount: number;
+  dlqCount: number;
+}
+
 export interface SimulatorStatus {
   simulator: {
     dbFaultActive: boolean;
     appNpeEnabled: boolean;
     appPoolSaturated: boolean;
+    redisFaultActive?: boolean;
+    mqConsumerPaused?: boolean;
+    mqConsumerLag?: number;
+    mqDlqCount?: number;
     degradeSwitches: Record<string, boolean>;
     appRejectedCount: number;
     bufferedErrorLogs: number;
@@ -93,6 +108,8 @@ export interface SimulatorStatus {
   dbPool: PoolMetrics;
   appThreadPool: ThreadPoolMetrics;
   activeSlowSqlCount: number;
+  redisBigKeyCount?: number;
+  mqLag?: MqConsumerLagInfo;
 }
 
 export interface CacheStats {
@@ -102,12 +119,72 @@ export interface CacheStats {
   dbFallbackCount: number;
 }
 
-export interface HitlPendingAction {
-  actionId: string;
+export type ApprovalStatus =
+  | 'WAITING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'EXPIRED'
+  | 'EXECUTED'
+  | 'FAILED';
+
+export interface OpsTicketAction {
+  id: string;
   ticketId: number;
   toolName: string;
-  lockedParams: Record<string, unknown>;
-  riskLevel: 'HIGH' | 'CRITICAL';
-  status: 'WAITING' | 'APPROVED' | 'REJECTED' | 'EXECUTED';
-  expireSeconds: number;
+  toolParamsJson: string;
+  riskLevel: 'HIGH' | 'CRITICAL' | string;
+  approvalStatus: ApprovalStatus;
+  approver: string | null;
+  rejectReason: string | null;
+  executeResult: string | null;
+  expireTime: string | null;
+  createTime: string | null;
+  updateTime: string | null;
+}
+
+export interface HitlDecisionResult {
+  actionId: string;
+  ticketId: number;
+  decision: string;
+  actionStatus: string;
+  ticketStatus: string;
+  toolName: string;
+  executeResult: string | null;
+  verification: {
+    passed?: boolean;
+    summary?: string;
+    detail?: string;
+    attempt?: number;
+  } | null;
+}
+
+export interface RateLimiterStats {
+  maxCapacity: number;
+  activePermits: number;
+  queuedRequests: number;
+  p0Granted: number;
+  p1Granted: number;
+  p2Granted: number;
+  agedPromotedCount: number;
+  rejectedCount: number;
+  p1AgingMs: number;
+  p2AgingMs: number;
+}
+
+export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+
+export interface CircuitBreakerSnapshot {
+  state: CircuitState;
+  windowSamples: number;
+  windowFailureRate: number;
+  consecutiveFailures: number;
+  totalTrips: number;
+  lastTripReason: string;
+  ttftTimeoutMs: number;
+  openCooldownMs: number;
+}
+
+export interface GovernanceStatus {
+  rateLimiter: RateLimiterStats;
+  circuitBreaker: CircuitBreakerSnapshot;
 }

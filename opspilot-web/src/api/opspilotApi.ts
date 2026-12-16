@@ -1,9 +1,14 @@
 import type {
   CacheStats,
+  CircuitBreakerSnapshot,
   FaultDomain,
+  GovernanceStatus,
+  HitlDecisionResult,
   OpsTicket,
+  OpsTicketAction,
   OpsTicketEvent,
   Severity,
+  SimFaultDomain,
   SimulatorStatus,
 } from '../types/opspilot';
 
@@ -15,15 +20,34 @@ interface ApiResult<T> {
   timestamp: number;
 }
 
+/**
+ * 保护 19 位雪花 ID（如 ops_ticket_action.id / actionId），防止 JS JSON.parse IEEE-754 精度丢失导致审批 404
+ */
+function parseJsonPreservingSnowflakeIds<T>(rawText: string): T {
+  const safeText = rawText.replace(/"(id|actionId)"\s*:\s*(\d{16,})/g, '"$1":"$2"');
+  return JSON.parse(safeText) as T;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
   });
+  const rawText = await resp.text();
   if (!resp.ok) {
+    try {
+      const errBody = parseJsonPreservingSnowflakeIds<Partial<ApiResult<unknown>>>(rawText);
+      if (errBody.message) {
+        throw new Error(errBody.message);
+      }
+    } catch (inner) {
+      if (inner instanceof Error && !inner.message.startsWith('Unexpected')) {
+        throw inner;
+      }
+    }
     throw new Error(`HTTP ${resp.status}`);
   }
-  const body = (await resp.json()) as ApiResult<T>;
+  const body = parseJsonPreservingSnowflakeIds<ApiResult<T>>(rawText);
   if (body.code !== 0) {
     throw new Error(body.message || `Error ${body.code}`);
   }
@@ -46,19 +70,53 @@ export async function checkBackendHealth(): Promise<boolean> {
 
 export const liveApi = {
   getSimulatorStatus: () => requestJson<SimulatorStatus>('/api/simulator/status'),
-  triggerFault: (domain: 'DB' | 'APP') =>
-    requestJson<Record<string, unknown>>(
-      `/api/simulator/fault/${domain}/trigger?durationSec=30&saturatePool=true`,
+  triggerFault: (domain: SimFaultDomain) => {
+    const params =
+      domain === 'DB'
+        ? 'durationSec=30'
+        : domain === 'APP'
+          ? 'saturatePool=true'
+          : domain === 'REDIS'
+            ? 'sizeKb=512'
+            : 'burstCount=5000';
+    return requestJson<Record<string, unknown>>(
+      `/api/simulator/fault/${domain}/trigger?${params}`,
       { method: 'POST' },
-    ),
-  recoverFault: (domain: 'DB' | 'APP' | 'ALL') =>
+    );
+  },
+  recoverFault: (domain: SimFaultDomain | 'ALL') =>
     requestJson<Record<string, unknown>>(`/api/simulator/fault/${domain}/recover`, {
       method: 'POST',
     }),
   listTickets: () => requestJson<OpsTicket[]>('/api/tickets?limit=30'),
   getTicketEvents: (ticketId: number, afterId = 0) =>
     requestJson<OpsTicketEvent[]>(`/api/tickets/${ticketId}/events?afterId=${afterId}`),
+  listTicketActions: (ticketId: number) =>
+    requestJson<OpsTicketAction[]>(`/api/tickets/${ticketId}/actions`).then((actions) =>
+      actions.map((item) => ({ ...item, id: String(item.id) })),
+    ),
+  submitHitlDecision: (
+    ticketId: number,
+    actionId: string | number,
+    decision: 'APPROVE' | 'REJECT',
+    reason: string,
+    operator = 'oncall-sre',
+  ) =>
+    requestJson<HitlDecisionResult>(
+      `/api/tickets/${ticketId}/actions/${encodeURIComponent(String(actionId))}/decision`,
+      {
+        method: 'POST',
+        headers: { 'X-Operator': operator.trim() || 'oncall-sre' },
+        body: JSON.stringify({
+          decision,
+          reason: reason.trim() || (decision === 'APPROVE' ? '值班 SRE 审核通过' : '值班 SRE 驳回高危操作'),
+        }),
+      },
+    ),
   getCacheStats: () => requestJson<CacheStats>('/api/tickets/cache/stats'),
+  getGovernanceStatus: () => requestJson<GovernanceStatus>('/api/governance/status'),
+  resetCircuitBreaker: () =>
+    requestJson<CircuitBreakerSnapshot>('/api/governance/circuit/reset', { method: 'POST' }),
   probeFakeTicketNo: async (fakeNo: string) => {
     const resp = await fetch(`/api/tickets/${encodeURIComponent(fakeNo)}`);
     return resp.status;

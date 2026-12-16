@@ -1,6 +1,6 @@
-import { AlertTriangle, Database, Flame, RotateCcw, Send, Zap } from 'lucide-react';
+import { AlertTriangle, Database, Flame, HardDrive, MailWarning, RotateCcw, Send, Zap } from 'lucide-react';
 import { useState } from 'react';
-import type { FaultDomain, OpsTicket, SimulatorStatus } from '../types/opspilot';
+import type { FaultDomain, OpsTicket, SimFaultDomain, SimulatorStatus } from '../types/opspilot';
 
 interface TicketQueuePanelProps {
   tickets: OpsTicket[];
@@ -8,7 +8,7 @@ interface TicketQueuePanelProps {
   simStatus: SimulatorStatus;
   busyAction: string | null;
   onSelectTicket: (id: number) => void;
-  onTriggerFault: (domain: 'DB' | 'APP') => void;
+  onTriggerFault: (domain: SimFaultDomain) => void;
   onRecoverAll: () => void;
   onDispatchAlert: (domain: FaultDomain, stormBurst?: boolean) => void;
 }
@@ -16,7 +16,9 @@ interface TicketQueuePanelProps {
 function statusBadgeClass(status: string): string {
   if (status === 'RESOLVED' || status === 'DEGRADED_DONE') return 'badge-resolved';
   if (status === 'PENDING_APPROVAL') return 'badge-approval';
-  if (status === 'FAILED' || status === 'EXEC_FAILED' || status === 'MANUAL_REQUIRED') return 'badge-failed';
+  if (status === 'FAILED' || status === 'EXEC_FAILED' || status === 'MANUAL_REQUIRED' || status === 'REJECTED') {
+    return 'badge-failed';
+  }
   return 'badge-active';
 }
 
@@ -30,23 +32,46 @@ export function TicketQueuePanel({
   onRecoverAll,
   onDispatchAlert,
 }: TicketQueuePanelProps) {
-  const [domainFilter, setDomainFilter] = useState<'ALL' | FaultDomain>('ALL');
+  const [domainFilter, setDomainFilter] = useState<'ALL' | SimFaultDomain>('ALL');
 
   const filtered = tickets.filter((t) => domainFilter === 'ALL' || t.faultDomain === domainFilter);
 
+  const redisActive = Boolean(simStatus.simulator.redisFaultActive) || (simStatus.redisBigKeyCount ?? 0) > 0;
+  const mqActive =
+    Boolean(simStatus.simulator.mqConsumerPaused) ||
+    (simStatus.mqLag?.consumerLag ?? simStatus.simulator.mqConsumerLag ?? 0) > 0;
+
+  const activeFaultDomains: SimFaultDomain[] = [];
+  if (simStatus.simulator.dbFaultActive) activeFaultDomains.push('DB');
+  if (simStatus.simulator.appNpeEnabled || simStatus.simulator.appPoolSaturated) activeFaultDomains.push('APP');
+  if (redisActive) activeFaultDomains.push('REDIS');
+  if (mqActive) activeFaultDomains.push('MQ');
+
+  const dispatchTargetDomain: FaultDomain =
+    activeFaultDomains.length > 1
+      ? 'UNKNOWN'
+      : activeFaultDomains.length === 1
+        ? activeFaultDomains[0]
+        : 'DB';
+
+  const dispatchLabel =
+    activeFaultDomains.length > 1
+      ? `复合排障 (${activeFaultDomains.join('+')})`
+      : `发起 ${dispatchTargetDomain} 排障`;
+
   return (
-    <aside className="card panel">
+    <aside className="card panel" aria-label="故障靶场速控与工单队列">
       <div className="panel-header">
-        <span className="panel-title">
-          <Flame size={15} color="#f59e0b" /> 故障靶场速控 &amp; 工单队列
-        </span>
+        <h2 className="panel-title" style={{ margin: 0 }}>
+          <Flame size={15} color="#f59e0b" aria-hidden="true" /> 四域靶场速控 &amp; 工单队列
+        </h2>
         <button
           type="button"
           className="btn btn-sm btn-emerald"
           disabled={busyAction !== null}
           onClick={onRecoverAll}
         >
-          <RotateCcw size={12} /> 一键复原
+          <RotateCcw size={12} aria-hidden="true" /> 一键全复原
         </button>
       </div>
 
@@ -58,7 +83,7 @@ export function TicketQueuePanel({
             disabled={busyAction !== null}
             onClick={() => onTriggerFault('DB')}
           >
-            <Database size={13} />
+            <Database size={13} aria-hidden="true" />
             {simStatus.simulator.dbFaultActive ? 'DB 慢SQL已点燃' : '点燃 DB 慢SQL'}
           </button>
           <button
@@ -67,8 +92,29 @@ export function TicketQueuePanel({
             disabled={busyAction !== null}
             onClick={() => onTriggerFault('APP')}
           >
-            <AlertTriangle size={13} />
+            <AlertTriangle size={13} aria-hidden="true" />
             {simStatus.simulator.appNpeEnabled ? 'APP 故障已点燃' : '点燃 APP 故障'}
+          </button>
+        </div>
+
+        <div className="chaos-row">
+          <button
+            type="button"
+            className="btn btn-violet"
+            disabled={busyAction !== null}
+            onClick={() => onTriggerFault('REDIS')}
+          >
+            <HardDrive size={13} aria-hidden="true" />
+            {redisActive ? 'REDIS 大Key已点燃' : '点燃 REDIS 大Key'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-blue"
+            disabled={busyAction !== null}
+            onClick={() => onTriggerFault('MQ')}
+          >
+            <MailWarning size={13} aria-hidden="true" />
+            {mqActive ? 'MQ 积压已点燃' : '点燃 MQ 积压'}
           </button>
         </div>
 
@@ -77,9 +123,9 @@ export function TicketQueuePanel({
             type="button"
             className="btn btn-cyan"
             disabled={busyAction !== null}
-            onClick={() => onDispatchAlert(simStatus.simulator.appNpeEnabled ? 'APP' : 'DB', false)}
+            onClick={() => onDispatchAlert(dispatchTargetDomain, false)}
           >
-            <Send size={13} /> 发起 P0 智能排障
+            <Send size={13} aria-hidden="true" /> {dispatchLabel}
           </button>
           <button
             type="button"
@@ -87,33 +133,31 @@ export function TicketQueuePanel({
             disabled={busyAction !== null}
             onClick={() => onDispatchAlert('DB', true)}
           >
-            <Zap size={13} color="#22d3ee" /> 模拟 100 并发风暴
+            <Zap size={13} color="#22d3ee" aria-hidden="true" /> 模拟 100 并发风暴
           </button>
         </div>
       </div>
 
       <div className="panel-header" style={{ padding: '8px 12px' }}>
-        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-          {(['ALL', 'DB', 'APP'] as const).map((d) => (
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }} role="group" aria-label="按故障域筛选工单">
+          {(['ALL', 'DB', 'APP', 'REDIS', 'MQ'] as const).map((d) => (
             <button
               key={d}
               type="button"
               className={`btn btn-sm ${domainFilter === d ? 'btn-cyan' : ''}`}
+              aria-pressed={domainFilter === d}
               onClick={() => setDomainFilter(d)}
             >
               {d === 'ALL' ? `全部 (${tickets.length})` : d}
             </button>
           ))}
         </div>
-        <span className="mono" style={{ fontSize: 11, color: '#64748b' }}>
-          按最新排序
-        </span>
       </div>
 
       <div className="ticket-list scroller">
         {filtered.length === 0 ? (
-          <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: 12 }}>
-            暂无符合条件的工单，点击上方按钮发起一次演练。
+          <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+            暂无符合条件的工单，点击上方按钮点燃靶场并发起演练。
           </div>
         ) : (
           filtered.map((ticket) => {
@@ -130,6 +174,7 @@ export function TicketQueuePanel({
                 key={ticket.id}
                 type="button"
                 className={`ticket-item ${ticket.id === selectedTicketId ? 'selected' : ''}`}
+                aria-pressed={ticket.id === selectedTicketId}
                 onClick={() => onSelectTicket(ticket.id)}
               >
                 <div className="ticket-top">
