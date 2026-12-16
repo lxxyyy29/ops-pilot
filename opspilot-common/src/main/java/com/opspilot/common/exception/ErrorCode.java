@@ -13,6 +13,8 @@ public enum ErrorCode {
     TICKET_NOT_FOUND(10002, "工单不存在"),
     INVALID_STATE_TRANSITION(10003, "非法的工单状态跃迁"),
     STATE_CONCURRENT_CONFLICT(10004, "工单状态并发冲突，请刷新重试"),
+    PROJECT_NOT_FOUND(10005, "目标接入项目不存在"),
+    PROJECT_KEY_CONFLICT(10006, "项目标识 projectKey 已存在"),
 
     // 2xxxx RAG 知识库
     SOP_DUPLICATE_UPLOAD(20001, "重复的 SOP 文档（SHA-256 已存在）"),
@@ -24,6 +26,7 @@ public enum ErrorCode {
     EVIDENCE_MISSING(30003, "缺少有效取证台账，禁止输出根因结论"),
     HITL_ACTION_CONFLICT(30004, "审批单已处理、已过期或归属工单不匹配"),
     REMEDIATION_WHITELIST_BLOCKED(30005, "修复参数未通过安全白名单校验"),
+    PROJECT_SECURITY_BLOCKED(30006, "项目路径、容器名或远端地址未通过安全白名单校验"),
 
     // 4xxxx 限流与熔断治理
     LLM_RATE_LIMITED(40001, "大模型并发配额紧张，请求已限流或超时"),

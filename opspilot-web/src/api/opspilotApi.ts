@@ -1,12 +1,16 @@
 import type {
   CacheStats,
   CircuitBreakerSnapshot,
+  DiscoverDraftResponse,
   FaultDomain,
   GovernanceStatus,
   HitlDecisionResult,
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  ProjectProfile,
+  ProjectStatusSnapshot,
+  ProjectUpsertRequest,
   RagentDiagnosisResult,
   RagentStatusSnapshot,
   Severity,
@@ -122,6 +126,28 @@ export const liveApi = {
   getRagentStatus: () => requestJson<RagentStatusSnapshot>('/api/targets/ragent/status'),
   seedRagentSops: () => requestJson<Array<Record<string, unknown>>>('/api/targets/ragent/sops/seed', { method: 'POST' }),
   diagnoseRagent: () => requestJson<RagentDiagnosisResult>('/api/targets/ragent/diagnose', { method: 'POST' }),
+  listProjects: () => requestJson<ProjectProfile[]>('/api/projects'),
+  discoverProject: (repoRoot: string) =>
+    requestJson<DiscoverDraftResponse>('/api/projects/discover', {
+      method: 'POST',
+      body: JSON.stringify({ repoRoot }),
+    }),
+  createProject: (payload: ProjectUpsertRequest) =>
+    requestJson<ProjectProfile>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProject: (id: number, payload: ProjectUpsertRequest) =>
+    requestJson<ProjectProfile>(`/api/projects/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteProject: (id: number) =>
+    requestJson<{ deleted: boolean; id: number }>(`/api/projects/${id}`, {
+      method: 'DELETE',
+    }),
+  getProjectStatus: (id: number) =>
+    requestJson<ProjectStatusSnapshot>(`/api/projects/${id}/status`),
   probeFakeTicketNo: async (fakeNo: string) => {
     const resp = await fetch(`/api/tickets/${encodeURIComponent(fakeNo)}`);
     return resp.status;

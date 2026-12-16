@@ -51,6 +51,9 @@ opspilot:
       max-pool-size: 5
     probe:
       max-pool-size: 3
+  workspace:
+    allowed-roots: ${OPSPILOT_ALLOWED_ROOTS:C:\workspace\targets,C:\workspace}
+    git-sandbox-dir: ${OPSPILOT_GIT_SANDBOX_DIR:C:\workspace\opspilot\.git-sandbox}
   targets:
     ragent:
       root-dir: ${OPSPILOT_RAGENT_DIR:C:\workspace\ragent-main}

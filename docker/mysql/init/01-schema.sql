@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS ops_ticket (
     alert_count         INT           NOT NULL DEFAULT 1,
     last_fired_at       DATETIME(3)   NOT NULL,
     alert_payload       JSON          NOT NULL,
+    target_project_id   BIGINT        NULL COMMENT '关联通用接入项目ID，内置四域靶场工单为NULL',
     rca_summary         TEXT          NULL,
+    rca_verdict_json    TEXT          NULL COMMENT '结构化故障锁定结论（RcaVerdict JSON）',
     evidence_snapshot   JSON          NULL,
     reinvestigate_count TINYINT       NOT NULL DEFAULT 0,
     owner_node          VARCHAR(64)   NULL,
@@ -32,8 +34,32 @@ CREATE TABLE IF NOT EXISTS ops_ticket (
     UNIQUE KEY uk_ticket_no (ticket_no),
     UNIQUE KEY uk_active_fingerprint (active_fingerprint),
     KEY idx_service_name (service_name),
+    KEY idx_target_project (target_project_id),
     KEY idx_fingerprint_create (alert_fingerprint, create_time),
     KEY idx_status_heartbeat (status, heartbeat_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 1.1 通用接入项目档案表（支持本地自动发现、远端日志HTTP、Git沙箱、定时巡检与自愈Webhook）
+CREATE TABLE IF NOT EXISTS ops_target_project (
+    id                        BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    project_key               VARCHAR(64)  NOT NULL,
+    display_name              VARCHAR(128) NOT NULL,
+    project_type              VARCHAR(32)  NOT NULL DEFAULT 'GENERIC',
+    source_mode               VARCHAR(16)  NOT NULL DEFAULT 'NONE',
+    repo_root                 VARCHAR(512) NULL,
+    git_repo_url              VARCHAR(512) NULL,
+    git_branch                VARCHAR(64)  NULL DEFAULT 'main',
+    base_package              VARCHAR(128) NULL,
+    topology_json             JSON         NOT NULL,
+    log_sources_json          JSON         NOT NULL,
+    probe_config_json         JSON         NULL,
+    patrol_enabled            TINYINT(1)   NOT NULL DEFAULT 0,
+    patrol_interval_sec       INT          NOT NULL DEFAULT 60,
+    remediation_webhooks_json JSON         NULL,
+    enabled                   TINYINT(1)   NOT NULL DEFAULT 1,
+    create_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_project_key (project_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2. HITL 高危动作服务端固化表

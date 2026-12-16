@@ -15,25 +15,271 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkBackendHealth, liveApi } from './api/opspilotApi';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
-import { RagentMonitorView } from './components/RagentMonitorView';
+import { ProjectAccessView } from './components/ProjectAccessView';
 import { ResilienceView } from './components/ResilienceView';
 import { TicketQueuePanel } from './components/TicketQueuePanel';
 import { TopBar } from './components/TopBar';
 import { createInitialDemoSnapshot } from './demo/demoEngine';
 import type {
   CacheStats,
+  DiscoverDraftResponse,
   FaultDomain,
   GovernanceStatus,
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  ProjectProfile,
+  ProjectStatusSnapshot,
+  ProjectUpsertRequest,
   RagentDiagnosisResult,
-  RagentStatusSnapshot,
   SimFaultDomain,
   SimulatorStatus,
 } from './types/opspilot';
 
-type NavView = 'command' | 'chaos' | 'resilience' | 'ragent';
+type NavView = 'command' | 'chaos' | 'resilience' | 'projects';
+
+const DEMO_PROJECTS: ProjectProfile[] = [
+  {
+    id: 1,
+    projectKey: 'ragent-local',
+    displayName: 'Ragent AI（预置本地档案）',
+    projectType: 'JAVA_SPRING',
+    sourceMode: 'LOCAL_PATH',
+    repoRoot: 'C:\\workspace\\ragent-main',
+    gitRepoUrl: null,
+    gitBranch: 'main',
+    basePackage: 'com.nageoffer.ai.ragent',
+    topology: [
+      {
+        id: 'ragent-backend',
+        name: 'Ragent 主服务 (:9090)',
+        domain: 'APP',
+        protocol: 'HTTP',
+        endpoint: 'http://127.0.0.1:9090/api/ragent/',
+        containerName: null,
+        accept4xxAsAlive: true,
+        dependsOn: ['ragent-postgres', 'ragent-redis', 'lightrag'],
+        dockerHint: '启动 Spring Boot :9090',
+      },
+      {
+        id: 'ragent-postgres',
+        name: 'PostgreSQL 向量库 (:5432)',
+        domain: 'DB',
+        protocol: 'TCP',
+        endpoint: '127.0.0.1:5432',
+        containerName: 'ragent-postgres',
+        accept4xxAsAlive: true,
+        dependsOn: [],
+        dockerHint: 'docker start ragent-postgres',
+      },
+      {
+        id: 'ragent-redis',
+        name: 'Redis 缓存 (:6379)',
+        domain: 'REDIS',
+        protocol: 'TCP',
+        endpoint: '127.0.0.1:6379',
+        containerName: 'ragent-redis',
+        accept4xxAsAlive: true,
+        dependsOn: [],
+        dockerHint: 'docker start ragent-redis',
+      },
+      {
+        id: 'lightrag',
+        name: 'LightRAG 知识图谱 (:9621)',
+        domain: 'APP',
+        protocol: 'HTTP',
+        endpoint: 'http://127.0.0.1:9621/health',
+        containerName: 'lightrag',
+        accept4xxAsAlive: false,
+        dependsOn: ['neo4j'],
+        dockerHint: 'docker start lightrag',
+      },
+      {
+        id: 'neo4j',
+        name: 'Neo4j 图数据库 (:7474)',
+        domain: 'DB',
+        protocol: 'HTTP',
+        endpoint: 'http://127.0.0.1:7474',
+        containerName: 'neo4j',
+        accept4xxAsAlive: true,
+        dependsOn: [],
+        dockerHint: 'docker start neo4j',
+      },
+    ],
+    logSources: [
+      { id: 'log-1', name: 'backend.log', type: 'LOCAL_FILE', pathOrTarget: 'backend.log', authHeaderEnv: null },
+    ],
+    probeConfig: null,
+    patrolEnabled: false,
+    patrolIntervalSec: 60,
+    remediationWebhooks: [],
+    enabled: true,
+    createTime: null,
+    updateTime: null,
+  },
+];
+
+const DEMO_PROJECT_STATUS: ProjectStatusSnapshot = {
+  projectId: 1,
+  projectKey: 'ragent-local',
+  displayName: 'Ragent AI（预置本地档案）',
+  projectType: 'JAVA_SPRING',
+  sourceMode: 'LOCAL_PATH',
+  overallStatus: 'DEGRADED',
+  upCount: 1,
+  totalCount: 5,
+  checkedAt: new Date().toISOString(),
+  components: [
+    {
+      id: 'ragent-backend',
+      name: 'Ragent 主服务 (:9090)',
+      domain: 'APP',
+      protocol: 'HTTP',
+      endpoint: 'http://127.0.0.1:9090/api/ragent/',
+      containerName: null,
+      up: false,
+      latencyMs: 3,
+      detail: '连接失败（服务未启动或端口未监听）',
+      dependsOn: ['ragent-postgres', 'ragent-redis', 'lightrag'],
+      role: 'CASCADING_IMPACT',
+      blockedBy: ['PostgreSQL 向量库 (:5432)', 'Neo4j 图数据库 (:7474)'],
+      dockerHint: '启动 Spring Boot :9090',
+    },
+    {
+      id: 'ragent-postgres',
+      name: 'PostgreSQL 向量库 (:5432)',
+      domain: 'DB',
+      protocol: 'TCP',
+      endpoint: '127.0.0.1:5432',
+      containerName: 'ragent-postgres',
+      up: false,
+      latencyMs: 2,
+      detail: '端口未监听（容器或服务未启动）',
+      dependsOn: [],
+      role: 'ROOT_CAUSE_CANDIDATE',
+      blockedBy: [],
+      dockerHint: 'docker start ragent-postgres',
+    },
+    {
+      id: 'ragent-redis',
+      name: 'Redis 缓存 (:6379)',
+      domain: 'REDIS',
+      protocol: 'TCP',
+      endpoint: '127.0.0.1:6379',
+      containerName: 'ragent-redis',
+      up: true,
+      latencyMs: 1,
+      detail: '端口连通正常（1ms）',
+      dependsOn: [],
+      role: 'HEALTHY',
+      blockedBy: [],
+      dockerHint: 'docker start ragent-redis',
+    },
+    {
+      id: 'lightrag',
+      name: 'LightRAG 知识图谱 (:9621)',
+      domain: 'APP',
+      protocol: 'HTTP',
+      endpoint: 'http://127.0.0.1:9621/health',
+      containerName: 'lightrag',
+      up: false,
+      latencyMs: 2,
+      detail: '连接失败（服务未启动或端口未监听）',
+      dependsOn: ['neo4j'],
+      role: 'CASCADING_IMPACT',
+      blockedBy: ['Neo4j 图数据库 (:7474)'],
+      dockerHint: 'docker start lightrag',
+    },
+    {
+      id: 'neo4j',
+      name: 'Neo4j 图数据库 (:7474)',
+      domain: 'DB',
+      protocol: 'HTTP',
+      endpoint: 'http://127.0.0.1:7474',
+      containerName: 'neo4j',
+      up: false,
+      latencyMs: 2,
+      detail: '连接失败（服务未启动或端口未监听）',
+      dependsOn: [],
+      role: 'ROOT_CAUSE_CANDIDATE',
+      blockedBy: [],
+      dockerHint: 'docker start neo4j',
+    },
+  ],
+  rootCauseCandidates: [
+    {
+      id: 'ragent-postgres',
+      name: 'PostgreSQL 向量库 (:5432)',
+      domain: 'DB',
+      protocol: 'TCP',
+      endpoint: '127.0.0.1:5432',
+      containerName: 'ragent-postgres',
+      up: false,
+      latencyMs: 2,
+      detail: '端口未监听',
+      dependsOn: [],
+      role: 'ROOT_CAUSE_CANDIDATE',
+      blockedBy: [],
+      dockerHint: 'docker start ragent-postgres',
+    },
+    {
+      id: 'neo4j',
+      name: 'Neo4j 图数据库 (:7474)',
+      domain: 'DB',
+      protocol: 'HTTP',
+      endpoint: 'http://127.0.0.1:7474',
+      containerName: 'neo4j',
+      up: false,
+      latencyMs: 2,
+      detail: '连接失败',
+      dependsOn: [],
+      role: 'ROOT_CAUSE_CANDIDATE',
+      blockedBy: [],
+      dockerHint: 'docker start neo4j',
+    },
+  ],
+  cascadingNodes: [
+    {
+      id: 'ragent-backend',
+      name: 'Ragent 主服务 (:9090)',
+      domain: 'APP',
+      protocol: 'HTTP',
+      endpoint: 'http://127.0.0.1:9090/api/ragent/',
+      containerName: null,
+      up: false,
+      latencyMs: 3,
+      detail: '连接失败',
+      dependsOn: ['ragent-postgres', 'ragent-redis', 'lightrag'],
+      role: 'CASCADING_IMPACT',
+      blockedBy: ['PostgreSQL 向量库 (:5432)', 'Neo4j 图数据库 (:7474)'],
+      dockerHint: '启动 Spring Boot :9090',
+    },
+    {
+      id: 'lightrag',
+      name: 'LightRAG 知识图谱 (:9621)',
+      domain: 'APP',
+      protocol: 'HTTP',
+      endpoint: 'http://127.0.0.1:9621/health',
+      containerName: 'lightrag',
+      up: false,
+      latencyMs: 2,
+      detail: '连接失败',
+      dependsOn: ['neo4j'],
+      role: 'CASCADING_IMPACT',
+      blockedBy: ['Neo4j 图数据库 (:7474)'],
+      dockerHint: 'docker start lightrag',
+    },
+  ],
+};
+
+const TERMINAL_TICKET_STATUSES = new Set([
+  'RESOLVED',
+  'DEGRADED_DONE',
+  'REJECTED',
+  'FAILED',
+  'TIMEOUT_CLOSED',
+  'MANUAL_REQUIRED',
+]);
 
 export default function App() {
   const initialDemo = useRef(createInitialDemoSnapshot()).current;
@@ -57,8 +303,10 @@ export default function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [hitlBusy, setHitlBusy] = useState(false);
   const [govBusy, setGovBusy] = useState(false);
-  const [ragentBusy, setRagentBusy] = useState(false);
-  const [ragentSnapshot, setRagentSnapshot] = useState<RagentStatusSnapshot | null>(null);
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [projects, setProjects] = useState<ProjectProfile[]>(DEMO_PROJECTS);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(DEMO_PROJECTS[0].id);
+  const [projectStatus, setProjectStatus] = useState<ProjectStatusSnapshot | null>(DEMO_PROJECT_STATUS);
   const [ragentDiagnosis, setRagentDiagnosis] = useState<RagentDiagnosisResult | null>(null);
   const [replaying, setReplaying] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -116,10 +364,17 @@ export default function App() {
     };
   }, [refreshLiveData]);
 
+  const selectedTicketStatus =
+    tickets.find((t) => t.id === selectedTicketId)?.status ?? null;
+  const isSelectedTicketTerminal =
+    selectedTicketStatus !== null && TERMINAL_TICKET_STATUSES.has(selectedTicketStatus);
+
   // Live 模式下自动接入真实 EventSource SSE 与 HITL 审批单查询
   useEffect(() => {
     if (mode !== 'live' || !selectedTicketId) return;
     let cancelled = false;
+    let es: EventSource | null = null;
+    let reconnectFailures = 0;
 
     liveApi
       .getTicketEvents(selectedTicketId, 0)
@@ -132,7 +387,15 @@ export default function App() {
 
     refreshLiveActions(selectedTicketId);
 
-    const es = new EventSource(`/api/tickets/${selectedTicketId}/stream`);
+    // 终态工单（如 RESOLVED / DEGRADED_DONE / REJECTED / FAILED）无需再建立 SSE 长连接，
+    // 避免服务端 complete() 关闭流后浏览器 EventSource 每 3 秒自动重连并触发原生 error 事件刷屏
+    if (isSelectedTicketTerminal) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    es = new EventSource(`/api/tickets/${selectedTicketId}/stream`);
     const eventTypes: OpsTicketEvent['eventType'][] = [
       'state_change',
       'rag_hit',
@@ -146,14 +409,27 @@ export default function App() {
       'done',
     ];
 
-    const listener = (evt: MessageEvent) => {
+    const listener = (rawEvt: Event) => {
+      const evt = rawEvt as MessageEvent;
+      // 浏览器原生连接断开/重连触发的 'error' 不是服务端推送的业务错误事件（evt.data 为 undefined），
+      // 严禁将其伪造成「排障过程中遇到异常 {}」写入时间线
+      if (evt.type === 'error' && (typeof evt.data !== 'string' || evt.data.trim() === '')) {
+        reconnectFailures += 1;
+        if (es && (es.readyState === EventSource.CLOSED || reconnectFailures >= 3)) {
+          es.close();
+          es = null;
+        }
+        return;
+      }
+
+      reconnectFailures = 0;
       const eventId = Number(evt.lastEventId) || Date.now();
       const newEvent: OpsTicketEvent = {
         id: eventId,
         ticketId: selectedTicketId,
         eventType: evt.type as OpsTicketEvent['eventType'],
         agentName: 'OpsPilot-Live',
-        payloadJson: evt.data,
+        payloadJson: typeof evt.data === 'string' ? evt.data : '{}',
         createTime: new Date().toISOString(),
       };
       setEventsByTicket((prev) => {
@@ -161,6 +437,12 @@ export default function App() {
         if (list.some((item) => item.id === eventId)) return prev;
         return { ...prev, [selectedTicketId]: [...list, newEvent] };
       });
+      if (evt.type === 'done') {
+        if (es) {
+          es.close();
+          es = null;
+        }
+      }
       if (
         evt.type === 'hitl_card' ||
         evt.type === 'verify_result' ||
@@ -172,12 +454,14 @@ export default function App() {
       }
     };
 
-    eventTypes.forEach((t) => es.addEventListener(t, listener));
+    eventTypes.forEach((t) => es?.addEventListener(t, listener));
     return () => {
       cancelled = true;
-      es.close();
+      if (es) {
+        es.close();
+      }
     };
-  }, [mode, selectedTicketId, refreshLiveData, refreshLiveActions]);
+  }, [mode, selectedTicketId, isSelectedTicketTerminal, refreshLiveData, refreshLiveActions]);
 
   // Live 模式下在治理视图定时拉取遥测
   useEffect(() => {
@@ -838,52 +1122,140 @@ export default function App() {
     showToast('已触发熔断（OPEN）！现在回到「排障演练台」发起排障，会看到系统自动切到本地规则降级');
   };
 
-  const refreshRagentStatus = useCallback(async () => {
-    setRagentBusy(true);
-    try {
-      const snap = await liveApi.getRagentStatus();
-      setRagentSnapshot(snap);
-    } catch (err) {
-      showToast(`探测 Ragent 失败（请确认后端 :8080 已启动）：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setRagentBusy(false);
-    }
-  }, [showToast]);
+  const refreshProjectStatus = useCallback(
+    async (projectId: number) => {
+      setProjectBusy(true);
+      try {
+        if (mode === 'live') {
+          const snap = await liveApi.getProjectStatus(projectId);
+          setProjectStatus(snap);
+        } else {
+          setProjectStatus(DEMO_PROJECT_STATUS);
+        }
+      } catch (err) {
+        showToast(`探测项目失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setProjectBusy(false);
+      }
+    },
+    [mode, showToast],
+  );
 
-  const handleSeedRagentSops = async () => {
-    setRagentBusy(true);
-    try {
-      const res = await liveApi.seedRagentSops();
-      showToast(`已将 ${res.length} 篇 Ragent 专属排查手册同步至 PG16 知识库`);
-    } catch (err) {
-      showToast(`导入手册失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setRagentBusy(false);
+  const loadProjects = useCallback(async () => {
+    if (mode !== 'live') {
+      setProjects(DEMO_PROJECTS);
+      setSelectedProjectId((prev) => prev ?? DEMO_PROJECTS[0].id);
+      setProjectStatus(DEMO_PROJECT_STATUS);
+      return;
     }
+    setProjectBusy(true);
+    try {
+      const list = await liveApi.listProjects();
+      setProjects(list);
+      if (list.length > 0) {
+        const nextId = selectedProjectId && list.some((p) => p.id === selectedProjectId) ? selectedProjectId : list[0].id;
+        setSelectedProjectId(nextId);
+        const snap = await liveApi.getProjectStatus(nextId);
+        setProjectStatus(snap);
+      } else {
+        setSelectedProjectId(null);
+        setProjectStatus(null);
+      }
+    } catch (err) {
+      showToast(`加载接入项目失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setProjectBusy(false);
+    }
+  }, [mode, selectedProjectId, showToast]);
+
+  const handleDiscoverProject = async (repoRoot: string): Promise<DiscoverDraftResponse> => {
+    if (mode === 'live') {
+      return liveApi.discoverProject(repoRoot);
+    }
+    return {
+      projectKey: 'demo-discovered',
+      displayName: '演示自动发现项目',
+      projectType: 'JAVA_SPRING',
+      sourceMode: 'LOCAL_PATH',
+      repoRoot,
+      basePackage: 'com.demo.service',
+      topology: DEMO_PROJECTS[0].topology,
+      logSources: DEMO_PROJECTS[0].logSources,
+      discoveredFiles: ['docker-compose.yml', 'application.yml', 'pom.xml'],
+    };
+  };
+
+  const handleSaveProject = async (editingId: number | null, payload: ProjectUpsertRequest) => {
+    if (mode === 'live') {
+      const saved = editingId
+        ? await liveApi.updateProject(editingId, payload)
+        : await liveApi.createProject(payload);
+      const list = await liveApi.listProjects();
+      setProjects(list);
+      setSelectedProjectId(saved.id);
+      const snap = await liveApi.getProjectStatus(saved.id);
+      setProjectStatus(snap);
+      showToast(editingId ? `已更新项目档案：${saved.displayName}` : `已成功接入新项目：${saved.displayName}`);
+      return;
+    }
+    const fakeId = editingId ?? Date.now();
+    const created: ProjectProfile = {
+      ...payload,
+      id: fakeId,
+      createTime: new Date().toISOString(),
+      updateTime: new Date().toISOString(),
+    };
+    setProjects((prev) =>
+      editingId ? prev.map((p) => (p.id === editingId ? created : p)) : [...prev, created],
+    );
+    setSelectedProjectId(fakeId);
+    showToast(editingId ? '演示模式：已更新项目档案' : '演示模式：已新增接入项目');
+  };
+
+  const handleDeleteProject = async (id: number) => {
+    if (mode === 'live') {
+      await liveApi.deleteProject(id);
+      const list = await liveApi.listProjects();
+      setProjects(list);
+      if (list.length > 0) {
+        setSelectedProjectId(list[0].id);
+        const snap = await liveApi.getProjectStatus(list[0].id);
+        setProjectStatus(snap);
+      } else {
+        setSelectedProjectId(null);
+        setProjectStatus(null);
+      }
+      showToast('已删除项目档案');
+      return;
+    }
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    showToast('演示模式：已删除项目档案');
   };
 
   const handleDiagnoseRagent = async () => {
-    setRagentBusy(true);
+    setProjectBusy(true);
     try {
       const res = await liveApi.diagnoseRagent();
       setRagentDiagnosis(res);
-      setRagentSnapshot(res.snapshot);
       if (mode === 'live') {
         await refreshLiveData();
+        if (selectedProjectId) {
+          await refreshProjectStatus(selectedProjectId);
+        }
       }
       showToast(`Ragent 实机巡检完成！已生成诊断工单 ${res.ticketNo}`);
     } catch (err) {
       showToast(`巡检失败（请先切到直连后端模式）：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setRagentBusy(false);
+      setProjectBusy(false);
     }
   };
 
   useEffect(() => {
-    if (activeView === 'ragent' && mode === 'live' && !ragentSnapshot) {
-      refreshRagentStatus();
+    if (activeView === 'projects') {
+      loadProjects();
     }
-  }, [activeView, mode, ragentSnapshot, refreshRagentStatus]);
+  }, [activeView, mode]);
 
   const handleRunBloomScan = async () => {
     setScanning(true);
@@ -986,21 +1358,21 @@ export default function App() {
 
           <button
             type="button"
-            className={`nav-item ${activeView === 'ragent' ? 'active' : ''}`}
-            aria-current={activeView === 'ragent' ? 'page' : undefined}
-            onClick={() => setActiveView('ragent')}
+            className={`nav-item ${activeView === 'projects' ? 'active' : ''}`}
+            aria-current={activeView === 'projects' ? 'page' : undefined}
+            onClick={() => setActiveView('projects')}
           >
             <div className="nav-item-top">
               <span className="nav-item-label">
-                <Link2 size={16} aria-hidden="true" /> 接入项目：Ragent
+                <Link2 size={16} aria-hidden="true" /> 项目接入与诊断
               </span>
-              {ragentSnapshot && (
-                <span className={`badge ${ragentSnapshot.overallStatus === 'HEALTHY' ? 'badge-ok' : 'badge-warn'}`}>
-                  {ragentSnapshot.upCount}/{ragentSnapshot.totalCount}
+              {projectStatus && (
+                <span className={`badge ${projectStatus.overallStatus === 'HEALTHY' ? 'badge-ok' : 'badge-warn'}`}>
+                  {projectStatus.upCount}/{projectStatus.totalCount}
                 </span>
               )}
             </div>
-            <span className="nav-item-desc">真实监控本地 Ragent 服务与日志</span>
+            <span className="nav-item-desc">多项目自动发现与依赖根因归约</span>
           </button>
         </nav>
 
@@ -1154,15 +1526,23 @@ export default function App() {
           />
         )}
 
-        {activeView === 'ragent' && (
-          <RagentMonitorView
+        {activeView === 'projects' && (
+          <ProjectAccessView
             mode={mode}
-            snapshot={ragentSnapshot}
-            diagnosis={ragentDiagnosis}
-            busy={ragentBusy}
-            onRefresh={refreshRagentStatus}
-            onSeedSops={handleSeedRagentSops}
-            onDiagnose={handleDiagnoseRagent}
+            projects={projects}
+            selectedProjectId={selectedProjectId}
+            statusSnapshot={projectStatus}
+            busy={projectBusy}
+            ragentDiagnosis={ragentDiagnosis}
+            onSelectProject={(id) => {
+              setSelectedProjectId(id);
+              refreshProjectStatus(id);
+            }}
+            onRefreshStatus={refreshProjectStatus}
+            onDiscover={handleDiscoverProject}
+            onSaveProject={handleSaveProject}
+            onDeleteProject={handleDeleteProject}
+            onDiagnoseRagentLegacy={handleDiagnoseRagent}
             onOpenTicket={(tid) => {
               setSelectedTicketId(tid);
               setActiveView('command');

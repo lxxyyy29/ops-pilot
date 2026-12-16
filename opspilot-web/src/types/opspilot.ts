@@ -232,3 +232,131 @@ export interface RagentDiagnosisResult {
   }>;
   rcaSummary: string;
 }
+
+export type ProjectType =
+  | 'JAVA_SPRING'
+  | 'PYTHON'
+  | 'NODE'
+  | 'GO'
+  | 'DOCKER_COMPOSE'
+  | 'GENERIC';
+
+export type ProjectSourceMode = 'NONE' | 'LOCAL_PATH' | 'REMOTE_GIT';
+export type LogSourceType = 'LOCAL_FILE' | 'DOCKER_CONTAINER' | 'REMOTE_HTTP_TAIL';
+
+export interface TopologyNode {
+  id: string;
+  name: string;
+  domain: string;
+  protocol: 'HTTP' | 'TCP' | string;
+  endpoint: string;
+  containerName: string | null;
+  accept4xxAsAlive: boolean;
+  dependsOn: string[];
+  dockerHint: string;
+}
+
+export interface LogSourceConfig {
+  id: string;
+  name: string;
+  type: LogSourceType;
+  pathOrTarget: string;
+  authHeaderEnv: string | null;
+}
+
+export interface ProbeConfig {
+  actuatorHealthUrl: string | null;
+  metricsUrl: string | null;
+}
+
+export interface RemediationWebhookConfig {
+  id: string;
+  name: string;
+  targetNodeId: string;
+  url: string;
+  method: string;
+  bodyTemplate: string | null;
+  authHeaderEnv: string | null;
+}
+
+export interface ProjectProfile {
+  id: number;
+  projectKey: string;
+  displayName: string;
+  projectType: ProjectType | string;
+  sourceMode: ProjectSourceMode | string;
+  repoRoot: string | null;
+  gitRepoUrl: string | null;
+  gitBranch: string | null;
+  basePackage: string | null;
+  topology: TopologyNode[];
+  logSources: LogSourceConfig[];
+  probeConfig: ProbeConfig | null;
+  patrolEnabled: boolean;
+  patrolIntervalSec: number;
+  remediationWebhooks: RemediationWebhookConfig[];
+  enabled: boolean;
+  createTime: string | null;
+  updateTime: string | null;
+}
+
+export interface ProjectUpsertRequest {
+  projectKey: string;
+  displayName: string;
+  projectType: string;
+  sourceMode: string;
+  repoRoot: string | null;
+  gitRepoUrl: string | null;
+  gitBranch: string | null;
+  basePackage: string | null;
+  topology: TopologyNode[];
+  logSources: LogSourceConfig[];
+  probeConfig: ProbeConfig | null;
+  patrolEnabled: boolean;
+  patrolIntervalSec: number;
+  remediationWebhooks: RemediationWebhookConfig[];
+  enabled: boolean;
+}
+
+export interface DiscoverDraftResponse {
+  projectKey: string;
+  displayName: string;
+  projectType: string;
+  sourceMode: string;
+  repoRoot: string;
+  basePackage: string | null;
+  topology: TopologyNode[];
+  logSources: LogSourceConfig[];
+  discoveredFiles: string[];
+}
+
+export interface ComponentHealthStatus {
+  id: string;
+  name: string;
+  domain: string;
+  protocol: string;
+  endpoint: string;
+  containerName: string | null;
+  up: boolean;
+  latencyMs: number;
+  detail: string;
+  dependsOn: string[];
+  role: 'HEALTHY' | 'ROOT_CAUSE_CANDIDATE' | 'CASCADING_IMPACT' | string;
+  blockedBy: string[];
+  dockerHint: string;
+}
+
+export interface ProjectStatusSnapshot {
+  projectId: number;
+  projectKey: string;
+  displayName: string;
+  projectType: string;
+  sourceMode: string;
+  overallStatus: 'HEALTHY' | 'DEGRADED' | 'DOWN' | string;
+  upCount: number;
+  totalCount: number;
+  checkedAt: string;
+  components: ComponentHealthStatus[];
+  rootCauseCandidates: ComponentHealthStatus[];
+  cascadingNodes: ComponentHealthStatus[];
+}

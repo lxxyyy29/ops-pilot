@@ -42,7 +42,17 @@ public class OpsTicket {
 
     private String alertPayload;
 
+    /**
+     * 关联通用接入项目档案 ID（内置四域靶场工单为 NULL）
+     */
+    private Long targetProjectId;
+
     private String rcaSummary;
+
+    /**
+     * 结构化故障锁定结论 JSON（RcaVerdict）
+     */
+    private String rcaVerdictJson;
 
     private String evidenceSnapshot;
 

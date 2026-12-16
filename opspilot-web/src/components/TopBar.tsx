@@ -1,7 +1,7 @@
 import { Activity, Radio, RefreshCw } from 'lucide-react';
 
 interface TopBarProps {
-  activeView: 'command' | 'chaos' | 'resilience' | 'ragent';
+  activeView: 'command' | 'chaos' | 'resilience' | 'projects';
   mode: 'live' | 'demo';
   backendOnline: boolean;
   onChangeMode: (mode: 'live' | 'demo') => void;
@@ -21,9 +21,9 @@ const VIEW_LABELS = {
     title: '高可用治理与防穿透',
     sub: '验证三大保护机制：大模型卡死自动熔断降级、分级防饥饿限流、布隆拦截恶意扫描',
   },
-  ragent: {
-    title: '接入项目：本地 Ragent 监控排查',
-    sub: '零侵入探测本地 Ragent 9 大服务端口 + 扫描 backend.log + 联动 PG16 手册自动建单',
+  projects: {
+    title: '通用项目接入与拓扑根因归约',
+    sub: '零侵入接入本地或远端项目：一键目录自动发现 + 依赖图区分「一级根因」与「连带受影响」',
   },
 };
 

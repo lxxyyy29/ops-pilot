@@ -1,0 +1,501 @@
+package com.opspilot.project;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opspilot.alert.entity.OpsTargetProject;
+import com.opspilot.alert.mapper.OpsTargetProjectMapper;
+import com.opspilot.common.exception.BizException;
+import com.opspilot.common.exception.ErrorCode;
+import com.opspilot.project.TargetProjectModels.LogSourceConfig;
+import com.opspilot.project.TargetProjectModels.ProbeConfig;
+import com.opspilot.project.TargetProjectModels.ProbeOutcome;
+import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
+import com.opspilot.project.TargetProjectModels.ProjectStatusSnapshot;
+import com.opspilot.project.TargetProjectModels.ProjectUpsertRequest;
+import com.opspilot.project.TargetProjectModels.RemediationWebhookConfig;
+import com.opspilot.project.TargetProjectModels.TopologyNode;
+import com.opspilot.project.TopologyRootCauseReducer.ReductionResult;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 通用接入项目档案管理与拓扑探活服务：
+ * - 启动时自动保障控制面表结构幂等就绪，并预置 ragent-local 默认档案（含完整 dependsOn 依赖边）
+ * - 提供 CRUD + 安全白名单校验 + 并发拓扑探活 + 确定性依赖根因归约
+ */
+@Service
+public class TargetProjectService {
+
+    private static final Logger log = LoggerFactory.getLogger(TargetProjectService.class);
+    private static final Set<String> ALLOWED_SOURCE_MODES = Set.of("NONE", "LOCAL_PATH", "REMOTE_GIT");
+    private static final Set<String> ALLOWED_LOG_TYPES = Set.of("LOCAL_FILE", "DOCKER_CONTAINER", "REMOTE_HTTP_TAIL");
+
+    private final OpsTargetProjectMapper projectMapper;
+    private final JdbcTemplate opspilotJdbcTemplate;
+    private final ProjectSecurityValidator securityValidator;
+    private final TopologyRootCauseReducer rootCauseReducer;
+    private final ObjectMapper objectMapper;
+    private final String defaultRagentRootDir;
+
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofMillis(1200))
+            .build();
+
+    private final ExecutorService probeExecutor = Executors.newFixedThreadPool(12, r -> {
+        Thread t = new Thread(r, "ops-project-probe");
+        t.setDaemon(true);
+        return t;
+    });
+
+    public TargetProjectService(
+            OpsTargetProjectMapper projectMapper,
+            @Qualifier("opspilotJdbcTemplate") JdbcTemplate opspilotJdbcTemplate,
+            ProjectSecurityValidator securityValidator,
+            TopologyRootCauseReducer rootCauseReducer,
+            ObjectMapper objectMapper,
+            @Value("${opspilot.targets.ragent.root-dir:C:\\workspace\\ragent-main}") String defaultRagentRootDir) {
+        this.projectMapper = projectMapper;
+        this.opspilotJdbcTemplate = opspilotJdbcTemplate;
+        this.securityValidator = securityValidator;
+        this.rootCauseReducer = rootCauseReducer;
+        this.objectMapper = objectMapper;
+        this.defaultRagentRootDir = defaultRagentRootDir;
+    }
+
+    @PostConstruct
+    public void initializeSchemaAndDefaultProfiles() {
+        ensureSchemaExists();
+        seedDefaultRagentProfileIfAbsent();
+    }
+
+    public List<ProjectProfileDto> listProjects() {
+        return projectMapper.selectAllOrdered().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    public ProjectProfileDto getProject(Long id) {
+        OpsTargetProject entity = projectMapper.selectById(id);
+        if (entity == null) {
+            throw new BizException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在: id=" + id);
+        }
+        return toDto(entity);
+    }
+
+    public ProjectProfileDto getProjectByKey(String projectKey) {
+        OpsTargetProject entity = projectMapper.selectByProjectKey(projectKey);
+        if (entity == null) {
+            throw new BizException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在: projectKey=" + projectKey);
+        }
+        return toDto(entity);
+    }
+
+    public ProjectProfileDto createProject(ProjectUpsertRequest req) {
+        validateUpsertRequest(req);
+        String normalizedKey = req.projectKey().trim();
+        if (projectMapper.selectByProjectKey(normalizedKey) != null) {
+            throw new BizException(ErrorCode.PROJECT_KEY_CONFLICT, "projectKey 已存在: " + normalizedKey);
+        }
+
+        OpsTargetProject entity = new OpsTargetProject();
+        applyRequest(entity, req);
+        LocalDateTime now = LocalDateTime.now();
+        entity.setCreateTime(now);
+        entity.setUpdateTime(now);
+        projectMapper.insert(entity);
+        log.info("创建通用接入项目档案: id={}, projectKey={}, nodes={}",
+                entity.getId(), entity.getProjectKey(), req.topology() != null ? req.topology().size() : 0);
+        return toDto(entity);
+    }
+
+    public ProjectProfileDto updateProject(Long id, ProjectUpsertRequest req) {
+        OpsTargetProject existing = projectMapper.selectById(id);
+        if (existing == null) {
+            throw new BizException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在: id=" + id);
+        }
+        validateUpsertRequest(req);
+
+        String normalizedKey = req.projectKey().trim();
+        OpsTargetProject conflict = projectMapper.selectByProjectKey(normalizedKey);
+        if (conflict != null && !conflict.getId().equals(id)) {
+            throw new BizException(ErrorCode.PROJECT_KEY_CONFLICT, "projectKey 已被其他项目占用: " + normalizedKey);
+        }
+
+        applyRequest(existing, req);
+        existing.setUpdateTime(LocalDateTime.now());
+        projectMapper.updateById(existing);
+        return toDto(existing);
+    }
+
+    public void deleteProject(Long id) {
+        OpsTargetProject existing = projectMapper.selectById(id);
+        if (existing == null) {
+            throw new BizException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在: id=" + id);
+        }
+        projectMapper.deleteById(id);
+        log.info("删除通用接入项目档案: id={}, projectKey={}", id, existing.getProjectKey());
+    }
+
+    /**
+     * 并发探测项目全部拓扑节点并执行确定性依赖根因归约
+     */
+    public ProjectStatusSnapshot inspectProjectStatus(Long id) {
+        ProjectProfileDto profile = getProject(id);
+        List<TopologyNode> nodes = profile.topology();
+
+        Map<String, CompletableFuture<ProbeOutcome>> futureMap = new LinkedHashMap<>();
+        for (TopologyNode node : nodes) {
+            futureMap.put(node.id(), CompletableFuture.supplyAsync(() -> probeNode(node), probeExecutor));
+        }
+
+        Map<String, ProbeOutcome> outcomes = new LinkedHashMap<>();
+        for (Map.Entry<String, CompletableFuture<ProbeOutcome>> entry : futureMap.entrySet()) {
+            outcomes.put(entry.getKey(), entry.getValue().join());
+        }
+
+        ReductionResult reduced = rootCauseReducer.reduce(nodes, outcomes);
+        int upCount = (int) reduced.components().stream().filter(c -> c.up()).count();
+        int total = reduced.components().size();
+        String overall = total == 0 ? "HEALTHY"
+                : (upCount == total ? "HEALTHY" : (upCount == 0 ? "DOWN" : "DEGRADED"));
+
+        return new ProjectStatusSnapshot(
+                profile.id(),
+                profile.projectKey(),
+                profile.displayName(),
+                profile.projectType(),
+                profile.sourceMode(),
+                overall,
+                upCount,
+                total,
+                Instant.now().toString(),
+                reduced.components(),
+                reduced.rootCauseCandidates(),
+                reduced.cascadingNodes()
+        );
+    }
+
+    private ProbeOutcome probeNode(TopologyNode node) {
+        String protocol = node.protocol() == null ? "HTTP" : node.protocol().toUpperCase(Locale.ROOT);
+        if ("TCP".equals(protocol)) {
+            return probeTcp(node.endpoint());
+        }
+        return probeHttp(node.endpoint(), node.accept4xxAsAlive());
+    }
+
+    private ProbeOutcome probeHttp(String url, boolean accept4xxAsAlive) {
+        long start = System.currentTimeMillis();
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofMillis(1200))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            int code = resp.statusCode();
+            boolean alive = (code >= 200 && code < 400) || (accept4xxAsAlive && code >= 400 && code < 500);
+            String detail = alive
+                    ? "服务在线（HTTP " + code + "，" + elapsed + "ms）"
+                    : "响应异常（HTTP " + code + "）";
+            return new ProbeOutcome(alive, elapsed, detail);
+        } catch (Exception ex) {
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new ProbeOutcome(false, elapsed, "连接失败（服务未启动或端口未监听）");
+        }
+    }
+
+    private ProbeOutcome probeTcp(String endpoint) {
+        long start = System.currentTimeMillis();
+        try {
+            int colon = endpoint.lastIndexOf(':');
+            String host = endpoint.substring(0, colon).trim();
+            int port = Integer.parseInt(endpoint.substring(colon + 1).trim());
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(host, port), 1000);
+            }
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new ProbeOutcome(true, elapsed, "端口连通正常（" + elapsed + "ms）");
+        } catch (Exception ex) {
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new ProbeOutcome(false, elapsed, "端口未监听（容器或服务未启动）");
+        }
+    }
+
+    private void validateUpsertRequest(ProjectUpsertRequest req) {
+        securityValidator.validateProjectKey(req.projectKey());
+
+        String sourceMode = normalizeSourceMode(req.sourceMode());
+        if ("LOCAL_PATH".equals(sourceMode)) {
+            securityValidator.validateLocalPath(req.repoRoot(), false, false);
+        } else if ("REMOTE_GIT".equals(sourceMode)) {
+            if (req.gitRepoUrl() == null || req.gitRepoUrl().isBlank()) {
+                throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "sourceMode=REMOTE_GIT 时必须填写 gitRepoUrl");
+            }
+            securityValidator.validateGitRepoUrl(req.gitRepoUrl());
+        } else if (req.repoRoot() != null && !req.repoRoot().isBlank()) {
+            securityValidator.validateLocalPath(req.repoRoot(), false, false);
+        }
+
+        if (req.gitRepoUrl() != null && !req.gitRepoUrl().isBlank()) {
+            securityValidator.validateGitRepoUrl(req.gitRepoUrl());
+        }
+
+        if (req.topology() != null) {
+            for (TopologyNode node : req.topology()) {
+                if (node.id() == null || node.id().isBlank() || node.name() == null || node.name().isBlank()) {
+                    throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "拓扑节点必须包含 id 与 name");
+                }
+                securityValidator.validateContainerName(node.containerName());
+                String protocol = node.protocol() == null ? "HTTP" : node.protocol().toUpperCase(Locale.ROOT);
+                if ("TCP".equals(protocol)) {
+                    securityValidator.validateTcpEndpoint(node.endpoint(), "topology.endpoint(" + node.id() + ")");
+                } else {
+                    securityValidator.validateRemoteHttpUrl(node.endpoint(), "topology.endpoint(" + node.id() + ")");
+                }
+            }
+        }
+
+        if (req.logSources() != null) {
+            for (LogSourceConfig src : req.logSources()) {
+                String type = src.type() == null ? "LOCAL_FILE" : src.type().toUpperCase(Locale.ROOT);
+                if (!ALLOWED_LOG_TYPES.contains(type)) {
+                    throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "不支持的日志源类型: " + type);
+                }
+                if ("REMOTE_HTTP_TAIL".equals(type)) {
+                    securityValidator.validateRemoteHttpUrl(src.pathOrTarget(), "logSource.url");
+                } else if ("DOCKER_CONTAINER".equals(type)) {
+                    securityValidator.validateContainerName(src.pathOrTarget());
+                } else if (src.pathOrTarget() != null && src.pathOrTarget().contains("..")) {
+                    throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED, "本地日志路径禁止包含 .. 目录穿越");
+                }
+            }
+        }
+
+        if (req.probeConfig() != null) {
+            if (req.probeConfig().actuatorHealthUrl() != null && !req.probeConfig().actuatorHealthUrl().isBlank()) {
+                securityValidator.validateRemoteHttpUrl(req.probeConfig().actuatorHealthUrl(), "probeConfig.actuatorHealthUrl");
+            }
+            if (req.probeConfig().metricsUrl() != null && !req.probeConfig().metricsUrl().isBlank()) {
+                securityValidator.validateRemoteHttpUrl(req.probeConfig().metricsUrl(), "probeConfig.metricsUrl");
+            }
+        }
+
+        if (req.remediationWebhooks() != null) {
+            for (RemediationWebhookConfig wh : req.remediationWebhooks()) {
+                securityValidator.validateRemoteHttpUrl(wh.url(), "remediationWebhook.url");
+            }
+        }
+    }
+
+    private void applyRequest(OpsTargetProject entity, ProjectUpsertRequest req) {
+        entity.setProjectKey(req.projectKey().trim());
+        entity.setDisplayName(req.displayName().trim());
+        entity.setProjectType(req.projectType() != null && !req.projectType().isBlank()
+                ? req.projectType().trim().toUpperCase(Locale.ROOT)
+                : "GENERIC");
+        entity.setSourceMode(normalizeSourceMode(req.sourceMode()));
+        entity.setRepoRoot(trimToNull(req.repoRoot()));
+        entity.setGitRepoUrl(trimToNull(req.gitRepoUrl()));
+        entity.setGitBranch(req.gitBranch() != null && !req.gitBranch().isBlank() ? req.gitBranch().trim() : "main");
+        entity.setBasePackage(trimToNull(req.basePackage()));
+        entity.setTopologyJson(toJson(req.topology() != null ? req.topology() : List.of()));
+        entity.setLogSourcesJson(toJson(req.logSources() != null ? req.logSources() : List.of()));
+        entity.setProbeConfigJson(req.probeConfig() != null ? toJson(req.probeConfig()) : null);
+        entity.setPatrolEnabled(Boolean.TRUE.equals(req.patrolEnabled()));
+        int interval = req.patrolIntervalSec() != null ? req.patrolIntervalSec() : 60;
+        entity.setPatrolIntervalSec(Math.max(15, Math.min(interval, 3600)));
+        entity.setRemediationWebhooksJson(req.remediationWebhooks() != null ? toJson(req.remediationWebhooks()) : "[]");
+        entity.setEnabled(req.enabled() == null || req.enabled());
+    }
+
+    private ProjectProfileDto toDto(OpsTargetProject e) {
+        return new ProjectProfileDto(
+                e.getId(),
+                e.getProjectKey(),
+                e.getDisplayName(),
+                e.getProjectType(),
+                e.getSourceMode(),
+                e.getRepoRoot(),
+                e.getGitRepoUrl(),
+                e.getGitBranch(),
+                e.getBasePackage(),
+                parseList(e.getTopologyJson(), new TypeReference<>() {}),
+                parseList(e.getLogSourcesJson(), new TypeReference<>() {}),
+                parseObject(e.getProbeConfigJson(), ProbeConfig.class),
+                Boolean.TRUE.equals(e.getPatrolEnabled()),
+                e.getPatrolIntervalSec() != null ? e.getPatrolIntervalSec() : 60,
+                parseList(e.getRemediationWebhooksJson(), new TypeReference<>() {}),
+                e.getEnabled() == null || e.getEnabled(),
+                e.getCreateTime() != null ? e.getCreateTime().toString() : null,
+                e.getUpdateTime() != null ? e.getUpdateTime().toString() : null
+        );
+    }
+
+    private void ensureSchemaExists() {
+        try {
+            opspilotJdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS ops_target_project (
+                        id                        BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        project_key               VARCHAR(64)  NOT NULL,
+                        display_name              VARCHAR(128) NOT NULL,
+                        project_type              VARCHAR(32)  NOT NULL DEFAULT 'GENERIC',
+                        source_mode               VARCHAR(16)  NOT NULL DEFAULT 'NONE',
+                        repo_root                 VARCHAR(512) NULL,
+                        git_repo_url              VARCHAR(512) NULL,
+                        git_branch                VARCHAR(64)  NULL DEFAULT 'main',
+                        base_package              VARCHAR(128) NULL,
+                        topology_json             JSON         NOT NULL,
+                        log_sources_json          JSON         NOT NULL,
+                        probe_config_json         JSON         NULL,
+                        patrol_enabled            TINYINT(1)   NOT NULL DEFAULT 0,
+                        patrol_interval_sec       INT          NOT NULL DEFAULT 60,
+                        remediation_webhooks_json JSON         NULL,
+                        enabled                   TINYINT(1)   NOT NULL DEFAULT 1,
+                        create_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                        update_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+                        UNIQUE KEY uk_project_key (project_key)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                    """);
+            addColumnIfMissing("ops_ticket", "target_project_id",
+                    "ALTER TABLE ops_ticket ADD COLUMN target_project_id BIGINT NULL COMMENT '关联通用接入项目ID' AFTER alert_payload");
+            addColumnIfMissing("ops_ticket", "rca_verdict_json",
+                    "ALTER TABLE ops_ticket ADD COLUMN rca_verdict_json TEXT NULL COMMENT '结构化故障锁定结论' AFTER rca_summary");
+        } catch (Exception ex) {
+            log.warn("自动初始化 ops_target_project 表结构跳过或异常: {}", ex.getMessage());
+        }
+    }
+
+    private void addColumnIfMissing(String table, String column, String alterSql) {
+        Integer count = opspilotJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+                Integer.class, table, column);
+        if (count == null || count == 0) {
+            opspilotJdbcTemplate.execute(alterSql);
+            log.info("自动补齐控制面表字段: {}.{}", table, column);
+        }
+    }
+
+    private void seedDefaultRagentProfileIfAbsent() {
+        try {
+            if (projectMapper.selectByProjectKey("ragent-local") != null) {
+                return;
+            }
+            List<TopologyNode> ragentTopology = List.of(
+                    new TopologyNode("ragent-backend", "Ragent 主服务 (:9090)", "APP", "HTTP",
+                            "http://127.0.0.1:9090/api/ragent/", null, true,
+                            List.of("ragent-postgres", "ragent-redis", "rocketmq", "ragent-rustfs", "lightrag", "ragent-mcp"),
+                            "在 ragent-main 目录启动 Spring Boot (port 9090)"),
+                    new TopologyNode("ragent-postgres", "PostgreSQL 向量库 (:5432)", "DB", "TCP",
+                            "127.0.0.1:5432", "ragent-postgres", true, List.of(), "docker start ragent-postgres"),
+                    new TopologyNode("ragent-redis", "Redis 缓存 (:6379)", "REDIS", "TCP",
+                            "127.0.0.1:6379", "ragent-redis", true, List.of(), "docker start ragent-redis"),
+                    new TopologyNode("lightrag", "LightRAG 知识图谱 (:9621)", "APP", "HTTP",
+                            "http://127.0.0.1:9621/health", "lightrag", false,
+                            List.of("neo4j", "ollama"), "docker start lightrag"),
+                    new TopologyNode("neo4j", "Neo4j 图数据库 (:7474)", "DB", "HTTP",
+                            "http://127.0.0.1:7474", "neo4j", true, List.of(), "docker start neo4j"),
+                    new TopologyNode("ragent-rustfs", "RustFS 对象存储 (:9000)", "APP", "HTTP",
+                            "http://127.0.0.1:9000", "ragent-rustfs", true, List.of(), "docker start ragent-rustfs"),
+                    new TopologyNode("rocketmq", "RocketMQ NameSrv (:9876)", "MQ", "TCP",
+                            "127.0.0.1:9876", "ragent-rmqnamesrv", true, List.of(), "共用 9876 或启动 ragent-rmqnamesrv"),
+                    new TopologyNode("ragent-mcp", "MCP 工具服务 (:9099)", "APP", "HTTP",
+                            "http://127.0.0.1:9099", null, true, List.of(), "启动 ragent-main/mcp-server (port 9099)"),
+                    new TopologyNode("ollama", "Ollama 本地模型 (:11434)", "APP", "HTTP",
+                            "http://127.0.0.1:11434/api/tags", null, false, List.of(), "ollama serve")
+            );
+            List<LogSourceConfig> logSources = List.of(
+                    new LogSourceConfig("ragent-backend-log", "backend.log", "LOCAL_FILE", "backend.log", null),
+                    new LogSourceConfig("ragent-mcp-log", "mcp-server.log", "LOCAL_FILE", "mcp-server.log", null)
+            );
+            OpsTargetProject entity = new OpsTargetProject();
+            entity.setProjectKey("ragent-local");
+            entity.setDisplayName("Ragent AI（预置本地档案）");
+            entity.setProjectType("JAVA_SPRING");
+            entity.setSourceMode("LOCAL_PATH");
+            entity.setRepoRoot(defaultRagentRootDir);
+            entity.setGitBranch("main");
+            entity.setBasePackage("com.nageoffer.ai.ragent");
+            entity.setTopologyJson(toJson(ragentTopology));
+            entity.setLogSourcesJson(toJson(logSources));
+            entity.setPatrolEnabled(false);
+            entity.setPatrolIntervalSec(60);
+            entity.setRemediationWebhooksJson("[]");
+            entity.setEnabled(true);
+            LocalDateTime now = LocalDateTime.now();
+            entity.setCreateTime(now);
+            entity.setUpdateTime(now);
+            projectMapper.insert(entity);
+            log.info("已自动预置默认项目档案: ragent-local (id={})", entity.getId());
+        } catch (Exception ex) {
+            log.warn("预置 ragent-local 档案跳过: {}", ex.getMessage());
+        }
+    }
+
+    private static String normalizeSourceMode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "NONE";
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_SOURCE_MODES.contains(upper)) {
+            throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "不支持的 sourceMode: " + raw);
+        }
+        return upper;
+    }
+
+    private static String trimToNull(String val) {
+        return (val == null || val.isBlank()) ? null : val.trim();
+    }
+
+    private String toJson(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return "[]";
+        }
+    }
+
+    private <T> List<T> parseList(String json, TypeReference<List<T>> typeRef) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, typeRef);
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    private <T> T parseObject(String json, Class<T> clazz) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, clazz);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+}
