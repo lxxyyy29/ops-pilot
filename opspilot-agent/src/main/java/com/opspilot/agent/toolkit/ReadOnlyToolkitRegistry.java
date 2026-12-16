@@ -17,8 +17,11 @@ public class ReadOnlyToolkitRegistry {
 
     private final List<ToolDefinition> allReadOnlyTools;
 
-    public ReadOnlyToolkitRegistry(TargetProbePort probePort) {
+    public ReadOnlyToolkitRegistry(TargetProbePort probePort, @org.springframework.beans.factory.annotation.Autowired(required = false) SearchSopTool searchSopTool) {
         List<ToolDefinition> tools = new ArrayList<>();
+        if (searchSopTool != null) {
+            tools.add(searchSopTool.definition());
+        }
 
         tools.add(new ToolDefinition(
                 "queryActiveSlowSql",
