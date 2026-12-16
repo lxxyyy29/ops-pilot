@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Stage 1 混合分诊路由器（HybridTriageRouter · 对齐设计基线 §4.2）：
@@ -58,20 +59,34 @@ public class HybridTriageRouter {
             matched.add(declared);
         }
 
-        // 2. 确定性规则关键词扫描（支持识别复合故障涉及的多个故障域）
+        // 2. 确定性规则关键词扫描（ASCII 缩写强制词边界匹配，避免 bloom 误命中 oom、flag 误命中 lag 等子串陷阱）
         String text = ((ticket.getAlertFingerprint() != null ? ticket.getAlertFingerprint() : "")
                 + " " + (ticket.getAlertPayload() != null ? ticket.getAlertPayload() : "")).toLowerCase(Locale.ROOT);
 
-        if (containsAny(text, "hikari", "mysql", "sql", "db_pool", "deadlock", "慢查询", "连接池")) {
+        boolean hasRedis = containsAny(text, "redis", "bigkey", "大key", "slowlog", "缓存", "hotkey")
+                || containsAsciiWord(text, "bloom");
+        boolean hasDb = containsAny(text, "hikari", "mysql", "db_pool", "deadlock", "慢sql", "连接池")
+                || containsAsciiWord(text, "sql")
+                || (text.contains("慢查询") && !hasRedis);
+        boolean hasMq = containsAny(text, "rocketmq", "consumerlag", "消息积压", "消费积压", "死信", "消费组")
+                || containsAsciiWord(text, "mq")
+                || containsAsciiWord(text, "lag")
+                || containsAsciiWord(text, "dlq");
+        boolean hasApp = containsAny(text, "nullpointer", "threadpool", "rejected", "fullgc", "线程池")
+                || containsAsciiWord(text, "npe")
+                || containsAsciiWord(text, "oom")
+                || containsAsciiWord(text, "500");
+
+        if (hasDb) {
             matched.add(FaultDomain.DB);
         }
-        if (containsAny(text, "redis", "bigkey", "大key", "slowlog", "缓存", "hotkey", "bloom")) {
+        if (hasRedis) {
             matched.add(FaultDomain.REDIS);
         }
-        if (containsAny(text, "rocketmq", "mq", "consumerlag", "lag", "dlq", "消息积压", "消费积压", "死信", "消费组")) {
+        if (hasMq) {
             matched.add(FaultDomain.MQ);
         }
-        if (containsAny(text, "npe", "nullpointer", "threadpool", "rejected", "500", "oom", "fullgc", "线程池")) {
+        if (hasApp) {
             matched.add(FaultDomain.APP);
         }
 
@@ -145,5 +160,11 @@ public class HybridTriageRouter {
             }
         }
         return false;
+    }
+
+    private static boolean containsAsciiWord(String haystack, String word) {
+        return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(word) + "(?![a-z0-9])")
+                .matcher(haystack)
+                .find();
     }
 }
