@@ -38,6 +38,11 @@ opspilot:
       url: jdbc:postgresql://${OPSPILOT_PG_HOST:127.0.0.1}:${OPSPILOT_PG_PORT:15432}/${OPSPILOT_PG_DB:opspilot_rag}
       username: ${OPSPILOT_PG_USER:opspilot}
       password: ${OPSPILOT_PG_PASSWORD:opspilot_pg_dev}
+    embedding:
+      base-url: ${OPSPILOT_EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${OPSPILOT_EMBEDDING_API_KEY:}
+      model: ${OPSPILOT_EMBEDDING_MODEL:text-embedding-v3}
+      dimensions: 1024
   simulator:
     db:
       url: jdbc:mysql://${OPSPILOT_MYSQL_HOST:127.0.0.1}:${OPSPILOT_MYSQL_PORT:13306}/opspilot_sim?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
