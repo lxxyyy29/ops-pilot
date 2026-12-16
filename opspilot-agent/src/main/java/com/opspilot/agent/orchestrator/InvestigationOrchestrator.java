@@ -1,5 +1,7 @@
 package com.opspilot.agent.orchestrator;
 
+import com.opspilot.agent.governance.DeterministicRuleFallbackEngine;
+import com.opspilot.agent.governance.DeterministicRuleFallbackEngine.FallbackReport;
 import com.opspilot.agent.orchestrator.HybridTriageRouter.TriagePlan;
 import com.opspilot.agent.runtime.AgentRuntime;
 import com.opspilot.agent.runtime.AgentRuntime.AgentContext;
@@ -13,12 +15,17 @@ import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.service.AuditLogService;
 import com.opspilot.alert.service.TicketStateMachineService;
 import com.opspilot.alert.service.TicketStateMachineService.TransitionPatch;
+import com.opspilot.common.enums.DiagnosisMode;
 import com.opspilot.common.enums.FaultDomain;
+import com.opspilot.common.enums.Severity;
 import com.opspilot.common.enums.StepType;
 import com.opspilot.common.enums.TicketEventType;
 import com.opspilot.common.enums.TicketStatus;
+import com.opspilot.common.exception.BizException;
+import com.opspilot.common.exception.ErrorCode;
 import com.opspilot.common.spi.TicketEventPublisher;
 import com.opspilot.common.trace.TraceContext;
+import com.opspilot.gov.circuit.LlmCircuitBreaker;
 import com.opspilot.rag.retrieval.HybridSearchService;
 import com.opspilot.rag.retrieval.HybridSearchService.SearchHit;
 import com.opspilot.rag.retrieval.HybridSearchService.SearchResponse;
@@ -61,6 +68,8 @@ public class InvestigationOrchestrator {
     private final ReadOnlyToolkitRegistry toolkitRegistry;
     private final RemediationToolRegistry remediationToolRegistry;
     private final HybridTriageRouter triageRouter;
+    private final DeterministicRuleFallbackEngine ruleFallbackEngine;
+    private final LlmCircuitBreaker circuitBreaker;
     private final TicketEventPublisher eventPublisher;
     private final HybridSearchService hybridSearchService;
     private final AuditLogService auditLogService;
@@ -74,6 +83,8 @@ public class InvestigationOrchestrator {
             ReadOnlyToolkitRegistry toolkitRegistry,
             @Autowired(required = false) RemediationToolRegistry remediationToolRegistry,
             @Autowired(required = false) HybridTriageRouter triageRouter,
+            @Autowired(required = false) DeterministicRuleFallbackEngine ruleFallbackEngine,
+            @Autowired(required = false) LlmCircuitBreaker circuitBreaker,
             @Autowired(required = false) TicketEventPublisher eventPublisher,
             @Autowired(required = false) HybridSearchService hybridSearchService,
             @Autowired(required = false) AuditLogService auditLogService,
@@ -84,6 +95,8 @@ public class InvestigationOrchestrator {
         this.toolkitRegistry = toolkitRegistry;
         this.remediationToolRegistry = remediationToolRegistry;
         this.triageRouter = triageRouter != null ? triageRouter : new HybridTriageRouter(null);
+        this.ruleFallbackEngine = ruleFallbackEngine;
+        this.circuitBreaker = circuitBreaker;
         this.eventPublisher = eventPublisher;
         this.hybridSearchService = hybridSearchService;
         this.auditLogService = auditLogService;
@@ -155,6 +168,26 @@ public class InvestigationOrchestrator {
                     TransitionPatch.resolved(finalDomain, result.finalReport(), result.evidenceSnapshotJson())
             );
         } catch (Exception ex) {
+            // 若命中 LLM 熔断（OPEN）或限流降级且规则兜底引擎已装配 -> 优雅降级产出 DEGRADED_DONE（绝不拖垮主链路）
+            if (ruleFallbackEngine != null && shouldTriggerRuleDegradation(ex)) {
+                FaultDomain fallbackDomain = triageRouter.route(ticket).primaryDomain();
+                FallbackReport degraded = ruleFallbackEngine.diagnoseByRules(ticket, fallbackDomain, ex.getMessage());
+                return ticketService.transition(
+                        ticketId,
+                        TicketStatus.INVESTIGATING,
+                        TicketStatus.DEGRADED_DONE,
+                        new TransitionPatch(
+                                degraded.resolvedDomain(),
+                                DiagnosisMode.RULE_DEGRADED,
+                                degraded.rcaSummary(),
+                                degraded.evidenceSnapshotJson(),
+                                null,
+                                java.time.LocalDateTime.now(),
+                                "LLM 熔断触发确定性规则引擎降级初判"
+                        )
+                );
+            }
+
             log.error("智能排障执行异常: ticketId={}, err={}", ticketId, ex.getMessage(), ex);
             if (eventPublisher != null) {
                 eventPublisher.publish(ticketId, TicketEventType.ERROR, "Orchestrator", Map.of(
@@ -202,6 +235,7 @@ public class InvestigationOrchestrator {
                 ticket.getTicketNo(),
                 TraceContext.getTraceId(),
                 targetDomain,
+                parseSeverity(ticket.getSeverity()),
                 buildUserPrompt(ticket, targetDomain, ragHits),
                 new EvidenceLedger()
         );
@@ -292,6 +326,7 @@ public class InvestigationOrchestrator {
                 ticket.getTicketNo(),
                 traceId,
                 FaultDomain.UNKNOWN,
+                parseSeverity(ticket.getSeverity()),
                 buildSynthesizerUserPrompt(ticket, outcomes, sharedLedger, ragHits),
                 sharedLedger
         );
@@ -330,6 +365,7 @@ public class InvestigationOrchestrator {
                 ticket.getTicketNo(),
                 traceId,
                 domain,
+                parseSeverity(ticket.getSeverity()),
                 buildUserPrompt(ticket, domain, List.of()),
                 sharedLedger
         );
@@ -521,6 +557,33 @@ public class InvestigationOrchestrator {
                         .append(hit.headingPath()).append("\n")
                         .append("   摘要：").append(hit.content()).append("\n");
             }
+        }
+    }
+
+    private boolean shouldTriggerRuleDegradation(Throwable ex) {
+        if (circuitBreaker != null && circuitBreaker.isOpen()) {
+            return true;
+        }
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof BizException biz
+                    && (biz.getErrorCode() == ErrorCode.LLM_CIRCUIT_OPEN
+                    || biz.getErrorCode() == ErrorCode.LLM_RATE_LIMITED)) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    private static Severity parseSeverity(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Severity.P1;
+        }
+        try {
+            return Severity.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return Severity.P1;
         }
     }
 

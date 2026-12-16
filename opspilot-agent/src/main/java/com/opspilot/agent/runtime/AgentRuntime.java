@@ -3,6 +3,7 @@ package com.opspilot.agent.runtime;
 import com.opspilot.agent.toolkit.EvidenceLedger;
 import com.opspilot.agent.toolkit.ToolDefinition;
 import com.opspilot.common.enums.FaultDomain;
+import com.opspilot.common.enums.Severity;
 
 import java.util.List;
 
@@ -28,9 +29,19 @@ public interface AgentRuntime {
             String ticketNo,
             String traceId,
             FaultDomain faultDomain,
+            Severity severity,
             String userPrompt,
             EvidenceLedger evidenceLedger
     ) {
+        public AgentContext(
+                Long ticketId,
+                String ticketNo,
+                String traceId,
+                FaultDomain faultDomain,
+                String userPrompt,
+                EvidenceLedger evidenceLedger) {
+            this(ticketId, ticketNo, traceId, faultDomain, Severity.P1, userPrompt, evidenceLedger);
+        }
     }
 
     record AgentExecutionResult(
