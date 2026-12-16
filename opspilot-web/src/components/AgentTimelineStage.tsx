@@ -63,6 +63,8 @@ const TOOL_DESC: Record<string, string> = {
   readProjectSourceOrConfig: '只读截取目标源码/配置脱敏上下文 (±25 行)',
   inspectProjectRecentGitChanges: '查询目标项目近期 Git 提交与变更文件',
   probeProjectRuntimeMetrics: '探测项目 Actuator 健康与运行态指标',
+  startOrRestartProjectContainer: '按档案白名单启动/重启本机 Docker 容器',
+  invokeProjectRemediationWebhook: '调用项目档案预登记的远端自愈 Webhook',
   searchSop: 'PG16 混合检索历史运维 SOP 手册',
 };
 

@@ -13,8 +13,6 @@ import type {
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
-  RagentDiagnosisResult,
-  RagentStatusSnapshot,
   Severity,
   SimFaultDomain,
   SimulatorStatus,
@@ -126,9 +124,6 @@ export const liveApi = {
   getGovernanceStatus: () => requestJson<GovernanceStatus>('/api/governance/status'),
   resetCircuitBreaker: () =>
     requestJson<CircuitBreakerSnapshot>('/api/governance/circuit/reset', { method: 'POST' }),
-  getRagentStatus: () => requestJson<RagentStatusSnapshot>('/api/targets/ragent/status'),
-  seedRagentSops: () => requestJson<Array<Record<string, unknown>>>('/api/targets/ragent/sops/seed', { method: 'POST' }),
-  diagnoseRagent: () => requestJson<RagentDiagnosisResult>('/api/targets/ragent/diagnose', { method: 'POST' }),
   listProjects: () => requestJson<ProjectProfile[]>('/api/projects'),
   discoverProject: (repoRoot: string) =>
     requestJson<DiscoverDraftResponse>('/api/projects/discover', {

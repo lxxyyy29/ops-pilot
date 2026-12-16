@@ -5,11 +5,11 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 定义并实现 `ProjectRemediationPort`（支持本机白名单 Docker `start/restart` 与远端项目预登记白名单自愈 Webhook），注册为高危修复工具并受 HITL 高危闸门拦截
-- [ ] 延续服务端零信任审批机制：前端仅可提交 `APPROVE / REJECT` 与备注，改包篡改容器名/Webhook URL、跨项目或跨工单越权审批 100% 拦截；代码/配置类根因严禁自动改盘
-- [ ] 审批执行完成后进入 `VERIFYING`，由 `VerifierAgent` 复查目标项目拓扑与健康状态：目标组件恢复在线则 CAS 闭环 `RESOLVED`；未恢复则按既有策略最多重查 1 次后转 `MANUAL_REQUIRED`
-- [ ] 移除历史硬编码 Ragent 专属诊断模板逻辑（如需兼容旧 URL 仅保留向 `ragent-local` 档案的薄代理），保持代码库高内聚
-- [ ] 同步更新仓库 `README.md` 说明通用多语言项目接入、三入口触发与深度故障锁定闭环能力
-- [ ] 新增集成测试覆盖 Docker 启停与远端 Webhook 桩的 HITL 挂起、并发审批仲裁、越权篡改拦截与 `VerifierAgent` 自动复查闭环，全仓 `mvn test` 与前端构建全绿
+- [x] 定义并实现 `ProjectRemediationPort`（支持本机白名单 Docker `start/restart` 与远端项目预登记白名单自愈 Webhook），注册为高危修复工具并受 HITL 高危闸门拦截
+- [x] 延续服务端零信任审批机制：前端仅可提交 `APPROVE / REJECT` 与备注，改包篡改容器名/Webhook URL、跨项目或跨工单越权审批 100% 拦截；代码/配置类根因严禁自动改盘
+- [x] 审批执行完成后进入 `VERIFYING`，由 `VerifierAgent` 复查目标项目拓扑与健康状态：目标组件恢复在线则 CAS 闭环 `RESOLVED`；未恢复则按既有策略最多重查 1 次后转 `MANUAL_REQUIRED`
+- [x] 移除历史硬编码 Ragent 专属诊断模板逻辑（如需兼容旧 URL 仅保留向 `ragent-local` 档案的薄代理），保持代码库高内聚
+- [x] 同步更新仓库 `README.md` 说明通用多语言项目接入、三入口触发与深度故障锁定闭环能力
+- [x] 新增集成测试覆盖 Docker 启停与远端 Webhook 桩的 HITL 挂起、并发审批仲裁、越权篡改拦截与 `VerifierAgent` 自动复查闭环，全仓 `mvn test` 与前端构建全绿

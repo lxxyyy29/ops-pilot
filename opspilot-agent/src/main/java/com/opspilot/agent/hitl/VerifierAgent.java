@@ -1,5 +1,8 @@
 package com.opspilot.agent.hitl;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opspilot.agent.toolkit.RemediationToolRegistry;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.entity.OpsTicketAction;
 import com.opspilot.alert.service.AuditLogService;
@@ -9,6 +12,9 @@ import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.enums.StepType;
 import com.opspilot.common.enums.TicketEventType;
 import com.opspilot.common.enums.TicketStatus;
+import com.opspilot.common.spi.ProjectProbePort;
+import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
+import com.opspilot.common.spi.ProjectProbePort.ProjectTopologyEvidence;
 import com.opspilot.common.spi.TargetProbePort;
 import com.opspilot.common.spi.TargetProbePort.MqConsumerLagInfo;
 import com.opspilot.common.spi.TargetProbePort.PoolMetrics;
@@ -44,6 +50,8 @@ public class VerifierAgent {
     private static final int DB_SLOW_SQL_CHECK_THRESHOLD_SEC = 5;
 
     private final TargetProbePort targetProbePort;
+    private final ProjectProbePort projectProbePort;
+    private final ObjectMapper objectMapper;
     private final TicketStateMachineService ticketService;
     private final TicketEventPublisher eventPublisher;
     private final AuditLogService auditLogService;
@@ -52,10 +60,24 @@ public class VerifierAgent {
     public VerifierAgent(
             TargetProbePort targetProbePort,
             TicketStateMachineService ticketService,
+            TicketEventPublisher eventPublisher,
+            AuditLogService auditLogService,
+            long settleWaitMs) {
+        this(targetProbePort, null, new ObjectMapper(), ticketService, eventPublisher, auditLogService, settleWaitMs);
+    }
+
+    @Autowired
+    public VerifierAgent(
+            TargetProbePort targetProbePort,
+            @Autowired(required = false) ProjectProbePort projectProbePort,
+            @Autowired(required = false) ObjectMapper objectMapper,
+            TicketStateMachineService ticketService,
             @Autowired(required = false) TicketEventPublisher eventPublisher,
             @Autowired(required = false) AuditLogService auditLogService,
             @Value("${opspilot.verifier.settle-ms:1500}") long settleWaitMs) {
         this.targetProbePort = targetProbePort;
+        this.projectProbePort = projectProbePort;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.ticketService = ticketService;
         this.eventPublisher = eventPublisher;
         this.auditLogService = auditLogService;
@@ -85,7 +107,9 @@ public class VerifierAgent {
         }
 
         FaultDomain domain = parseDomain(ticket.getFaultDomain());
-        HealthCheckResult check = evaluateDomainHealth(domain, remediationResult);
+        HealthCheckResult check = (ticket.getTargetProjectId() != null && projectProbePort != null)
+                ? evaluateExternalProjectHealth(ticket, action, remediationResult)
+                : evaluateDomainHealth(domain, remediationResult);
         long costMs = System.currentTimeMillis() - startMs;
 
         Map<String, Object> verifyPayload = new LinkedHashMap<>();
@@ -146,6 +170,79 @@ public class VerifierAgent {
         );
         log.error("VerifierAgent 多次验证未通过，工单已转 MANUAL_REQUIRED: ticketId={}", ticket.getId());
         return new VerificationOutcome(false, false, manual.getStatus(), manualSummary, check.metrics());
+    }
+
+    private HealthCheckResult evaluateExternalProjectHealth(
+            OpsTicket ticket,
+            OpsTicketAction action,
+            RemediationResult remediationResult) {
+        Long projectId = ticket.getTargetProjectId();
+        Map<String, Object> metrics = new LinkedHashMap<>();
+        metrics.put("targetProjectId", projectId);
+
+        ProjectTopologyEvidence topology = projectProbePort.probeProjectTopology(projectId);
+        metrics.put("projectKey", topology.projectKey());
+        metrics.put("overallStatus", topology.overallStatus());
+        metrics.put("upCount", topology.upCount());
+        metrics.put("totalCount", topology.totalCount());
+        metrics.put("rootCauseNodeIds", topology.rootCauseNodeIds());
+
+        boolean remediationOk = remediationResult == null || remediationResult.success();
+        boolean topologyHealthy = "HEALTHY".equalsIgnoreCase(topology.overallStatus())
+                || topology.rootCauseNodeIds() == null
+                || topology.rootCauseNodeIds().isEmpty();
+
+        if (RemediationToolRegistry.TOOL_PROJECT_CONTAINER_ACTION.equals(action.getToolName())) {
+            String targetContainer = extractParamText(action.getToolParamsJson(), "containerName");
+            metrics.put("targetContainer", targetContainer);
+
+            List<ContainerRuntimeInfo> containers = projectProbePort.inspectProjectContainers(projectId, 5);
+            ContainerRuntimeInfo matched = containers.stream()
+                    .filter(c -> targetContainer != null && targetContainer.equals(c.containerName()))
+                    .findFirst()
+                    .orElse(null);
+
+            boolean containerRunning = matched != null && matched.found() && matched.running();
+            metrics.put("containerRunning", containerRunning);
+            if (matched != null) {
+                metrics.put("containerStatus", matched.status());
+                metrics.put("containerExitCode", matched.exitCode());
+            }
+
+            boolean passed = remediationOk && (topologyHealthy || containerRunning);
+            String summary = passed
+                    ? String.format("项目 [%s] 容器 [%s] 已恢复运行（拓扑在线 %d/%d，状态 %s）",
+                            topology.projectKey(), targetContainer, topology.upCount(), topology.totalCount(), topology.overallStatus())
+                    : String.format("项目 [%s] 容器 [%s] 仍未恢复运行（拓扑在线 %d/%d，残留根因节点 %s）",
+                            topology.projectKey(), targetContainer, topology.upCount(), topology.totalCount(), topology.rootCauseNodeNames());
+            return new HealthCheckResult(passed, summary, metrics);
+        }
+
+        // 远端白名单自愈 Webhook 或通用项目自愈：以目标项目拓扑恢复健康为准
+        String webhookId = extractParamText(action.getToolParamsJson(), "webhookId");
+        if (webhookId != null) {
+            metrics.put("webhookId", webhookId);
+        }
+        boolean passed = remediationOk && topologyHealthy;
+        String summary = passed
+                ? String.format("项目 [%s] 全链路拓扑已恢复健康（在线 %d/%d）",
+                        topology.projectKey(), topology.upCount(), topology.totalCount())
+                : String.format("项目 [%s] 拓扑尚未完全恢复（在线 %d/%d，仍离线根因：%s）",
+                        topology.projectKey(), topology.upCount(), topology.totalCount(), topology.rootCauseNodeNames());
+        return new HealthCheckResult(passed, summary, metrics);
+    }
+
+    private String extractParamText(String json, String field) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(json);
+            String val = node.path(field).asText("");
+            return val.isBlank() ? null : val.trim();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private HealthCheckResult evaluateDomainHealth(FaultDomain domain, RemediationResult remediationResult) {

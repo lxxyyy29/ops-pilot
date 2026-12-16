@@ -191,50 +191,6 @@ export interface GovernanceStatus {
   circuitBreaker: CircuitBreakerSnapshot;
 }
 
-export interface RagentComponentProbe {
-  id: string;
-  name: string;
-  domain: string;
-  endpoint: string;
-  up: boolean;
-  latencyMs: number;
-  detail: string;
-  dockerHint: string;
-}
-
-export interface RagentLogIssue {
-  source: string;
-  level: string;
-  line: string;
-}
-
-export interface RagentStatusSnapshot {
-  targetName: string;
-  overallStatus: 'HEALTHY' | 'DEGRADED' | 'DOWN' | string;
-  upCount: number;
-  totalCount: number;
-  checkedAt: string;
-  rootDir: string;
-  logFileFound: boolean;
-  components: RagentComponentProbe[];
-  recentLogIssues: RagentLogIssue[];
-}
-
-export interface RagentDiagnosisResult {
-  ticketId: number;
-  ticketNo: string;
-  status: string;
-  primaryDomain: string;
-  snapshot: RagentStatusSnapshot;
-  matchedSops: Array<{
-    docTitle: string;
-    faultDomain: string;
-    rrfScore: number;
-    excerpt: string;
-  }>;
-  rcaSummary: string;
-}
-
 export type ProjectType =
   | 'JAVA_SPRING'
   | 'PYTHON'

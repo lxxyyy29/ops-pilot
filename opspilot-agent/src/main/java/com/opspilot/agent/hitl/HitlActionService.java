@@ -1,6 +1,8 @@
 package com.opspilot.agent.hitl;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.agent.hitl.VerifierAgent.VerificationOutcome;
 import com.opspilot.agent.interceptor.HitlActionGate;
 import com.opspilot.agent.interceptor.ToolCallContext;
@@ -62,6 +64,7 @@ public class HitlActionService implements HitlActionGate {
     private final RocketMqDelayDispatcher delayDispatcher;
     private final TicketEventPublisher eventPublisher;
     private final AuditLogService auditLogService;
+    private final ObjectMapper objectMapper;
     private final TransactionTemplate txTemplate;
     private final long approvalTtlMinutes;
 
@@ -73,6 +76,7 @@ public class HitlActionService implements HitlActionGate {
             @Autowired(required = false) RocketMqDelayDispatcher delayDispatcher,
             @Autowired(required = false) TicketEventPublisher eventPublisher,
             @Autowired(required = false) AuditLogService auditLogService,
+            @Autowired(required = false) ObjectMapper objectMapper,
             @Qualifier("opspilotTransactionManager") PlatformTransactionManager transactionManager,
             @Value("${opspilot.hitl.approval-ttl-minutes:15}") long approvalTtlMinutes) {
         this.actionMapper = actionMapper;
@@ -82,6 +86,7 @@ public class HitlActionService implements HitlActionGate {
         this.delayDispatcher = delayDispatcher;
         this.eventPublisher = eventPublisher;
         this.auditLogService = auditLogService;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.txTemplate = new TransactionTemplate(transactionManager);
         this.approvalTtlMinutes = Math.max(1L, approvalTtlMinutes);
     }
@@ -253,6 +258,9 @@ public class HitlActionService implements HitlActionGate {
         String frozenParams = frozenAction.getToolParamsJson();
 
         try {
+            OpsTicket ticket = ticketService.getById(ticketId);
+            validateProjectOwnershipIfNeeded(ticket, toolName, frozenParams);
+
             RemediationResult remResult = remediationToolRegistry.executeFrozenTool(toolName, frozenParams);
             long costMs = System.currentTimeMillis() - startMs;
 
@@ -396,6 +404,34 @@ public class HitlActionService implements HitlActionGate {
 
     public List<OpsTicketAction> findExpiredWaitingActions(int limit) {
         return actionMapper.selectExpiredWaitingActions(Math.max(1, Math.min(limit, 100)));
+    }
+
+    private void validateProjectOwnershipIfNeeded(OpsTicket ticket, String toolName, String frozenParams) {
+        if (!RemediationToolRegistry.isProjectRemediationTool(toolName)) {
+            return;
+        }
+        if (ticket.getTargetProjectId() == null) {
+            throw new BizException(ErrorCode.REMEDIATION_WHITELIST_BLOCKED,
+                    "跨项目越权拦截：非外部项目工单禁止执行通用项目自愈工具 " + toolName);
+        }
+        try {
+            JsonNode args = objectMapper.readTree(frozenParams != null && !frozenParams.isBlank() ? frozenParams : "{}");
+            if (!args.hasNonNull("projectId")) {
+                throw new BizException(ErrorCode.REMEDIATION_WHITELIST_BLOCKED,
+                        "固化参数缺少 projectId，拒绝执行 " + toolName);
+            }
+            long paramProjectId = args.path("projectId").asLong(-1L);
+            if (paramProjectId != ticket.getTargetProjectId()) {
+                throw new BizException(ErrorCode.REMEDIATION_WHITELIST_BLOCKED,
+                        "跨项目越权拦截：审批参数 projectId=" + paramProjectId
+                                + " 与工单归属项目 targetProjectId=" + ticket.getTargetProjectId() + " 不一致");
+            }
+        } catch (BizException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BizException(ErrorCode.REMEDIATION_WHITELIST_BLOCKED,
+                    "固化参数 JSON 校验失败，拒绝执行: " + ex.getMessage());
+        }
     }
 
     private void recordAudit(Long ticketId, String agentName, Map<String, Object> detail, long costMs) {

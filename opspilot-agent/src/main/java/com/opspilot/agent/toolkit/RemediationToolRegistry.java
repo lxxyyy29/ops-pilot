@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.exception.BizException;
 import com.opspilot.common.exception.ErrorCode;
+import com.opspilot.common.spi.ProjectRemediationPort;
 import com.opspilot.common.spi.TargetRemediationPort;
 import com.opspilot.common.spi.TargetRemediationPort.RemediationResult;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,15 +25,28 @@ import java.util.Map;
 @Component
 public class RemediationToolRegistry {
 
+    public static final String TOOL_PROJECT_CONTAINER_ACTION = "startOrRestartProjectContainer";
+    public static final String TOOL_PROJECT_REMEDIATION_WEBHOOK = "invokeProjectRemediationWebhook";
+
     private final List<ToolDefinition> highRiskTools;
+    private final List<ToolDefinition> projectHighRiskTools;
     private final Map<String, ToolDefinition> toolMap;
     private final ObjectMapper objectMapper;
 
     public RemediationToolRegistry(
+            TargetRemediationPort remediationPort,
+            ObjectMapper objectMapper) {
+        this(remediationPort, null, objectMapper);
+    }
+
+    @Autowired
+    public RemediationToolRegistry(
             @Autowired(required = false) TargetRemediationPort remediationPort,
+            @Autowired(required = false) ProjectRemediationPort projectRemediationPort,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         List<ToolDefinition> tools = new ArrayList<>();
+        List<ToolDefinition> projTools = new ArrayList<>();
         Map<String, ToolDefinition> map = new LinkedHashMap<>();
 
         if (remediationPort != null) {
@@ -123,7 +137,65 @@ public class RemediationToolRegistry {
             ));
         }
 
+        if (projectRemediationPort != null) {
+            add(projTools, map, new ToolDefinition(
+                    TOOL_PROJECT_CONTAINER_ACTION,
+                    "【高危修复·需人工审批】启动或重启当前接入项目拓扑白名单内的本机 Docker 容器（仅允许 START / RESTART，严禁自动改盘）",
+                    FaultDomain.UNKNOWN,
+                    true,
+                    Map.of(
+                            "type", "object",
+                            "properties", Map.of(
+                                    "projectId", Map.of(
+                                            "type", "integer",
+                                            "description", "目标接入项目档案 ID（必须与当前工单归属项目一致）"
+                                    ),
+                                    "containerName", Map.of(
+                                            "type", "string",
+                                            "description", "目标项目拓扑白名单内登记的 Docker 容器名称"
+                                    ),
+                                    "action", Map.of(
+                                            "type", "string",
+                                            "description", "仅允许 START 或 RESTART，默认 START"
+                                    )
+                            ),
+                            "required", List.of("projectId", "containerName", "action")
+                    ),
+                    args -> projectRemediationPort.executeContainerAction(
+                            args.path("projectId").asLong(-1L),
+                            args.path("containerName").asText(""),
+                            args.path("action").asText("START")
+                    )
+            ));
+
+            add(projTools, map, new ToolDefinition(
+                    TOOL_PROJECT_REMEDIATION_WEBHOOK,
+                    "【高危修复·需人工审批】调用当前接入项目档案中预登记的白名单远端自愈 Webhook（服务端按 webhookId 固化目标地址）",
+                    FaultDomain.UNKNOWN,
+                    true,
+                    Map.of(
+                            "type", "object",
+                            "properties", Map.of(
+                                    "projectId", Map.of(
+                                            "type", "integer",
+                                            "description", "目标接入项目档案 ID（必须与当前工单归属项目一致）"
+                                    ),
+                                    "webhookId", Map.of(
+                                            "type", "string",
+                                            "description", "当前项目档案 remediationWebhooks 中预登记的 webhookId"
+                                    )
+                            ),
+                            "required", List.of("projectId", "webhookId")
+                    ),
+                    args -> projectRemediationPort.invokeRemediationWebhook(
+                            args.path("projectId").asLong(-1L),
+                            args.path("webhookId").asText("")
+                    )
+            ));
+        }
+
         this.highRiskTools = List.copyOf(tools);
+        this.projectHighRiskTools = List.copyOf(projTools);
         this.toolMap = Map.copyOf(map);
     }
 
@@ -134,6 +206,18 @@ public class RemediationToolRegistry {
         return highRiskTools.stream()
                 .filter(t -> t.domain() == domain)
                 .toList();
+    }
+
+    /**
+     * 通用外部项目高危自愈工具集（Docker 白名单启停 + 预登记远端自愈 Webhook）
+     */
+    public List<ToolDefinition> projectHighRiskTools() {
+        return projectHighRiskTools;
+    }
+
+    public static boolean isProjectRemediationTool(String toolName) {
+        return TOOL_PROJECT_CONTAINER_ACTION.equals(toolName)
+                || TOOL_PROJECT_REMEDIATION_WEBHOOK.equals(toolName);
     }
 
     public boolean isRegisteredHighRiskTool(String toolName) {

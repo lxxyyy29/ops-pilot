@@ -247,6 +247,9 @@ public class InvestigationOrchestrator {
         Long projectId = ticket.getTargetProjectId();
         FaultDomain targetDomain = parseDomainOrDefault(ticket.getFaultDomain(), FaultDomain.UNKNOWN);
         List<ToolDefinition> projectTools = new ArrayList<>(toolkitRegistry.projectTools());
+        if (remediationToolRegistry != null) {
+            projectTools.addAll(remediationToolRegistry.projectHighRiskTools());
+        }
 
         if (eventPublisher != null) {
             eventPublisher.publish(ticket.getId(), TicketEventType.THOUGHT, "ProjectFaultLocalizer", Map.of(
@@ -327,8 +330,9 @@ public class InvestigationOrchestrator {
                    - 第三步调用 `extractProjectRootExceptions` 提取去噪后的 4 语言底层根异常与业务代码 文件:行号；
                    - 若提取到具体业务代码或配置文件与行号，进一步调用 `readProjectSourceOrConfig`（radiusLines=25）获取脱敏上下文；需要时可查 `inspectProjectRecentGitChanges` 或 `probeProjectRuntimeMetrics`。
                 2. 每次工具返回都会登记真实证据编号（EV-1、EV-2...），你在最终结论与 JSON 的 `evidenceIds` 中必须严格引用真实存在的 [EV-x]，严禁伪造编号。
-                3. 严禁建议自动修改源码或自动改盘；代码/配置问题只输出精确文件、行号与修改建议。
-                4. 收集足够证据后，先输出简洁的中文《故障锁定分析报告》，然后在报告末尾附上**严格符合以下结构的 ```json 代码块**（用于前端「故障锁定结论卡」直接渲染）：
+                3. 严禁建议自动修改源码或自动改盘；代码/配置问题只输出精确文件、行号与修改建议，绝不调用修复工具。
+                4. 若已拿到明确证据证明一级根因是可自愈的基础设施离线容器或预登记自愈 Webhook，在取证完成后可发起 `startOrRestartProjectContainer` 或 `invokeProjectRemediationWebhook` 提案（系统 HITL 闸门会自动拦截挂起并交由人工审批，绝不会绕过审批直接执行）。
+                5. 收集足够证据后，先输出简洁的中文《故障锁定分析报告》，然后在报告末尾附上**严格符合以下结构的 ```json 代码块**（用于前端「故障锁定结论卡」直接渲染）：
                 ```json
                 {
                   "lockLevel": "INFRA_CONTAINER | CONFIG | CODE_LINE | RESOURCE | EXTERNAL_DEP | INCONCLUSIVE",
