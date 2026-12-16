@@ -160,7 +160,7 @@ class OnionRagAndAuditIntegrationTest {
                 .contains("RAG", "LLM", "TOOL");
         assertThat(auditLogs).anySatisfy(a -> {
             assertThat(a.getStepType()).isEqualTo("LLM");
-            assertThat(a.getDetailJson()).contains("\"rejectedByGuard\":true");
+            assertThat(a.getDetailJson()).contains("rejectedByGuard").contains("EV-99");
         });
     }
 }
