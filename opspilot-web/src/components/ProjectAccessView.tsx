@@ -64,11 +64,11 @@ const PROJECT_TYPE_LABELS: Record<string, string> = {
 
 function formatContainerTag(raw: string): string {
   const upper = (raw || '').toUpperCase();
-  if (upper.includes('RUNNING')) return '容器运行中';
-  if (upper.includes('OOM') || upper.includes('137')) return '内存爆了被系统强杀';
-  if (upper.includes('STOPPED_NORMALLY') || upper.includes('EXITCODE 0')) return '已手动停止';
-  if (upper.includes('CRASH') || upper.includes('EXITCODE')) return '报错异常退出';
-  if (upper.includes('NOT_FOUND')) return '本机无此容器';
+  if (upper.includes('RUNNING')) return '容器运行中 (Running)';
+  if (upper.includes('OOM') || upper.includes('137')) return '内存爆了被强杀 (OOM / ExitCode 137)';
+  if (upper.includes('STOPPED_NORMALLY') || upper.includes('EXITCODE 0')) return '已手动停止 (ExitCode 0)';
+  if (upper.includes('CRASH') || upper.includes('EXITCODE')) return `报错异常退出 (${raw})`;
+  if (upper.includes('NOT_FOUND')) return '本机无此容器 (Not Found)';
   return raw || '未知状态';
 }
 
@@ -515,7 +515,7 @@ export function ProjectAccessView({
               disabled={busy}
               onClick={() => onDiagnoseProject(selectedProject.id)}
             >
-              <Stethoscope size={13} aria-hidden="true" /> {busy ? '体检排查中...' : '一键体检找故障'}
+              <Stethoscope size={13} aria-hidden="true" /> {busy ? '体检排查中...' : '一键体检找故障 (深度 RCA)'}
             </button>
           </div>
         )}
@@ -523,7 +523,7 @@ export function ProjectAccessView({
         {selectedProject && (
           <details className="disclosure">
             <summary style={{ fontSize: 12 }}>
-              进阶用法：让外部服务器出故障时自动发消息通知本平台（代号 <code className="mono">{selectedProject.projectKey}</code>）
+              进阶用法：让外部服务器出故障时自动通知本平台（告警 Webhook · <code className="mono">projectKey: &quot;{selectedProject.projectKey}&quot;</code>）
             </summary>
             <div className="disclosure-body">
               <div className="ticket-sub" style={{ marginBottom: 6 }}>
@@ -550,13 +550,13 @@ export function ProjectAccessView({
         <section className="card" style={{ padding: 16, borderColor: 'rgba(244, 63, 94, 0.45)', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <ShieldAlert size={16} color="#f43f5e" aria-hidden="true" />
-            <strong style={{ fontSize: 14 }}>已帮你理清因果关系：先修左边「真正源头」，右边「被连累的服务」就会跟着恢复</strong>
+            <strong style={{ fontSize: 14 }}>已帮你理清因果关系（依赖拓扑根因归约）：先修左边「真正源头」，右边「被连累的服务」就会跟着恢复</strong>
           </div>
 
           <div className="grid-2">
             <div className="stat-tile" style={{ borderColor: 'rgba(244, 63, 94, 0.45)', gap: 6 }}>
               <span className="stat-label" style={{ color: '#fda4af', fontWeight: 600 }}>
-                真正源头（{rootCauses.length} 个 · 必须先修它们）
+                真正源头 (一级根因 · {rootCauses.length} 个 · 必须先修它们)
               </span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {rootCauses.map((n) => (
@@ -569,7 +569,7 @@ export function ProjectAccessView({
 
             <div className="stat-tile" style={{ borderColor: 'rgba(245, 158, 11, 0.4)', gap: 6 }}>
               <span className="stat-label" style={{ color: '#fcd34d', fontWeight: 600 }}>
-                被连累的服务（{cascadingNodes.length} 个 · 源头挂了才连不上）
+                被连累的服务 (连带受影响 · {cascadingNodes.length} 个 · 源头挂了才连不上)
               </span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {cascadingNodes.length === 0 ? (
@@ -645,9 +645,9 @@ export function ProjectAccessView({
                     {comp.up ? (
                       <span className="badge badge-ok">正常在线</span>
                     ) : isRootCause ? (
-                      <span className="badge badge-danger">真正源头 · 先修它</span>
+                      <span className="badge badge-danger">真正源头 (一级根因)</span>
                     ) : (
-                      <span className="badge badge-warn">被连累离线</span>
+                      <span className="badge badge-warn">被连累 (连带受损)</span>
                     )}
                   </div>
 
@@ -736,10 +736,10 @@ export function ProjectAccessView({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Bug size={15} color="#f43f5e" aria-hidden="true" />
               <strong style={{ fontSize: 14 }}>
-                日志里的真实报错（已揪出 {deepStatus.rootExceptions.length} 条关键错误）
+                日志里的真实报错（4 语言堆栈去噪 · 已揪出 {deepStatus.rootExceptions.length} 条根异常）
               </strong>
             </div>
-            <span className="ticket-sub">支持 Java / Python / Node / Go · 已自动过滤杂音并隐藏密码</span>
+            <span className="ticket-sub">支持 Java / Python / Node / Go · 已自动过滤构建/框架杂音并完成密钥脱敏</span>
           </div>
 
           {deepStatus.rootExceptions.length === 0 ? (
@@ -778,7 +778,7 @@ export function ProjectAccessView({
                           onClick={() => handleLoadSnippet(key, ex.sourceFile!, ex.lineNumber)}
                         >
                           <Code2 size={12} aria-hidden="true" />
-                          {snippetLoadingKey === key ? '读取中...' : '看报错的那段代码'}
+                          {snippetLoadingKey === key ? '读取中...' : '看报错的那段代码 (脱敏 ±25 行)'}
                         </button>
                       )}
                     </div>
@@ -987,7 +987,7 @@ export function ProjectAccessView({
             {/* Step 2: 项目基础与源码模式 */}
             <div className="grid-2">
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-key">项目英文代号 *</label>
+                <label className="field-label" htmlFor="proj-key">项目英文代号 (projectKey) *</label>
                 <input
                   id="proj-key"
                   className="field-input mono"
@@ -1011,7 +1011,7 @@ export function ProjectAccessView({
               </div>
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-type">项目开发语言</label>
+                <label className="field-label" htmlFor="proj-type">项目开发语言 (技术栈)</label>
                 <select
                   id="proj-type"
                   className="field-select"
@@ -1028,22 +1028,22 @@ export function ProjectAccessView({
               </div>
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-source-mode">要不要关联代码（用于定位具体报错行）</label>
+                <label className="field-label" htmlFor="proj-source-mode">要不要关联代码 (源码定位方式)</label>
                 <select
                   id="proj-source-mode"
                   className="field-select"
                   value={form.sourceMode}
                   onChange={(e) => setForm((p) => ({ ...p, sourceMode: e.target.value }))}
                 >
-                  <option value="NONE">不关联代码（只检查服务通不通、看日志）</option>
-                  <option value="REMOTE_GIT">关联远端 Git 仓库（适合云服务器项目）</option>
-                  <option value="LOCAL_PATH">关联本机文件夹（适合本机电脑项目）</option>
+                  <option value="NONE">不关联代码 (NONE · 纯远端黑盒探测)</option>
+                  <option value="REMOTE_GIT">关联远端 Git 仓库 (REMOTE_GIT · 只读浅克隆沙箱)</option>
+                  <option value="LOCAL_PATH">关联本机文件夹 (LOCAL_PATH · 本地白名单目录)</option>
                 </select>
               </div>
 
               {form.sourceMode === 'LOCAL_PATH' && (
                 <div className="field-group">
-                  <label className="field-label" htmlFor="proj-repo-root">本机代码文件夹路径</label>
+                  <label className="field-label" htmlFor="proj-repo-root">本机代码文件夹路径 (repoRoot)</label>
                   <input
                     id="proj-repo-root"
                     className="field-input mono"
@@ -1066,7 +1066,7 @@ export function ProjectAccessView({
                     />
                   </div>
                   <div className="field-group">
-                    <label className="field-label" htmlFor="proj-git-branch">代码分支</label>
+                    <label className="field-label" htmlFor="proj-git-branch">代码分支 (gitBranch)</label>
                     <input
                       id="proj-git-branch"
                       className="field-input mono"
@@ -1078,7 +1078,7 @@ export function ProjectAccessView({
               )}
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-base-pkg">你的代码包名或目录前缀（选填，过滤系统杂音）</label>
+                <label className="field-label" htmlFor="proj-base-pkg">你的代码包名或目录前缀 (basePackage · 选填，过滤框架堆栈)</label>
                 <input
                   id="proj-base-pkg"
                   className="field-input mono"
@@ -1097,7 +1097,7 @@ export function ProjectAccessView({
                   checked={form.patrolEnabled}
                   onChange={(e) => setForm((p) => ({ ...p, patrolEnabled: e.target.checked }))}
                 />
-                开启后台自动巡检（服务一挂就自动建单排查，同一故障不重复刷屏）
+                开启后台自动巡检（异常自动建单 · 活跃指纹去重防刷屏）
               </label>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#94a3b8' }}>
                 每隔多少秒查一次：
@@ -1137,7 +1137,7 @@ export function ProjectAccessView({
                   <span>检查方式</span>
                   <span>网址 或 IP:端口</span>
                   <span>本机容器(选填)</span>
-                  <span>依赖谁(填编号)</span>
+                  <span>依赖谁 (dependsOn)</span>
                   <span />
                 </div>
               )}
@@ -1221,7 +1221,7 @@ export function ProjectAccessView({
             {/* 渐进披露：多源日志 & 远端自愈接口 */}
             <details className="disclosure">
               <summary>
-                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（{form.remediationWebhooks.length}）
+                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（白名单 HITL Webhook · {form.remediationWebhooks.length}）
               </summary>
               <div className="disclosure-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

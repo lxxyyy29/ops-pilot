@@ -108,10 +108,10 @@ export function ResilienceView({
           <div>
             <h3 className="panel-title">
               <Activity size={16} color={cb.state === 'OPEN' ? '#f43f5e' : '#10b981'} aria-hidden="true" />
-              1. 防卡死：AI 故障时自动切到备用规则引擎
+              1. 防卡死：AI 故障时自动切到备用规则引擎 (TTFT 三态熔断 + 规则降级)
             </h3>
             <p style={{ margin: '5px 0 0', fontSize: 13, color: '#cbd5e1' }}>
-              如果外部 AI 接口连续 3 次超时（超过 {cb.ttftTimeoutMs}ms）或连不上，平台会自动「跳闸保护」，立刻改用本地规则引擎继续出诊断报告，绝不卡死。
+              如果外部 AI 接口连续 3 次首包超时（TTFT &gt; {cb.ttftTimeoutMs}ms）或连不上，平台会自动跳闸熔断，立刻切到本地确定性规则引擎继续出诊断报告，绝不卡死。
             </p>
           </div>
           <span
@@ -120,7 +120,7 @@ export function ResilienceView({
             }`}
           >
             {cb.state === 'OPEN' ? <ShieldOff size={12} aria-hidden="true" /> : <ShieldCheck size={12} aria-hidden="true" />}
-            {cb.state === 'OPEN' ? '已保护 · 备用规则运行中' : cb.state === 'HALF_OPEN' ? '正在尝试恢复 AI' : 'AI 正常连接'}
+            {cb.state === 'OPEN' ? '已保护 · 备用规则运行中 (OPEN)' : cb.state === 'HALF_OPEN' ? '正在尝试恢复 AI (HALF_OPEN)' : 'AI 正常连接 (CLOSED)'}
           </span>
         </div>
 
@@ -168,14 +168,14 @@ export function ResilienceView({
         <article className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Gauge size={16} color="#22d3ee" aria-hidden="true" /> 2. 防拥堵：紧急故障优先通道
+              <Gauge size={16} color="#22d3ee" aria-hidden="true" /> 2. 防拥堵：紧急故障优先通道 (分级老化防饥饿限流)
             </h3>
             <span className="badge badge-info">
               当前繁忙度 {rl.activePermits} / {rl.maxCapacity}
             </span>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            同时涌入很多故障时，优先放行最紧急的（P0 最高优先），但普通故障等久了也会自动提级插队，不会一直排不上号。
+            同时涌入很多故障时，优先放行最紧急的（P0 100% / P1 70% / P2 40% 水位预留），但普通故障等久了也会自动提级插队（老化提权），不会一直排不上号。
           </p>
           <div className="meter-track">
             <div
@@ -212,14 +212,14 @@ export function ResilienceView({
         <article className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Radar size={16} color="#a78bfa" aria-hidden="true" /> 3. 防刷库：拦截不存在的假单号扫描
+              <Radar size={16} color="#a78bfa" aria-hidden="true" /> 3. 防刷库：拦截不存在的假单号扫描 (布隆过滤器防穿透)
             </h3>
             <button type="button" className="btn btn-cyan btn-sm" disabled={scanning} onClick={onRunBloomScan}>
-              <Zap size={13} aria-hidden="true" /> {scanning ? '模拟攻击中...' : '模拟 20 次恶意乱查'}
+              <Zap size={13} aria-hidden="true" /> {scanning ? '模拟攻击中...' : '模拟 20 次假单号扫描'}
             </button>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            模拟有人随机编造 20 个不存在的假编号疯狂查询，验证系统会在内存里直接拦掉，不让数据库累垮。
+            模拟有人随机编造 20 个不存在的假编号疯狂查询，验证系统会在内存层（Redisson 布隆过滤器）直接拦掉，不让数据库被打垮。
           </p>
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="stat-tile">

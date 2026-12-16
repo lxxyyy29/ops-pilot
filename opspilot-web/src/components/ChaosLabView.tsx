@@ -73,7 +73,7 @@ export function ChaosLabView({
         <article className={`card ${dbHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Database size={16} color="#f43f5e" aria-hidden="true" /> 1. 数据库连接被占满
+              <Database size={16} color="#f43f5e" aria-hidden="true" /> 1. 数据库连接被占满 (DB 慢 SQL / HikariCP)
             </h3>
             <span className={`badge ${dbHot ? 'badge-danger' : 'badge-ok'}`}>
               {dbHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
@@ -111,7 +111,7 @@ export function ChaosLabView({
         <article className={`card ${appHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Cpu size={16} color="#f59e0b" aria-hidden="true" /> 2. 网站接口报错 + 请求堵车
+              <Cpu size={16} color="#f59e0b" aria-hidden="true" /> 2. 网站接口报错 + 请求堵车 (APP 空指针 NPE / 线程池饱和)
             </h3>
             <span className={`badge ${appHot ? 'badge-warn' : 'badge-ok'}`}>
               {appHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
@@ -149,7 +149,7 @@ export function ChaosLabView({
         <article className={`card ${redisHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <HardDrive size={16} color="#a78bfa" aria-hidden="true" /> 3. 缓存塞入超大数据导致变慢
+              <HardDrive size={16} color="#a78bfa" aria-hidden="true" /> 3. 缓存塞入超大数据导致变慢 (Redis 大 Key / 慢查询)
             </h3>
             <span className={`badge ${redisHot ? 'badge-danger' : 'badge-ok'}`}>
               {redisHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
@@ -185,7 +185,7 @@ export function ChaosLabView({
         <article className={`card ${mqHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <MailWarning size={16} color="#3b82f6" aria-hidden="true" /> 4. 消息队列暂停导致大量积压
+              <MailWarning size={16} color="#3b82f6" aria-hidden="true" /> 4. 消息队列暂停导致大量积压 (RocketMQ 消费积压 / 死信 DLQ)
             </h3>
             <span className={`badge ${mqHot ? 'badge-danger' : 'badge-ok'}`}>
               {mqHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}

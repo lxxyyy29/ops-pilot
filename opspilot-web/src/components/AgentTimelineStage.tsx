@@ -69,26 +69,26 @@ const TOOL_DESC: Record<string, string> = {
 };
 
 const LOCK_LEVEL_META: Record<string, { label: string; badgeClass: string }> = {
-  INFRA_CONTAINER: { label: '底层服务 / 容器停了', badgeClass: 'badge-danger' },
-  CONFIG: { label: '配置文件有误', badgeClass: 'badge-warn' },
-  CODE_LINE: { label: '具体某行代码报错', badgeClass: 'badge-info' },
-  RESOURCE: { label: '内存 / 连接数不够', badgeClass: 'badge-warn' },
-  EXTERNAL_DEP: { label: '外部服务连不上', badgeClass: 'badge-danger' },
-  INCONCLUSIVE: { label: '暂未发现明显硬故障', badgeClass: 'badge-neutral' },
+  INFRA_CONTAINER: { label: '底层服务 / 容器停了 (INFRA_CONTAINER)', badgeClass: 'badge-danger' },
+  CONFIG: { label: '配置文件有误 (CONFIG)', badgeClass: 'badge-warn' },
+  CODE_LINE: { label: '具体某行代码报错 (CODE_LINE)', badgeClass: 'badge-info' },
+  RESOURCE: { label: '内存 / 连接数不够 (RESOURCE)', badgeClass: 'badge-warn' },
+  EXTERNAL_DEP: { label: '外部服务连不上 (EXTERNAL_DEP)', badgeClass: 'badge-danger' },
+  INCONCLUSIVE: { label: '暂未发现明显硬故障 (INCONCLUSIVE)', badgeClass: 'badge-neutral' },
 };
 
 const CONFIDENCE_META: Record<string, { label: string; badgeClass: string }> = {
-  HIGH: { label: '非常确定', badgeClass: 'badge-ok' },
-  MEDIUM: { label: '大概率是它', badgeClass: 'badge-warn' },
-  LOW: { label: '待进一步确认', badgeClass: 'badge-neutral' },
+  HIGH: { label: '非常确定 (HIGH)', badgeClass: 'badge-ok' },
+  MEDIUM: { label: '大概率是它 (MEDIUM)', badgeClass: 'badge-warn' },
+  LOW: { label: '待进一步确认 (LOW)', badgeClass: 'badge-neutral' },
 };
 
 const ACTION_TYPE_LABEL: Record<string, string> = {
-  HITL_CONTAINER_START: '建议启动容器（需你确认）',
-  HITL_REMOTE_WEBHOOK: '建议触发服务器恢复接口（需你确认）',
-  CODE_FIX: '需要修改代码（平台不会擅自改文件）',
-  CONFIG_FIX: '需要修改配置（平台不会擅自改文件）',
-  MANUAL_CHECK: '建议人工核查',
+  HITL_CONTAINER_START: '建议启动容器 (HITL 容器自愈)',
+  HITL_REMOTE_WEBHOOK: '建议触发服务器恢复接口 (HITL 远端 Webhook)',
+  CODE_FIX: '需要修改代码 (CODE_FIX · 严禁自动改盘)',
+  CONFIG_FIX: '需要修改配置 (CONFIG_FIX · 严禁自动改盘)',
+  MANUAL_CHECK: '建议人工核查 (MANUAL_CHECK)',
 };
 
 function parseVerdictSafe(raw: string | null | undefined): RcaVerdict | null {
@@ -140,14 +140,14 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const title = String(payload.topHitTitle ?? payload.title ?? '排障经验手册');
       const latency = payload.latencyMs ? `（用时 ${String(payload.latencyMs)}ms）` : '';
       return {
-        title: '找到相关排障经验',
+        title: '找到相关排障经验 (PG16 混合 RAG · SOP)',
         accent: 'accent-violet',
         body: `匹配到经验手册《${title}》${latency}，将对照手册里的步骤逐项核查。`,
       };
     }
     case 'thought':
       return {
-        title: 'AI 分析思路',
+        title: 'AI 分析思路 (Agent Thought)',
         accent: 'accent-violet',
         body: String(payload.thought ?? payload.hypothesis ?? ''),
       };
@@ -155,7 +155,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const toolName = String(payload.toolName ?? '');
       const desc = TOOL_DESC[toolName] ?? `检查项目数据（${toolName}）`;
       return {
-        title: `正在检查：${desc}`,
+        title: `正在检查：${desc} (只读探针 · ${toolName})`,
         accent: 'accent-blue',
         body: `只读取当前运行状态，不会改动你的任何数据。`,
       };
@@ -165,29 +165,29 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const evId = typeof payload.evidenceId === 'string' ? payload.evidenceId : '';
       const desc = TOOL_DESC[toolName] ?? toolName;
       return {
-        title: `查到线索：${desc}`,
+        title: `查到线索：${desc} (证据台账入账)`,
         accent: 'accent-cyan',
         tag: evId ? `依据 ${evId}` : undefined,
-        body: `已把真实查到的数据记为「${evId || '现场依据'}」，后面的结论都必须以此为准，防止 AI 乱猜。`,
+        body: `已把真实查到的数据记为「${evId || '现场依据'}」（EvidenceLedger），后面的结论都必须以此为准，防止 AI 幻觉乱猜。`,
       };
     }
     case 'rca_report':
       return {
-        title: '得出故障诊断结论',
+        title: '得出故障诊断结论 (RCA 根因分析)',
         accent: 'accent-emerald',
         body: String(payload.summary ?? ''),
       };
     case 'hitl_card': {
       const toolName = String(payload.toolName ?? '');
       return {
-        title: '准备执行修复，等你点同意',
+        title: '准备执行修复，等你点同意 (HITL 高危闸门拦截)',
         accent: 'accent-amber',
-        body: `AI 建议执行「${TOOL_DESC[toolName] ?? toolName}」。为了安全，平台不会擅自操作，请点击上方卡片同意或取消。`,
+        body: `AI 建议执行「${TOOL_DESC[toolName] ?? toolName}」。为了安全（零信任原则），平台不会擅自操作，请点击上方卡片同意或取消。`,
       };
     }
     case 'verify_result':
       return {
-        title: '修复后复查结果',
+        title: '修复后复查结果 (VerifierAgent 回归验证)',
         accent: 'accent-emerald',
         body: String(payload.summary ?? payload.detail ?? '修复后再次检查，系统已恢复正常。'),
       };
@@ -304,7 +304,7 @@ export function AgentTimelineStage({
             <h2 className="panel-title">{ticketTitle}</h2>
             <span className={`badge ${statusInfo.badgeClass}`}>{statusInfo.text}</span>
             {ticket.diagnosisMode === 'RULE_DEGRADED' && (
-              <span className="badge badge-warn">备用规则自动诊断</span>
+              <span className="badge badge-warn">备用规则自动诊断 (RULE_DEGRADED)</span>
             )}
           </div>
           <div className="ticket-sub">
@@ -318,9 +318,9 @@ export function AgentTimelineStage({
           className="btn btn-sm"
           disabled={replaying || events.length < 2}
           onClick={onSimulateDisconnectReplay}
-          title="测试网络断开重连后，是否会自动补齐漏掉的排查消息"
+          title="测试网络断开重连后，是否会自动补齐漏掉的排查消息（SSE Last-Event-ID 断线续传）"
         >
-          <WifiOff size={13} aria-hidden="true" /> {replaying ? '正在补发...' : '测试断网不丢消息'}
+          <WifiOff size={13} aria-hidden="true" /> {replaying ? '正在补发...' : '测试断网不丢消息 (SSE 续传)'}
         </button>
       </div>
 
@@ -367,7 +367,7 @@ export function AgentTimelineStage({
             className={`tab-btn ${activeTab === 'summary' ? 'active' : ''}`}
             onClick={() => setActiveTab('summary')}
           >
-            <ClipboardCheck size={15} aria-hidden="true" /> 诊断报告与依据 ({evidenceList.length})
+            <ClipboardCheck size={15} aria-hidden="true" /> 诊断报告与依据 (RCA &amp; Evidence · {evidenceList.length})
           </button>
         </div>
       </div>
@@ -390,19 +390,19 @@ export function AgentTimelineStage({
               <div className="timeline-head" style={{ flexWrap: 'wrap' }}>
                 <span className="timeline-label" style={{ fontSize: 14, color: '#ecfeff' }}>
                   <Crosshair size={16} color="#22d3ee" aria-hidden="true" />
-                  诊断结论卡 · 故障出在哪
+                  诊断结论卡 · 故障出在哪 (RcaVerdict)
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span className={`badge ${levelMeta.badgeClass}`}>{levelMeta.label}</span>
                   <span className={`badge ${confMeta.badgeClass}`}>{confMeta.label}</span>
                   {ticket.diagnosisMode === 'RULE_DEGRADED' && (
-                    <span className="badge badge-warn">备用规则自动诊断</span>
+                    <span className="badge badge-warn">备用规则自动诊断 (规则降级)</span>
                   )}
                 </div>
               </div>
 
               <div className="verdict-primary-box">
-                <div className="verdict-row-label">真正出问题的源头</div>
+                <div className="verdict-row-label">真正出问题的源头 (Primary Root Cause · 一级根因)</div>
                 <div className="mono verdict-target">{verdict.primaryRootCause.target}</div>
                 <div className="timeline-body" style={{ color: '#f1f5f9', marginTop: 4 }}>
                   {verdict.primaryRootCause.summary}
@@ -410,7 +410,7 @@ export function AgentTimelineStage({
 
                 {evIds.length > 0 && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-                    <span className="ticket-sub">排查依据（点开看原始记录）：</span>
+                    <span className="ticket-sub">排查依据 (EvidenceLedger 证据锚点 · 点开看原始记录)：</span>
                     {evIds.map((evId) => {
                       const active = expandedEvId === evId;
                       return (
@@ -449,7 +449,7 @@ export function AgentTimelineStage({
               {verdict.cascadingImpacts && verdict.cascadingImpacts.length > 0 && (
                 <div className="verdict-cascading-box">
                   <div className="verdict-row-label" style={{ color: '#fde68a', display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <AlertTriangle size={12} aria-hidden="true" /> 被连累跟着报错的服务（{verdict.cascadingImpacts.length} 个 · 源头修好它们就会恢复）
+                    <AlertTriangle size={12} aria-hidden="true" /> 被连累跟着报错的服务 (连带受影响 · {verdict.cascadingImpacts.length} 个 · 源头修好它们就会恢复)
                   </div>
                   <ul className="verdict-impact-list">
                     {verdict.cascadingImpacts.map((impact, idx) => (
@@ -468,7 +468,7 @@ export function AgentTimelineStage({
                       {verdict.codeOrConfigLocation.line ? ` 第 ${verdict.codeOrConfigLocation.line} 行` : ''}
                     </span>
                     <span className="badge badge-neutral">
-                      {verdict.codeOrConfigLocation.language} · 已自动隐藏密码
+                      {verdict.codeOrConfigLocation.language} · 已自动隐藏密码 (只读脱敏 ±25 行)
                     </span>
                   </div>
                   {verdict.codeOrConfigLocation.snippet && (
@@ -503,19 +503,19 @@ export function AgentTimelineStage({
               <div className="timeline-head" style={{ flexWrap: 'wrap' }}>
                 <span className="timeline-label" style={{ color: '#fde68a', fontSize: 14 }}>
                   <ShieldAlert size={17} color="#f59e0b" aria-hidden="true" />
-                  需要你点头确认：AI 申请执行修复操作
+                  需要你点头确认：AI 申请执行修复操作 (HITL 零信任审批)
                 </span>
                 <span className="badge badge-warn">
-                  <Lock size={11} aria-hidden="true" /> 操作内容已锁定，安全防篡改
+                  <Lock size={11} aria-hidden="true" /> 操作内容已在后端锁定，防篡改 (Zero-Trust)
                 </span>
               </div>
 
               <div className="timeline-body" style={{ color: '#f1f5f9' }}>
                 <strong>准备执行的操作：</strong>
-                {actionDesc}
+                {actionDesc}（<code className="mono">{action.toolName}</code>）
                 <br />
                 <span style={{ color: '#cbd5e1', fontSize: 12.5 }}>
-                  点「同意执行」后，系统会严格按锁定好的内容修复，并自动再次检查确认故障是否真正消除。
+                  点「同意执行」后，系统会严格按锁定好的内容修复，并由复查引擎（VerifierAgent）自动再次检查确认故障是否真正消除。
                 </span>
               </div>
 
@@ -573,7 +573,7 @@ export function AgentTimelineStage({
                     disabled={hitlBusy}
                     onClick={() => onHitlDecision(ticket.id, action.id, 'APPROVE', reason, operator)}
                   >
-                    <CheckCircle2 size={14} aria-hidden="true" /> {hitlBusy ? '执行复查中...' : '同意执行并自动复查'}
+                    <CheckCircle2 size={14} aria-hidden="true" /> {hitlBusy ? '执行复查中...' : '同意执行并自动复查 (VerifierAgent)'}
                   </button>
                 </div>
               </div>

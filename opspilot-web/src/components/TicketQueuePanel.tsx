@@ -24,15 +24,15 @@ export function formatStatusLabel(status: string): { text: string; badgeClass: s
     case 'INVESTIGATING':
       return { text: 'AI 排查中', badgeClass: 'badge-info' };
     case 'PENDING_APPROVAL':
-      return { text: '等你点同意', badgeClass: 'badge-warn' };
+      return { text: '等你点同意 (HITL)', badgeClass: 'badge-warn' };
     case 'EXECUTING':
-      return { text: '正在修复', badgeClass: 'badge-info' };
+      return { text: '正在修复 (EXECUTING)', badgeClass: 'badge-info' };
     case 'VERIFYING':
-      return { text: '正在复查', badgeClass: 'badge-info' };
+      return { text: '正在复查 (VERIFYING)', badgeClass: 'badge-info' };
     case 'RESOLVED':
-      return { text: '已修好', badgeClass: 'badge-ok' };
+      return { text: '已修好 (RESOLVED)', badgeClass: 'badge-ok' };
     case 'DEGRADED_DONE':
-      return { text: '自动诊断完成', badgeClass: 'badge-ok' };
+      return { text: '自动诊断完成 (规则降级)', badgeClass: 'badge-ok' };
     case 'REJECTED':
       return { text: '已取消修复', badgeClass: 'badge-danger' };
     case 'TIMEOUT_CLOSED':

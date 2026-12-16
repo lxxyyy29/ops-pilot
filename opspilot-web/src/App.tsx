@@ -1524,7 +1524,7 @@ export default function App() {
               </span>
               {pendingApprovalCount > 0 && <span className="badge badge-warn">{pendingApprovalCount} 待确认</span>}
             </div>
-            <span className="nav-item-desc">看故障原因并点同意自动修复</span>
+            <span className="nav-item-desc">AI 查根因 (RCA) + 人工确认 (HITL)</span>
           </button>
 
           <button
@@ -1539,7 +1539,7 @@ export default function App() {
               </span>
               {activeFaultCount > 0 && <span className="badge badge-danger">{activeFaultCount} 模拟中</span>}
             </div>
-            <span className="nav-item-desc">安全制造测试故障看 AI 怎么修</span>
+            <span className="nav-item-desc">安全制造 DB/APP/Redis/MQ 故障</span>
           </button>
 
           <button
@@ -1556,7 +1556,7 @@ export default function App() {
                 <span className="badge badge-danger">已切备用</span>
               )}
             </div>
-            <span className="nav-item-desc">防卡死、防拥堵、防恶意乱查</span>
+            <span className="nav-item-desc">熔断降级、防饥饿限流、布隆防穿透</span>
           </button>
 
           <button
@@ -1575,13 +1575,13 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="nav-item-desc">接入本机或服务器项目查故障</span>
+            <span className="nav-item-desc">本机/服务器接入与拓扑根因归约</span>
           </button>
         </nav>
 
         <div className="sidebar-footer">
           <details className="disclosure">
-            <summary>后台运行组件 (4)</summary>
+            <summary>后台运行组件 (底层中间件 4)</summary>
             <div className="disclosure-body mono" style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div>● MySQL :13306</div>
               <div>● PG16 Vector :15432</div>
@@ -1639,12 +1639,12 @@ export default function App() {
                 >
                   <div className="scenario-card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Database size={14} color="#f59e0b" aria-hidden="true" /> 1. 数据库卡死 + 人工确认修复
+                      <Database size={14} color="#f59e0b" aria-hidden="true" /> 1. 数据库卡死 + 人工确认 (慢 SQL / HITL)
                     </span>
                     <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
                   </div>
                   <span className="scenario-card-desc">
-                    体验完整流程：AI 查出慢查询 → 暂停等你点「同意」→ 自动清理并复查恢复正常。
+                    体验完整闭环：AI 查出慢查询（慢 SQL）→ 暂停等你点「同意」（HITL）→ 自动清理并复查恢复。
                   </span>
                 </button>
 
@@ -1656,12 +1656,12 @@ export default function App() {
                 >
                   <div className="scenario-card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Layers size={14} color="#a78bfa" aria-hidden="true" /> 2. 缓存 + 消息同时堵车排查
+                      <Layers size={14} color="#a78bfa" aria-hidden="true" /> 2. 缓存 + 消息同时堵车 (Redis + MQ 复合 DAG)
                     </span>
                     <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
                   </div>
                   <span className="scenario-card-desc">
-                    同时制造缓存塞满和消息积压，看多个 AI 助手如何分工合作一起查原因。
+                    同时制造缓存塞满（大 Key）和消息积压（MQ Lag），看多智能体（Multi-Agent）并行分工排查。
                   </span>
                 </button>
 
@@ -1673,12 +1673,12 @@ export default function App() {
                 >
                   <div className="scenario-card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Zap size={14} color="#22d3ee" aria-hidden="true" /> 3. 100 条重复报错自动合并
+                      <Zap size={14} color="#22d3ee" aria-hidden="true" /> 3. 100 条重复报错合并 (告警风暴收敛)
                     </span>
                     <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
                   </div>
                   <span className="scenario-card-desc">
-                    模拟 1 秒内涌入 100 条同样的报错，验证平台会自动合并成 1 条记录，绝不刷屏。
+                    模拟 1 秒内涌入 100 条同样报错，验证 Redis Lua 自动去重收敛只建 1 张工单，绝不刷屏。
                   </span>
                 </button>
               </div>
