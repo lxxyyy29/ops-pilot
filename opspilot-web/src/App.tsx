@@ -1,10 +1,20 @@
-import { Flame, Radar, Shield, Terminal } from 'lucide-react';
+import {
+  ArrowRight,
+  Database,
+  Flame,
+  Layers,
+  Radar,
+  RotateCcw,
+  Shield,
+  Sparkles,
+  Terminal,
+  Zap,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkBackendHealth, liveApi } from './api/opspilotApi';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
 import { ResilienceView } from './components/ResilienceView';
-import { TelemetryStrip } from './components/TelemetryStrip';
 import { TicketQueuePanel } from './components/TicketQueuePanel';
 import { TopBar } from './components/TopBar';
 import { createInitialDemoSnapshot } from './demo/demoEngine';
@@ -54,7 +64,7 @@ export default function App() {
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    const id = window.setTimeout(() => setToast(null), 3600);
+    const id = window.setTimeout(() => setToast(null), 3800);
     timersRef.current.push(id);
   }, []);
 
@@ -162,7 +172,7 @@ export default function App() {
     };
   }, [mode, selectedTicketId, refreshLiveData, refreshLiveActions]);
 
-  // Live 模式下在治理视图每 6 秒轻量轮询治理遥测
+  // Live 模式下在治理视图定时拉取遥测
   useEffect(() => {
     if (mode !== 'live' || activeView !== 'resilience') return;
     const id = window.setInterval(() => {
@@ -181,15 +191,15 @@ export default function App() {
       const ok = await checkBackendHealth();
       setBackendOnline(ok);
       if (!ok) {
-        showToast('后端 :8080 未启动，保持「互动演示模式」以便免启动预览');
+        showToast('本地后端 :8080 尚未启动，当前保持「演示模式」可直接完整体验');
         return;
       }
       setMode('live');
       await refreshLiveData();
-      showToast('已切换至实时直连模式（Spring Boot :8080）');
+      showToast('已切换至直连后端模式（Spring Boot :8080）');
     } else {
       setMode('demo');
-      showToast('已切换至互动演示模式（无需启动后端）');
+      showToast('已切换至演示模式（无需启动后端）');
     }
   };
 
@@ -199,7 +209,7 @@ export default function App() {
       if (mode === 'live') {
         await liveApi.triggerFault(domain);
         await refreshLiveData();
-        showToast(`已通过真实靶场点燃 ${domain} 故障`);
+        showToast(`已在真实靶场制造 ${domain} 故障`);
         return;
       }
 
@@ -266,14 +276,14 @@ export default function App() {
       });
 
       const toastMap: Record<SimFaultDomain, string> = {
-        DB: 'DB 靶场池 5/5 已打满（控制面主库 RT 仍 < 20ms）',
-        APP: 'APP NPE 开关已开启，sim-biz- 线程池队列 20/20 满载',
-        REDIS: 'REDIS 靶场已写入 3 个 512KB sim:biz:bigkey:* 大 Key（30min TTL 隔离）',
-        MQ: 'MQ 靶场已暂停 SIM_ORDER_CONSUMER_GROUP，模拟 5000 条消息积压与 5 条死信',
+        DB: '已制造 DB 慢 SQL 故障：连接池 5/5 占满（平台主库不受影响）',
+        APP: '已制造 APP 故障：接口报错且业务线程池队列已塞满',
+        REDIS: '已制造 Redis 故障：写入 3 个 512KB 大 Key',
+        MQ: '已制造 MQ 故障：消费组已暂停，积压 5000 条消息',
       };
       showToast(toastMap[domain]);
     } catch (err) {
-      showToast(`点燃 ${domain} 故障失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(`制造 ${domain} 故障失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusyAction(null);
     }
@@ -285,7 +295,7 @@ export default function App() {
       if (mode === 'live') {
         await liveApi.recoverFault(domain);
         await refreshLiveData();
-        showToast(`已一键恢复 ${domain} 靶场故障`);
+        showToast(domain === 'ALL' ? '全部 4 个故障靶场已恢复正常' : `${domain} 靶场已恢复正常`);
         return;
       }
 
@@ -329,9 +339,9 @@ export default function App() {
             : prev.mqLag,
         };
       });
-      showToast(`已一键复原 ${domain} 靶场状态`);
+      showToast(domain === 'ALL' ? '全部 4 个模拟故障靶场已一键恢复正常' : `${domain} 靶场已恢复正常`);
     } catch (err) {
-      showToast(`恢复 ${domain} 失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(`恢复失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusyAction(null);
     }
@@ -345,27 +355,27 @@ export default function App() {
         DB: {
           service: 'order-service',
           alertName: 'HikariPoolExhausted',
-          summary: 'order-service 数据库连接池持续 100% 占满且存在慢 SQL',
+          summary: '订单库连接池 100% 打满，存在长耗时慢 SQL 阻塞业务',
         },
         APP: {
           service: 'order-service',
           alertName: 'OrderEndpoint500Spike',
-          summary: '订单接口 /api/simulator/order 抛出 NPE 且线程池队列拒绝任务',
+          summary: '订单接口批量报 500 空指针异常且业务线程池拒绝新请求',
         },
         REDIS: {
           service: 'trade-cache-gateway',
           alertName: 'RedisBigKeyLatencySpike',
-          summary: 'Redis sim:biz:bigkey:* 出现 512KB 大 Key 引发慢查询抖动',
+          summary: 'Redis 出现多个 512KB 大 Key 导致缓存响应延迟飙升',
         },
         MQ: {
           service: 'order-event-consumer',
           alertName: 'RocketMqConsumerLagSpike',
-          summary: 'RocketMQ SIM_ORDER_CONSUMER_GROUP 消费积压 5000 条并产生死信',
+          summary: 'RocketMQ 订单消费组停止消费，消息积压 5000 条并产生死信',
         },
         UNKNOWN: {
           service: 'order-platform',
           alertName: 'CompoundMultiDomainIncident',
-          summary: 'Redis 大Key 慢查询伴随 HikariPoolExhausted 与 RocketMQ 消费积压复合故障',
+          summary: 'Redis 大 Key 慢查询引发下游 RocketMQ 消息积压（跨域复合故障）',
         },
       };
 
@@ -384,11 +394,10 @@ export default function App() {
         });
         await refreshLiveData();
         setSelectedTicketId(res.ticketId);
-        showToast(`工单 ${res.ticketNo} 已接入（收敛=${res.deduplicated ? '是' : '否'}，计数=${res.alertCount}）`);
+        showToast(`工单 ${res.ticketNo} 已接入（合并告警数：${res.alertCount}）`);
         return;
       }
 
-      // Demo 模式：根据所选域（含 REDIS/MQ/复合）真实逐步演播 SSE 瀑布流！
       const newId = ticketIdSeqRef.current++;
       const ticketNo = `OPS-20261216-${rand}`;
       const traceId = Math.random().toString(16).slice(2, 18);
@@ -409,7 +418,7 @@ export default function App() {
         lastFiredAt: new Date().toISOString(),
         alertPayload: JSON.stringify({
           alertName: meta.alertName,
-          summary: stormBurst ? '100 并发告警风暴经 Redis Lua 收敛为 1 单' : meta.summary,
+          summary: stormBurst ? '100 条并发告警风暴已自动合并为 1 张工单' : meta.summary,
         }),
         rcaSummary: null,
         evidenceSnapshot: null,
@@ -442,8 +451,8 @@ export default function App() {
         from: null,
         to: 'PENDING',
         reason: stormBurst
-          ? 'Redis Lua 拦截 99 次并发重复，RocketMQ Half Message COMMIT 仅建 1 单'
-          : 'RocketMQ Half Message COMMIT 建单成功，已写入 Redisson 布隆过滤器',
+          ? 'Redis Lua 拦截了 99 条重复并发告警，仅创建 1 张工单，避免告警刷屏'
+          : '成功创建故障工单，准备分配给 AI 排查专家',
       });
 
       const schedule = (ms: number, fn: () => void) => {
@@ -458,15 +467,14 @@ export default function App() {
         pushEv('state_change', 'TicketInvestigateConsumer', {
           from: 'PENDING',
           to: 'INVESTIGATING',
-          reason: `ops_mq_idempotent 抢占 180s 崩溃租约 (traceId=${traceId})`,
+          reason: '已抢占幂等排障租约，开始自动取证',
         });
       });
 
       if (isDegraded) {
-        schedule(1150, () => {
+        schedule(1100, () => {
           const summary =
-            '【熔断降级模式 · DEGRADED_DONE】LlmCircuitBreaker 当前处于 OPEN 状态，已零延迟短路 LLM 调用并切入 DeterministicRuleFallbackEngine。\n' +
-            `【确定性直采证据】[EV-1] 已自动完成 ${domain} 域只读探针采集并命中规则应急处置建议，工单无雪崩安全闭环。`;
+            '【熔断降级兜底结果】由于大模型熔断器当前处于「跳闸（OPEN）」状态，系统自动跳过慢速模型调用，改用本地确定性规则引擎采集探针指标并生成应急建议，确保排障不中断。';
           pushEv('rca_report', 'DeterministicRuleFallbackEngine', { summary, mode: 'RULE_DEGRADED' });
           pushEv('done', 'System', { ticketId: newId, done: true, diagnosisMode: 'RULE_DEGRADED' });
           setTickets((prev) =>
@@ -477,7 +485,7 @@ export default function App() {
             ),
           );
         });
-        showToast(`熔断器处于 OPEN 态：工单 ${ticketNo} 自动走确定性规则降级 DEGRADED_DONE`);
+        showToast('大模型处于熔断状态：已自动改用本地规则引擎兜底完成排障');
         return;
       }
 
@@ -499,7 +507,9 @@ export default function App() {
             ? 'getMqConsumerLag'
             : domain === 'APP'
               ? 'tailAppErrorLogs'
-              : 'getHikariPoolMetrics';
+              : domain === 'UNKNOWN'
+                ? 'scanBigKeys'
+                : 'getHikariPoolMetrics';
 
       const tool2 =
         domain === 'REDIS'
@@ -508,21 +518,26 @@ export default function App() {
             ? 'inspectMqDeadLetters'
             : domain === 'APP'
               ? 'getJvmThreadPoolMetrics'
-              : 'queryActiveSlowSql';
+              : domain === 'UNKNOWN'
+                ? 'getMqConsumerLag'
+                : 'queryActiveSlowSql';
 
-      schedule(1000, () => {
+      schedule(950, () => {
         pushEv('rag_hit', 'HybridRagRetriever', {
           query: meta.summary,
-          topHitTitle: `SOP-${domain}-标准应急处置手册 (PG16 pgvector HNSW + Jieba GIN RRF)`,
+          topHitTitle:
+            domain === 'UNKNOWN'
+              ? 'Redis 大 Key 阻塞引发下游 MQ 消费积压联合排查手册'
+              : `${domain} 域典型故障应急排查手册`,
           rrfScore: 0.0324,
           latencyMs: 8.3,
         });
         pushEv('tool_call', agentLabel, { step: 1, toolName: tool1, arguments: '{}' });
       });
 
-      schedule(1650, () => {
+      schedule(1600, () => {
         const ev1Data =
-          domain === 'REDIS'
+          domain === 'REDIS' || domain === 'UNKNOWN'
             ? [{ key: 'sim:biz:bigkey:1', sizeBytes: 524288, ttlSec: 1780 }]
             : domain === 'MQ'
               ? { topic: 'SIM_ORDER_EVENT_TOPIC', group: 'SIM_ORDER_CONSUMER_GROUP', paused: true, consumerLag: 5000 }
@@ -534,12 +549,12 @@ export default function App() {
         pushEv('tool_call', agentLabel, { step: 1, toolName: tool2, arguments: '{}' });
       });
 
-      schedule(2350, () => {
+      schedule(2300, () => {
         const ev2Data =
           domain === 'REDIS'
             ? [{ id: 1, command: 'GET sim:biz:bigkey:1', durationMicros: 28400 }]
-            : domain === 'MQ'
-              ? [{ msgId: 'DLQ-9901', reconsumeTimes: 16, reason: 'downstream timeout' }]
+            : domain === 'MQ' || domain === 'UNKNOWN'
+              ? { topic: 'SIM_ORDER_EVENT_TOPIC', group: 'SIM_ORDER_CONSUMER_GROUP', paused: true, consumerLag: 5000, dlqCount: 5 }
               : domain === 'APP'
                 ? { poolName: 'sim-biz-', activeCount: 4, queueSize: 20, rejectedCount: 9 }
                 : [{ processId: 40991, db: 'opspilot_sim', durationSec: 22, sqlText: 'SELECT SLEEP(30) /* opspilot-sim-slow-sql */' }];
@@ -548,8 +563,8 @@ export default function App() {
 
         const summary =
           `【故障现象】${meta.summary}\n` +
-          `【核心根因】依据 [EV-1] (${tool1}) 与 [EV-2] (${tool2}) 确定性探针证据，已通过洋葱证据防线校验且无伪造引用。\n` +
-          '【闭环结果】已输出根因分析与处置建议，工单落终态 RESOLVED 并释放 active_fingerprint。';
+          `【根因定位】依据现场采集的证据 [EV-1] 与 [EV-2]，已确认故障原因并过滤掉无依据猜测。\n` +
+          '【后续处理】已输出处置方案，工单闭环并释放去重指纹。';
 
         const snapshot = JSON.stringify([
           { evidenceId: 'EV-1', toolName: tool1, argumentsJson: '{}', result: {}, collectedAt: new Date().toISOString() },
@@ -575,12 +590,43 @@ export default function App() {
         );
       });
 
-      showToast(stormBurst ? '已模拟 100 并发风暴：收敛为 1 单并实时推流' : `工单 ${ticketNo} 已拉起实时排障流`);
+      showToast(stormBurst ? '100 条并发告警已自动合并为 1 张工单，正在实时排障' : '已发起排障，右侧可观看 AI 逐步查证过程');
     } catch (err) {
       showToast(`告警接入失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusyAction(null);
     }
+  };
+
+  // 一键完整体验剧本
+  const handleRunScenario = async (scenario: 'db-hitl' | 'compound' | 'storm') => {
+    if (scenario === 'db-hitl') {
+      // 在演示模式下直接聚焦待审批的 DB 工单（如果已审批完，再点燃并新建一个）
+      const pendingDb = tickets.find((t) => t.status === 'PENDING_APPROVAL');
+      if (mode === 'demo' && pendingDb) {
+        setSelectedTicketId(pendingDb.id);
+        showToast('已定位到待你确认的 DB 慢 SQL 工单，请直接点击右侧「批准执行并自动复查」体验闭环！');
+        return;
+      }
+      await handleTriggerFault('DB');
+      await handleDispatchAlert('DB', false);
+      return;
+    }
+
+    if (scenario === 'compound') {
+      await handleTriggerFault('REDIS');
+      await handleTriggerFault('MQ');
+      await handleDispatchAlert('UNKNOWN', false);
+      return;
+    }
+
+    await handleTriggerFault('DB');
+    await handleDispatchAlert('DB', true);
+  };
+
+  const handleJumpToInvestigate = async (domain: FaultDomain) => {
+    setActiveView('command');
+    await handleDispatchAlert(domain, false);
   };
 
   const handleSimulateDisconnectReplay = () => {
@@ -595,12 +641,12 @@ export default function App() {
 
     setReplaying(true);
     setEventsByTicket((prev) => ({ ...prev, [selectedTicketId]: kept }));
-    showToast(`模拟断网：仅保留至 Last-Event-ID=${lastId}，1.2s 后自动重连补发 ${missed.length} 条漏收事件...`);
+    showToast(`模拟断网：已截断后半段消息，1.2 秒后携带位点 #${lastId} 自动重连补发...`);
 
     const tid = window.setTimeout(() => {
       setEventsByTicket((prev) => ({ ...prev, [selectedTicketId]: [...kept, ...missed] }));
       setReplaying(false);
-      showToast(`重连成功！已按 idx_ticket_seq 精准补发 id > ${lastId} 的 ${missed.length} 条事件，零丢失`);
+      showToast(`重连成功！自动补齐漏收的 ${missed.length} 条排障记录，零丢失`);
     }, 1200);
     timersRef.current.push(tid);
   };
@@ -621,14 +667,14 @@ export default function App() {
         setEventsByTicket((prev) => ({ ...prev, [ticketId]: history }));
         showToast(
           decision === 'APPROVE'
-            ? `零信任审批成功：工具 ${res.toolName} 已执行，工单状态 ➔ ${res.ticketStatus}`
-            : `已驳回审批单 ${actionId}，工单状态 ➔ ${res.ticketStatus}`,
+            ? `审批通过：已执行 ${res.toolName} 并完成复查，工单状态变为 ${res.ticketStatus}`
+            : `已驳回高危操作，工单状态变为 ${res.ticketStatus}`,
         );
         return;
       }
 
       const opName = operator.trim() || 'oncall-sre';
-      const note = reason.trim() || (decision === 'APPROVE' ? '确认证据充分，批准修复' : '风险评估未通过，驳回操作');
+      const note = reason.trim() || (decision === 'APPROVE' ? '核对证据无误，同意修复' : '风险未确认，驳回操作');
 
       setActionsByTicket((prev) => ({
         ...prev,
@@ -641,7 +687,7 @@ export default function App() {
                 rejectReason: decision === 'REJECT' ? note : null,
                 executeResult:
                   decision === 'APPROVE'
-                    ? JSON.stringify({ ok: true, tool: a.toolName, message: '服务端按固化参数过白名单执行成功' })
+                    ? JSON.stringify({ ok: true, tool: a.toolName, message: '服务端按数据库锁定参数执行成功' })
                     : null,
               }
             : a,
@@ -670,10 +716,10 @@ export default function App() {
           from: 'PENDING_APPROVAL',
           to: 'REJECTED',
           operator: opName,
-          reason: `人工驳回 (${note})，双表 CAS 关单并释放 active_fingerprint`,
+          reason: `审批人 ${opName} 已驳回（${note}），工单关闭`,
         });
         addEvent('done', 'System', { ticketId, done: true });
-        showToast('已驳回高危动作，工单进入 REJECTED 终态并释放指纹');
+        showToast('已驳回高危修复，工单关闭');
         return;
       }
 
@@ -682,9 +728,9 @@ export default function App() {
       );
       addEvent('state_change', 'HitlActionService', {
         from: 'PENDING_APPROVAL',
-        to: 'EXECUTING -> VERIFYING',
+        to: 'VERIFYING',
         operator: opName,
-        reason: `双表短事务 CAS 成功（${note}）；服务端按固化参数过纵深白名单执行`,
+        reason: `审批通过（${note}），已按白名单终止慢 SQL，正在自动复查系统是否恢复`,
       });
 
       const tid = window.setTimeout(() => {
@@ -692,7 +738,7 @@ export default function App() {
           hikariActiveConnections: 0,
           activeSlowSqlCount: 0,
           verdict: 'PASSED',
-          detail: '稳态复查通过，靶场 DB 连接池已恢复正常',
+          detail: '复查通过：数据库连接池已恢复到 0/5，慢 SQL 全部清空！',
         });
         addEvent('done', 'System', { ticketId, done: true, activeFingerprintReleased: true });
         setTickets((prev) =>
@@ -706,11 +752,11 @@ export default function App() {
           dbPool: { ...prev.dbPool, activeConnections: 0, idleConnections: 2, threadsAwaitingConnection: 0 },
           activeSlowSqlCount: 0,
         }));
-        showToast('零信任修复已执行并通过 VerifierAgent 复查，工单 RESOLVED 闭环！');
+        showToast('修复执行成功并通过自动复查，工单已解决！');
       }, 850);
       timersRef.current.push(tid);
     } catch (err) {
-      showToast(`HITL 审批请求失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(`审批提交失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setHitlBusy(false);
     }
@@ -723,7 +769,7 @@ export default function App() {
         const [gov, stats] = await Promise.all([liveApi.getGovernanceStatus(), liveApi.getCacheStats()]);
         setGovernanceStatus(gov);
         setCacheStats(stats);
-        showToast('已拉取最新 /api/governance/status 实时治理遥测');
+        showToast('已拉取后端最新限流与熔断状态');
       } else {
         setGovernanceStatus((prev) => ({
           ...prev,
@@ -733,10 +779,10 @@ export default function App() {
             agedPromotedCount: prev.rateLimiter.agedPromotedCount + 1,
           },
         }));
-        showToast('已刷新互动演示治理指标');
+        showToast('已刷新演示数据');
       }
     } catch (err) {
-      showToast(`刷新治理遥测失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(`刷新失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setGovBusy(false);
     }
@@ -748,7 +794,7 @@ export default function App() {
       if (mode === 'live') {
         const nextCb = await liveApi.resetCircuitBreaker();
         setGovernanceStatus((prev) => ({ ...prev, circuitBreaker: nextCb }));
-        showToast('已调用 POST /api/governance/circuit/reset，熔断器恢复 CLOSED');
+        showToast('熔断器已手动恢复正常（CLOSED）');
       } else {
         setGovernanceStatus((prev) => ({
           ...prev,
@@ -760,10 +806,10 @@ export default function App() {
             lastTripReason: '',
           },
         }));
-        showToast('熔断器已手动复位至 CLOSED，恢复正常 AI 排障');
+        showToast('熔断器已恢复正常，后续排障将重新使用 AI 大模型');
       }
     } catch (err) {
-      showToast(`重置熔断器失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(`恢复熔断器失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setGovBusy(false);
     }
@@ -779,10 +825,10 @@ export default function App() {
         windowFailureRate: 0.625,
         consecutiveFailures: 3,
         totalTrips: prev.circuitBreaker.totalTrips + 1,
-        lastTripReason: '连续失败/TTFT超时达阈值(3次): TTFT 首包/响应超时: 6180ms > 5000ms',
+        lastTripReason: '大模型连续 3 次首包响应超时 (> 5000ms)',
       },
     }));
-    showToast('已模拟连续 3 次 TTFT 超时：熔断器跳闸 OPEN！此时发起排障将自动降级 DEGRADED_DONE');
+    showToast('已触发熔断（OPEN）！现在回到「排障演练台」发起排障，会看到系统自动切到本地规则降级');
   };
 
   const handleRunBloomScan = async () => {
@@ -797,7 +843,7 @@ export default function App() {
         setCacheStats(after);
         const blockedDelta = after.bloomBlockedCount - before.bloomBlockedCount;
         const dbDelta = after.dbFallbackCount - before.dbFallbackCount;
-        setLastScanSummary(`20 次随机假单号扫描完成：Redisson 布隆直接拦截 ${blockedDelta} 次，DB 回源 ${dbDelta} 次`);
+        setLastScanSummary(`20 次假单号攻击完毕：内存布隆直接拦截 ${blockedDelta} 次，打到数据库仅 ${dbDelta} 次`);
         return;
       }
 
@@ -805,7 +851,7 @@ export default function App() {
         ...prev,
         bloomBlockedCount: prev.bloomBlockedCount + 20,
       }));
-      setLastScanSummary('20 次随机假单号扫描完成：Redisson 布隆直接拦截 20 次，DB 回源 0 次（100% 防穿透）');
+      setLastScanSummary('20 次假单号攻击完毕：布隆过滤器在内存层直接拦掉 20 次，0 次打到 MySQL 数据库！');
     } finally {
       setScanning(false);
     }
@@ -815,46 +861,88 @@ export default function App() {
   const selectedEvents = selectedTicketId ? eventsByTicket[selectedTicketId] ?? [] : [];
   const selectedActions = selectedTicketId ? actionsByTicket[selectedTicketId] ?? [] : [];
 
+  const pendingApprovalCount = tickets.filter((t) => t.status === 'PENDING_APPROVAL').length;
+  const activeFaultCount = [
+    simStatus.simulator.dbFaultActive,
+    simStatus.simulator.appNpeEnabled || simStatus.simulator.appPoolSaturated,
+    Boolean(simStatus.simulator.redisFaultActive) || (simStatus.redisBigKeyCount ?? 0) > 0,
+    Boolean(simStatus.simulator.mqConsumerPaused) || (simStatus.mqLag?.consumerLag ?? 0) > 0,
+  ].filter(Boolean).length;
+
   return (
     <div className="app-shell">
-      <nav className="nav-rail" aria-label="主功能导航">
-        <div className="brand-mark" title="OpsPilot AIOps">
-          <Shield size={20} aria-hidden="true" />
+      <aside className="sidebar" aria-label="主功能导航">
+        <div className="brand-header">
+          <div className="brand-icon">
+            <Shield size={18} aria-hidden="true" />
+          </div>
+          <div>
+            <div className="brand-name">OpsPilot</div>
+            <div className="brand-tagline">智能故障排障助手</div>
+          </div>
         </div>
 
-        <button
-          type="button"
-          className={`rail-btn ${activeView === 'command' ? 'active' : ''}`}
-          aria-current={activeView === 'command' ? 'page' : undefined}
-          onClick={() => setActiveView('command')}
-          title="智能排障驾驶舱"
-          aria-label="智能排障驾驶舱"
-        >
-          <Terminal size={19} aria-hidden="true" />
-        </button>
+        <nav className="nav-list" aria-label="页面切换">
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'command' ? 'active' : ''}`}
+            aria-current={activeView === 'command' ? 'page' : undefined}
+            onClick={() => setActiveView('command')}
+          >
+            <div className="nav-item-top">
+              <span className="nav-item-label">
+                <Terminal size={16} aria-hidden="true" /> 排障演练台
+              </span>
+              {pendingApprovalCount > 0 && <span className="badge badge-warn">{pendingApprovalCount} 待审批</span>}
+            </div>
+            <span className="nav-item-desc">看 AI 逐步查根因并审批修复</span>
+          </button>
 
-        <button
-          type="button"
-          className={`rail-btn ${activeView === 'chaos' ? 'active' : ''}`}
-          aria-current={activeView === 'chaos' ? 'page' : undefined}
-          onClick={() => setActiveView('chaos')}
-          title="四域隔离故障靶场"
-          aria-label="四域隔离故障靶场"
-        >
-          <Flame size={19} aria-hidden="true" />
-        </button>
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'chaos' ? 'active' : ''}`}
+            aria-current={activeView === 'chaos' ? 'page' : undefined}
+            onClick={() => setActiveView('chaos')}
+          >
+            <div className="nav-item-top">
+              <span className="nav-item-label">
+                <Flame size={16} aria-hidden="true" /> 故障模拟靶场
+              </span>
+              {activeFaultCount > 0 && <span className="badge badge-danger">{activeFaultCount} 故障中</span>}
+            </div>
+            <span className="nav-item-desc">手动制造 DB/APP/Redis/MQ 故障</span>
+          </button>
 
-        <button
-          type="button"
-          className={`rail-btn ${activeView === 'resilience' ? 'active' : ''}`}
-          aria-current={activeView === 'resilience' ? 'page' : undefined}
-          onClick={() => setActiveView('resilience')}
-          title="高可用治理与缓存防穿透"
-          aria-label="高可用治理与缓存防穿透"
-        >
-          <Radar size={19} aria-hidden="true" />
-        </button>
-      </nav>
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'resilience' ? 'active' : ''}`}
+            aria-current={activeView === 'resilience' ? 'page' : undefined}
+            onClick={() => setActiveView('resilience')}
+          >
+            <div className="nav-item-top">
+              <span className="nav-item-label">
+                <Radar size={16} aria-hidden="true" /> 高可用与缓存
+              </span>
+              {governanceStatus.circuitBreaker.state !== 'CLOSED' && (
+                <span className="badge badge-danger">熔断中</span>
+              )}
+            </div>
+            <span className="nav-item-desc">测试熔断降级、限流与防穿透</span>
+          </button>
+        </nav>
+
+        <div className="sidebar-footer">
+          <details className="disclosure">
+            <summary>底层中间件 (4)</summary>
+            <div className="disclosure-body mono" style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div>● MySQL :13306</div>
+              <div>● PG16 Vector :15432</div>
+              <div>● Redis :16379</div>
+              <div>● RocketMQ :9876</div>
+            </div>
+          </details>
+        </div>
+      </aside>
 
       <TopBar
         activeView={activeView}
@@ -866,46 +954,106 @@ export default function App() {
             refreshLiveData()
               .then(() => {
                 if (selectedTicketId) refreshLiveActions(selectedTicketId);
-                showToast('实时数据与治理遥测已刷新');
+                showToast('已刷新实时数据');
               })
               .catch(() => {});
           } else {
-            showToast('当前为互动演示模式，点击左侧任意按钮可直接演练');
+            showToast('当前是演示模式，点任意场景卡即可直接体验');
           }
         }}
       />
 
       <main className="workspace">
-        <TelemetryStrip
-          tickets={tickets}
-          simStatus={simStatus}
-          cacheStats={cacheStats}
-          governanceStatus={governanceStatus}
-        />
-
         {activeView === 'command' && (
-          <div className="command-grid">
-            <TicketQueuePanel
-              tickets={tickets}
-              selectedTicketId={selectedTicketId}
-              simStatus={simStatus}
-              busyAction={busyAction}
-              onSelectTicket={setSelectedTicketId}
-              onTriggerFault={handleTriggerFault}
-              onRecoverAll={() => handleRecoverFault('ALL')}
-              onDispatchAlert={handleDispatchAlert}
-            />
+          <>
+            <section className="card scenario-bar" aria-label="快速体验场景">
+              <div className="scenario-bar-head">
+                <h2 className="scenario-bar-title">
+                  <Sparkles size={15} color="#22d3ee" aria-hidden="true" />
+                  快速体验：选一个典型故障场景点一下，看 AI 怎么干活
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-emerald"
+                  disabled={busyAction !== null}
+                  onClick={() => handleRecoverFault('ALL')}
+                >
+                  <RotateCcw size={13} aria-hidden="true" /> 恢复全部模拟故障
+                </button>
+              </div>
 
-            <AgentTimelineStage
-              ticket={selectedTicket}
-              events={selectedEvents}
-              actions={selectedActions}
-              replaying={replaying}
-              hitlBusy={hitlBusy}
-              onSimulateDisconnectReplay={handleSimulateDisconnectReplay}
-              onHitlDecision={handleHitlDecision}
-            />
-          </div>
+              <div className="scenario-grid">
+                <button
+                  type="button"
+                  className="scenario-card"
+                  disabled={busyAction !== null}
+                  onClick={() => handleRunScenario('db-hitl')}
+                >
+                  <div className="scenario-card-title">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Database size={14} color="#f59e0b" aria-hidden="true" /> 1. 数据库慢 SQL + 人工审批
+                    </span>
+                    <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
+                  </div>
+                  <span className="scenario-card-desc">
+                    体验最核心闭环：AI 查出慢 SQL 证据 → 暂停请你点「批准」→ 自动清理并复查恢复。
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="scenario-card"
+                  disabled={busyAction !== null}
+                  onClick={() => handleRunScenario('compound')}
+                >
+                  <div className="scenario-card-title">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Layers size={14} color="#a78bfa" aria-hidden="true" /> 2. Redis + MQ 复合故障排查
+                    </span>
+                    <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
+                  </div>
+                  <span className="scenario-card-desc">
+                    同时制造大 Key 与消息积压，看系统如何自动识别复合故障并并行调度多智能体取证。
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="scenario-card"
+                  disabled={busyAction !== null}
+                  onClick={() => handleRunScenario('storm')}
+                >
+                  <div className="scenario-card-title">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Zap size={14} color="#22d3ee" aria-hidden="true" /> 3. 100 条并发告警风暴收敛
+                    </span>
+                    <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
+                  </div>
+                  <span className="scenario-card-desc">
+                    模拟 100 条相同故障告警同时涌入，验证 Redis Lua 自动去重并只建 1 张工单。
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            <div className="command-grid">
+              <TicketQueuePanel
+                tickets={tickets}
+                selectedTicketId={selectedTicketId}
+                onSelectTicket={setSelectedTicketId}
+              />
+
+              <AgentTimelineStage
+                ticket={selectedTicket}
+                events={selectedEvents}
+                actions={selectedActions}
+                replaying={replaying}
+                hitlBusy={hitlBusy}
+                onSimulateDisconnectReplay={handleSimulateDisconnectReplay}
+                onHitlDecision={handleHitlDecision}
+              />
+            </div>
+          </>
         )}
 
         {activeView === 'chaos' && (
@@ -914,6 +1062,7 @@ export default function App() {
             busyAction={busyAction}
             onTriggerFault={handleTriggerFault}
             onRecoverFault={handleRecoverFault}
+            onJumpToInvestigate={handleJumpToInvestigate}
           />
         )}
 

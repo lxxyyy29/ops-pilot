@@ -4,17 +4,16 @@ import {
   ClipboardCheck,
   FileSearch,
   Lock,
-  Radio,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Terminal,
   WifiOff,
   Wrench,
   XCircle,
 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import type { EvidenceEntry, OpsTicket, OpsTicketAction, OpsTicketEvent } from '../types/opspilot';
+import { formatStatusLabel } from './TicketQueuePanel';
 
 interface AgentTimelineStageProps {
   ticket: OpsTicket | null;
@@ -32,7 +31,28 @@ interface AgentTimelineStageProps {
   ) => void;
 }
 
-const PIPELINE_STEPS = ['PENDING', 'INVESTIGATING', 'PENDING_APPROVAL', 'VERIFYING', 'RESOLVED'] as const;
+const PIPELINE_STEPS = [
+  { key: 'PENDING', label: '1. 收到告警' },
+  { key: 'INVESTIGATING', label: '2. AI 查证' },
+  { key: 'PENDING_APPROVAL', label: '3. 人工确认' },
+  { key: 'VERIFYING', label: '4. 自动复查' },
+  { key: 'RESOLVED', label: '5. 已解决' },
+] as const;
+
+const TOOL_DESC: Record<string, string> = {
+  getHikariPoolMetrics: '检查数据库连接池水位',
+  queryActiveSlowSql: '排查正在执行的慢 SQL',
+  tailAppErrorLogs: '拉取应用最近报错日志',
+  getJvmThreadPoolMetrics: '检查业务线程池队列与拒绝数',
+  scanBigKeys: '扫描 Redis 靶场大 Key',
+  queryRedisSlowLog: '拉取 Redis 慢查询日志',
+  getMqConsumerLag: '查看 RocketMQ 消费组消息积压',
+  inspectMqDeadLetters: '查看 RocketMQ 死信队列样本',
+  killSlowQuery: '终止靶场中长耗时慢 SQL 会话',
+  toggleDegradeSwitch: '开启接口降级开关快速止血',
+  deleteOrExpireKey: '异步清理靶场大 Key',
+  resumeMqConsumer: '恢复 RocketMQ 消费组并追平积压',
+};
 
 function parseJsonSafe(raw: string): Record<string, unknown> {
   try {
@@ -50,6 +70,98 @@ function formatParams(raw: string): string {
   }
 }
 
+function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
+  title: string;
+  accent: string;
+  body: string;
+  tag?: string;
+} {
+  switch (ev.eventType) {
+    case 'state_change': {
+      const toInfo = formatStatusLabel(String(payload.to ?? ''));
+      const reason = payload.reason ? `：${String(payload.reason)}` : '';
+      return {
+        title: `状态推进 ➔ ${toInfo.text}`,
+        accent: 'accent-cyan',
+        body: `工单进入「${toInfo.text}」阶段${reason}`,
+      };
+    }
+    case 'rag_hit': {
+      const title = String(payload.topHitTitle ?? payload.title ?? '运维排查手册');
+      const latency = payload.latencyMs ? `（检索耗时 ${String(payload.latencyMs)}ms）` : '';
+      return {
+        title: '知识库匹配 SOP 手册',
+        accent: 'accent-violet',
+        body: `命中历史排障文档：《${title}》${latency}，将严格按手册步骤取证。`,
+      };
+    }
+    case 'thought':
+      return {
+        title: 'AI 排查思路',
+        accent: 'accent-violet',
+        body: String(payload.thought ?? ''),
+      };
+    case 'tool_call': {
+      const toolName = String(payload.toolName ?? '');
+      const desc = TOOL_DESC[toolName] ?? `执行只读探针 ${toolName}`;
+      return {
+        title: `调用只读探针：${desc}`,
+        accent: 'accent-blue',
+        body: `向目标环境只读查询实时现场数据（工具：${toolName}），不会修改任何业务数据。`,
+      };
+    }
+    case 'tool_result': {
+      const toolName = String(payload.toolName ?? '');
+      const evId = typeof payload.evidenceId === 'string' ? payload.evidenceId : '';
+      const desc = TOOL_DESC[toolName] ?? toolName;
+      return {
+        title: `已采集现场证据：${desc}`,
+        accent: 'accent-cyan',
+        tag: evId || undefined,
+        body: `探针返回真实运行指标并登记为证据 ${evId || ''}，后续根因结论必须引用此证据，禁止模型凭空编造。`,
+      };
+    }
+    case 'rca_report':
+      return {
+        title: '输出根因分析结论 (RCA)',
+        accent: 'accent-emerald',
+        body: String(payload.summary ?? ''),
+      };
+    case 'hitl_card': {
+      const toolName = String(payload.toolName ?? '');
+      return {
+        title: '命中高危操作闸门，暂停等待人工确认',
+        accent: 'accent-amber',
+        body: `AI 建议执行「${TOOL_DESC[toolName] ?? toolName}」。出于安全零信任原则，系统已暂停自动执行，请在上方审批卡片中确认或驳回。`,
+      };
+    }
+    case 'verify_result':
+      return {
+        title: '自动回归复查通过',
+        accent: 'accent-emerald',
+        body: String(payload.detail ?? '修复执行后，复查探针确认系统指标已恢复正常。'),
+      };
+    case 'error':
+      return {
+        title: '排障过程中遇到异常',
+        accent: 'accent-rose',
+        body: String(payload.message ?? payload.error ?? '请展开下方原始数据查看详情。'),
+      };
+    case 'done':
+      return {
+        title: '本次排障闭环结束',
+        accent: 'accent-emerald',
+        body: '工单已落终态并自动释放告警去重指纹，若未来再次出现同类故障可正常重新建单。',
+      };
+    default:
+      return {
+        title: ev.eventType,
+        accent: 'accent-cyan',
+        body: '收到一条排障事件，可展开下方原始数据查看。',
+      };
+  }
+}
+
 export function AgentTimelineStage({
   ticket,
   events,
@@ -59,7 +171,7 @@ export function AgentTimelineStage({
   onSimulateDisconnectReplay,
   onHitlDecision,
 }: AgentTimelineStageProps) {
-  const [activeTab, setActiveTab] = useState<'stream' | 'evidence' | 'rca'>('stream');
+  const [activeTab, setActiveTab] = useState<'stream' | 'summary'>('stream');
   const [operator, setOperator] = useState('oncall-sre');
   const [reason, setReason] = useState('');
   const formIdPrefix = useId();
@@ -76,80 +188,81 @@ export function AgentTimelineStage({
 
   if (!ticket) {
     return (
-      <section className="card panel" style={{ alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}>
-        请在左侧选择一张工单，或点击「发起智能排障」观看实时多智能体排障流。
+      <section className="card panel" style={{ alignItems: 'center', justifyContent: 'center', padding: 32, color: '#94a3b8' }}>
+        请在左侧选择一张工单，或点击上方任意「一键体验场景」观看 AI 自动排障全过程。
       </section>
     );
   }
 
+  let ticketTitle = ticket.alertFingerprint;
+  try {
+    const parsed = JSON.parse(ticket.alertPayload || '{}') as { summary?: string; alertName?: string };
+    ticketTitle = parsed.summary || parsed.alertName || ticket.alertFingerprint;
+  } catch {
+    // ignore
+  }
+
   const waitingActions = actions.filter((a) => a.approvalStatus === 'WAITING');
   const completedActions = actions.filter((a) => a.approvalStatus !== 'WAITING');
-
-  const currentIdx = PIPELINE_STEPS.indexOf(ticket.status as (typeof PIPELINE_STEPS)[number]);
+  const currentIdx = PIPELINE_STEPS.findIndex((s) => s.key === ticket.status);
   const lastEventId = events.length > 0 ? events[events.length - 1].id : 0;
+  const statusInfo = formatStatusLabel(ticket.status);
 
   return (
-    <section className="card panel" aria-label="工单多智能体排障时间线">
+    <section className="card panel" aria-label="工单排障详情">
       <div className="panel-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <h2 className="panel-title" style={{ margin: 0 }}>
-            <Terminal size={15} color="#22d3ee" aria-hidden="true" />
-            <span className="mono">{ticket.ticketNo}</span>
-          </h2>
-          <span className={`badge badge-${ticket.severity.toLowerCase()}`}>{ticket.severity}</span>
-          <span className="badge badge-domain">{ticket.serviceName}</span>
-          <span className="badge badge-domain">{ticket.faultDomain}</span>
-          {ticket.diagnosisMode === 'RULE_DEGRADED' && (
-            <span className="badge badge-approval">规则降级 DEGRADED</span>
-          )}
-          {ticket.traceId && (
-            <span className="infra-pill">
-              traceId=<span style={{ color: '#22d3ee' }}>{ticket.traceId}</span>
-            </span>
-          )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h2 className="panel-title">{ticketTitle}</h2>
+            <span className={`badge ${statusInfo.badgeClass}`}>{statusInfo.text}</span>
+            {ticket.diagnosisMode === 'RULE_DEGRADED' && (
+              <span className="badge badge-warn">熔断规则兜底</span>
+            )}
+          </div>
+          <div className="ticket-sub">
+            工单号 <span className="mono">{ticket.ticketNo}</span> · 服务 <strong>{ticket.serviceName}</strong> · 合并{' '}
+            {ticket.alertCount} 条同类告警
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="infra-pill">
-            <Radio size={11} color="#10b981" aria-hidden="true" /> Last-Event-ID: {lastEventId}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm btn-cyan"
-            disabled={replaying || events.length < 2}
-            onClick={onSimulateDisconnectReplay}
-            title="清空后半段事件并携 Last-Event-ID 断线重连补发"
-          >
-            <WifiOff size={12} aria-hidden="true" /> {replaying ? '正在补发...' : '模拟断线重连回放'}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={replaying || events.length < 2}
+          onClick={onSimulateDisconnectReplay}
+          title="测试网络断开重连后，是否会自动补发漏掉的排障消息（SSE Last-Event-ID）"
+        >
+          <WifiOff size={13} aria-hidden="true" /> {replaying ? '正在补发...' : '测试断线自动补发'}
+        </button>
       </div>
 
-      <div className="stepper-bar">
-        <div className="stepper-track scroller">
-          {PIPELINE_STEPS.map((step, index) => {
-            const isDone =
-              ticket.status === 'RESOLVED' ||
-              ticket.status === 'DEGRADED_DONE' ||
-              (currentIdx > -1 && index < currentIdx) ||
-              (ticket.status === 'EXECUTING' && index <= 2);
-            const isCurrent =
-              ticket.status === step || (ticket.status === 'EXECUTING' && step === 'PENDING_APPROVAL');
-            return (
-              <div key={step} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <span className={`step-node ${isCurrent ? 'current' : isDone ? 'done' : ''}`}>
-                  <span className={`dot ${isCurrent ? 'dot-cyan pulse' : isDone ? 'dot-green' : ''}`} aria-hidden="true" />
-                  {step}
+      <div className="stepper-bar" aria-label="排障进度条">
+        {PIPELINE_STEPS.map((step, index) => {
+          const isDone =
+            ticket.status === 'RESOLVED' ||
+            ticket.status === 'DEGRADED_DONE' ||
+            (currentIdx > -1 && index < currentIdx) ||
+            (ticket.status === 'EXECUTING' && index <= 2);
+          const isCurrent =
+            ticket.status === step.key || (ticket.status === 'EXECUTING' && step.key === 'PENDING_APPROVAL');
+          return (
+            <div key={step.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span className={`step-pill ${isCurrent ? 'current' : isDone ? 'done' : ''}`}>
+                <span className={`dot ${isCurrent ? 'dot-cyan' : isDone ? 'dot-green' : ''}`} aria-hidden="true" />
+                {step.label}
+              </span>
+              {index < PIPELINE_STEPS.length - 1 && (
+                <span className="step-arrow" aria-hidden="true">
+                  →
                 </span>
-                {index < PIPELINE_STEPS.length - 1 && <span className="step-connector" aria-hidden="true" />}
-              </div>
-            );
-          })}
-        </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="tabs-bar">
-        <div className="tabs-list" role="tablist" aria-label="工单详情视图切换">
+        <div className="tabs-list" role="tablist" aria-label="查看方式">
           <button
             type="button"
             role="tab"
@@ -157,60 +270,51 @@ export function AgentTimelineStage({
             className={`tab-btn ${activeTab === 'stream' ? 'active' : ''}`}
             onClick={() => setActiveTab('stream')}
           >
-            <Bot size={14} aria-hidden="true" /> SSE 排障实时流 ({events.length})
+            <Bot size={15} aria-hidden="true" /> 排障全过程 ({events.length} 步)
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'evidence'}
-            className={`tab-btn ${activeTab === 'evidence' ? 'active' : ''}`}
-            onClick={() => setActiveTab('evidence')}
+            aria-selected={activeTab === 'summary'}
+            className={`tab-btn ${activeTab === 'summary' ? 'active' : ''}`}
+            onClick={() => setActiveTab('summary')}
           >
-            <FileSearch size={14} aria-hidden="true" /> 确定性证据台账 ({evidenceList.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'rca'}
-            className={`tab-btn ${activeTab === 'rca' ? 'active' : ''}`}
-            onClick={() => setActiveTab('rca')}
-          >
-            <ClipboardCheck size={14} aria-hidden="true" /> 根因结论 (RCA)
+            <ClipboardCheck size={15} aria-hidden="true" /> 根因结论与证据 ({evidenceList.length})
           </button>
         </div>
-
-        <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-          CAS v{ticket.version} · active_fp={ticket.activeFingerprint ? 'LOCKED' : 'NULL(已释放)'}
-        </span>
       </div>
 
       <div className="stream-body scroller">
+        {/* 醒目的人工审批卡片 */}
         {waitingActions.map((action) => {
           const operatorInputId = `${formIdPrefix}-op-${action.id}`;
           const reasonInputId = `${formIdPrefix}-reason-${action.id}`;
+          const actionDesc = TOOL_DESC[action.toolName] ?? action.toolName;
           return (
-            <div key={action.id} className="event-card ev-hitl_card">
-              <div className="event-head">
-                <div className="event-meta">
-                  <ShieldAlert size={15} color="#f59e0b" aria-hidden="true" />
-                  <span style={{ color: '#fde68a', fontWeight: 700 }}>HITL 零信任高危修复审批闸门</span>
-                  <span className="badge badge-approval">{action.riskLevel}</span>
-                  <span className="event-id-pill">actionId: {action.id}</span>
-                </div>
-                <span className="mono" style={{ fontSize: 11, color: '#fcd34d' }}>
-                  <Lock size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} aria-hidden="true" />
-                  参数已固化于 MySQL，前端不可篡改
+            <div key={action.id} className="hitl-banner">
+              <div className="timeline-head" style={{ flexWrap: 'wrap' }}>
+                <span className="timeline-label" style={{ color: '#fde68a', fontSize: 14 }}>
+                  <ShieldAlert size={17} color="#f59e0b" aria-hidden="true" />
+                  需要你人工确认：AI 申请执行高危修复操作
+                </span>
+                <span className="badge badge-warn">
+                  <Lock size={11} aria-hidden="true" /> 参数已在后端锁死，防篡改
                 </span>
               </div>
 
-              <pre className="code-block">
-                {`toolName: ${action.toolName}\nlockedParams:\n${formatParams(action.toolParamsJson)}`}
-              </pre>
+              <div className="timeline-body" style={{ color: '#f1f5f9' }}>
+                <strong>拟执行动作：</strong>
+                {actionDesc}（<code className="mono">{action.toolName}</code>）
+                <br />
+                <span style={{ color: '#cbd5e1', fontSize: 12.5 }}>
+                  点击「批准」后，后端会直接读取数据库中锁定的参数执行修复，并由复查 Agent 自动确认故障是否真正消除。
+                </span>
+              </div>
 
               <div className="hitl-form-grid">
                 <div className="field-group">
                   <label htmlFor={operatorInputId} className="field-label">
-                    审批操作人 (X-Operator)
+                    审批人
                   </label>
                   <input
                     id={operatorInputId}
@@ -224,7 +328,7 @@ export function AgentTimelineStage({
                 </div>
                 <div className="field-group">
                   <label htmlFor={reasonInputId} className="field-label">
-                    审批 / 驳回备注 (写入审计留痕)
+                    审批备注（选填，写入审计日志）
                   </label>
                   <input
                     id={reasonInputId}
@@ -233,34 +337,35 @@ export function AgentTimelineStage({
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     disabled={hitlBusy}
-                    placeholder="例如：核对 [EV-1][EV-2] 证据无误，批准执行止血修复"
+                    placeholder="例如：已核对慢 SQL 证据，同意终止该会话"
                   />
                 </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11.5, color: '#cbd5e1' }}>
-                  提交后走短事务双表 CAS（action ➔ ticket），事务提交后按纵深白名单执行并由 VerifierAgent 复查。
-                  {action.expireTime
-                    ? ` 有效期至 ${new Date(action.expireTime).toLocaleTimeString('zh-CN', { hour12: false })}。`
-                    : ''}
-                </span>
+                <details className="disclosure" style={{ flex: '1 1 220px' }}>
+                  <summary>查看后端锁定的原始参数（actionId: {action.id}）</summary>
+                  <div className="disclosure-body">
+                    <pre className="code-block">{formatParams(action.toolParamsJson)}</pre>
+                  </div>
+                </details>
+
                 <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
                   <button
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="btn btn-danger"
                     disabled={hitlBusy}
                     onClick={() => onHitlDecision(ticket.id, action.id, 'REJECT', reason, operator)}
                   >
-                    <XCircle size={13} aria-hidden="true" /> {hitlBusy ? '提交中...' : '驳回 (REJECT)'}
+                    <XCircle size={14} aria-hidden="true" /> {hitlBusy ? '提交中...' : '驳回并关单'}
                   </button>
                   <button
                     type="button"
-                    className="btn btn-emerald btn-sm"
+                    className="btn btn-emerald"
                     disabled={hitlBusy}
                     onClick={() => onHitlDecision(ticket.id, action.id, 'APPROVE', reason, operator)}
                   >
-                    <CheckCircle2 size={13} aria-hidden="true" /> {hitlBusy ? '执行验证中...' : '批准并验证闭环 (APPROVE)'}
+                    <CheckCircle2 size={14} aria-hidden="true" /> {hitlBusy ? '执行复查中...' : '批准执行并自动复查'}
                   </button>
                 </div>
               </div>
@@ -268,135 +373,116 @@ export function AgentTimelineStage({
           );
         })}
 
+        {/* 已完成的审批记录 */}
         {completedActions.map((action) => (
-          <div key={action.id} className="event-card ev-verify_result">
-            <div className="event-head">
-              <div className="event-meta">
-                <ShieldCheck size={14} color="#10b981" aria-hidden="true" />
-                <span style={{ fontWeight: 650, color: '#e2e8f0' }}>HITL 审批留痕 · {action.toolName}</span>
-                <span
-                  className={`badge ${
-                    action.approvalStatus === 'EXECUTED' || action.approvalStatus === 'APPROVED'
-                      ? 'badge-resolved'
-                      : 'badge-failed'
-                  }`}
-                >
-                  {action.approvalStatus}
-                </span>
-                <span className="event-id-pill">actionId: {action.id}</span>
-              </div>
-              <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-                审批人: {action.approver || 'SYSTEM'}
+          <div key={action.id} className="timeline-card accent-emerald">
+            <div className="timeline-head">
+              <span className="timeline-label">
+                <ShieldCheck size={15} color="#10b981" aria-hidden="true" />
+                人工审批已完成：{TOOL_DESC[action.toolName] ?? action.toolName}
+              </span>
+              <span className={`badge ${action.approvalStatus === 'EXECUTED' ? 'badge-ok' : 'badge-danger'}`}>
+                {action.approvalStatus === 'EXECUTED' ? '已批准执行' : action.approvalStatus}
               </span>
             </div>
+            <div className="ticket-sub">审批人：{action.approver || '系统'}</div>
             {(action.executeResult || action.rejectReason) && (
-              <pre className="code-block">
-                {action.executeResult || `驳回/关闭原因: ${action.rejectReason}`}
-              </pre>
+              <details className="disclosure">
+                <summary>查看执行结果与审计详情</summary>
+                <div className="disclosure-body">
+                  <pre className="code-block">{action.executeResult || `驳回原因：${action.rejectReason}`}</pre>
+                </div>
+              </details>
             )}
           </div>
         ))}
 
+        {/* Tab 1: 人话排障时间线 */}
         {activeTab === 'stream' &&
           events.map((ev) => {
             const payload = parseJsonSafe(ev.payloadJson);
-            const evIdTag = typeof payload.evidenceId === 'string' ? payload.evidenceId : null;
+            const info = describeEvent(ev, payload);
 
             return (
-              <article key={ev.id} className={`event-card ev-${ev.eventType}`}>
-                <div className="event-head">
-                  <div className="event-meta">
-                    <span className="event-id-pill">id:{ev.id}</span>
-                    <span style={{ fontWeight: 650, color: '#e2e8f0' }}>{ev.eventType}</span>
-                    <span style={{ color: '#94a3b8' }}>@{ev.agentName || 'System'}</span>
-                    {evIdTag && <span className="ev-chip">{evIdTag}</span>}
-                  </div>
-                  <span className="mono" style={{ fontSize: 10.5, color: '#94a3b8' }}>
+              <article key={ev.id} className={`timeline-card ${info.accent}`}>
+                <div className="timeline-head">
+                  <span className="timeline-label">
+                    {ev.eventType === 'rag_hit' ? (
+                      <Sparkles size={14} color="#a78bfa" aria-hidden="true" />
+                    ) : ev.eventType === 'tool_call' ? (
+                      <Wrench size={14} color="#3b82f6" aria-hidden="true" />
+                    ) : ev.eventType === 'tool_result' ? (
+                      <FileSearch size={14} color="#22d3ee" aria-hidden="true" />
+                    ) : (
+                      <Bot size={14} color="#10b981" aria-hidden="true" />
+                    )}
+                    <span>{info.title}</span>
+                    {info.tag && <span className="badge badge-info">{info.tag}</span>}
+                  </span>
+                  <span className="ticket-sub mono">
                     {new Date(ev.createTime).toLocaleTimeString('zh-CN', { hour12: false })}
                   </span>
                 </div>
 
-                {ev.eventType === 'thought' && (
-                  <div style={{ color: '#ddd6fe', fontSize: 12.5 }}>{String(payload.thought ?? '')}</div>
-                )}
+                <div className="timeline-body">{info.body}</div>
 
-                {ev.eventType === 'rag_hit' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#ddd6fe', fontSize: 12.5 }}>
-                      <Sparkles size={13} color="#a78bfa" aria-hidden="true" />
-                      <span>
-                        PG16 Hybrid RRF 命中：<strong>{String(payload.topHitTitle ?? payload.title ?? 'SOP 文档')}</strong>
-                      </span>
-                    </div>
+                <details className="disclosure">
+                  <summary>查看底层原始数据（事件 #{ev.id} · {ev.agentName || 'System'}）</summary>
+                  <div className="disclosure-body">
                     <pre className="code-block">{JSON.stringify(payload, null, 2)}</pre>
                   </div>
-                )}
-
-                {ev.eventType === 'rca_report' && (
-                  <div className="rca-markdown">{String(payload.summary ?? '')}</div>
-                )}
-
-                {ev.eventType === 'state_change' && (
-                  <div className="mono" style={{ fontSize: 12, color: '#cbd5e1' }}>
-                    {String(payload.from ?? 'NEW')} ➔ <strong style={{ color: '#22d3ee' }}>{String(payload.to)}</strong>
-                    {payload.reason ? `  // ${String(payload.reason)}` : ''}
-                  </div>
-                )}
-
-                {ev.eventType === 'tool_call' && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                    <Wrench size={13} color="#3b82f6" aria-hidden="true" />
-                    <span className="mono" style={{ color: '#93c5fd' }}>
-                      {String(payload.toolName)}({String(payload.arguments ?? '{}')})
-                    </span>
-                  </div>
-                )}
-
-                {(ev.eventType === 'tool_result' ||
-                  ev.eventType === 'hitl_card' ||
-                  ev.eventType === 'verify_result' ||
-                  ev.eventType === 'error' ||
-                  ev.eventType === 'done') && (
-                  <pre className="code-block">{JSON.stringify(payload, null, 2)}</pre>
-                )}
+                </details>
               </article>
             );
           })}
 
-        {activeTab === 'evidence' &&
-          (evidenceList.length === 0 ? (
-            <div style={{ color: '#94a3b8', padding: 20 }}>暂无已入账证据，待只读探针工具返回后自动记录。</div>
-          ) : (
-            evidenceList.map((entry) => (
-              <article key={entry.evidenceId} className="event-card ev-tool_result">
-                <div className="event-head">
-                  <div className="event-meta">
-                    <span className="ev-chip">{entry.evidenceId}</span>
-                    <span style={{ fontWeight: 650 }}>{entry.toolName}</span>
-                    <span style={{ color: '#94a3b8' }}>args={entry.argumentsJson}</span>
-                  </div>
-                  <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-                    {new Date(entry.collectedAt).toLocaleTimeString('zh-CN', { hour12: false })}
-                  </span>
-                </div>
-                <pre className="code-block">{JSON.stringify(entry.result, null, 2)}</pre>
-              </article>
-            ))
-          ))}
+        {/* Tab 2: 根因结论与证据 */}
+        {activeTab === 'summary' && (
+          <>
+            <article className="timeline-card accent-emerald">
+              <div className="timeline-head">
+                <span className="timeline-label">
+                  <ClipboardCheck size={15} color="#10b981" aria-hidden="true" /> 最终根因分析报告
+                </span>
+                <span className="badge badge-ok">
+                  {ticket.diagnosisMode === 'RULE_DEGRADED' ? '规则引擎兜底' : 'AI 证据驱动'}
+                </span>
+              </div>
+              <div className="timeline-body">
+                {ticket.rcaSummary || 'AI 正在排查收集中，拿到全部现场证据后将自动生成根因报告。'}
+              </div>
+            </article>
 
-        {activeTab === 'rca' && (
-          <article className="event-card ev-rca_report">
-            <div className="event-head">
-              <span className="panel-title">
-                <ClipboardCheck size={15} color="#10b981" aria-hidden="true" /> 结构化根因分析报告
-              </span>
-              <span className="badge badge-resolved">模式: {ticket.diagnosisMode}</span>
-            </div>
-            <div className="rca-markdown">
-              {ticket.rcaSummary || '排障进行中，待 EvidenceLedger 收集完毕后生成带 [EV-x] 引用的根因报告。'}
-            </div>
-          </article>
+            {evidenceList.length === 0 ? (
+              <div style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>
+                暂无已登记的证据，等待只读探针返回后自动入账。
+              </div>
+            ) : (
+              evidenceList.map((entry) => (
+                <article key={entry.evidenceId} className="timeline-card accent-cyan">
+                  <div className="timeline-head">
+                    <span className="timeline-label">
+                      <span className="badge badge-info">{entry.evidenceId}</span>
+                      <span>{TOOL_DESC[entry.toolName] ?? entry.toolName}</span>
+                    </span>
+                    <span className="ticket-sub mono">{entry.toolName}</span>
+                  </div>
+                  <pre className="code-block">{JSON.stringify(entry.result, null, 2)}</pre>
+                </article>
+              ))
+            )}
+          </>
         )}
+
+        {/* 底部折叠的技术元信息，不打扰主视图 */}
+        <details className="disclosure">
+          <summary>查看工单底层技术状态（TraceID / 乐观锁 / 断线续传位点）</summary>
+          <div className="disclosure-body mono" style={{ fontSize: 12, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div>TraceID：{ticket.traceId || '-'}</div>
+            <div>数据库乐观锁版本：v{ticket.version} · 去重指纹：{ticket.activeFingerprint ? '活跃锁定中' : '已置 NULL 释放'}</div>
+            <div>SSE 断线重连游标（Last-Event-ID）：{lastEventId}</div>
+          </div>
+        </details>
       </div>
     </section>
   );
