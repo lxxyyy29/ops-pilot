@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Mapper
 public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
@@ -17,6 +18,44 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
 
     @Select("SELECT * FROM ops_ticket WHERE active_fingerprint = #{activeFingerprint} LIMIT 1")
     OpsTicket selectByActiveFingerprint(@Param("activeFingerprint") String activeFingerprint);
+
+    @Select("""
+            SELECT * FROM ops_ticket
+            WHERE status IN ('INVESTIGATING', 'EXECUTING', 'VERIFYING')
+              AND heartbeat_time IS NOT NULL
+              AND heartbeat_time < #{threshold}
+            ORDER BY heartbeat_time ASC
+            LIMIT #{limit}
+            """)
+    List<OpsTicket> selectZombieTickets(
+            @Param("threshold") LocalDateTime threshold,
+            @Param("limit") int limit
+    );
+
+    @Update("""
+            UPDATE ops_ticket
+            SET heartbeat_time = NOW(3),
+                update_time = NOW(3)
+            WHERE id = #{ticketId}
+              AND status IN ('INVESTIGATING', 'EXECUTING', 'VERIFYING')
+            """)
+    int refreshHeartbeat(@Param("ticketId") Long ticketId);
+
+    @Update("""
+            UPDATE ops_ticket
+            SET status = 'INVESTIGATING',
+                reinvestigate_count = reinvestigate_count + 1,
+                heartbeat_time = NOW(3),
+                version = version + 1,
+                update_time = NOW(3)
+            WHERE id = #{ticketId}
+              AND status = 'VERIFYING'
+              AND reinvestigate_count < #{maxReinvestigateCount}
+            """)
+    int casReinvestigate(
+            @Param("ticketId") Long ticketId,
+            @Param("maxReinvestigateCount") int maxReinvestigateCount
+    );
 
     @Update("""
             UPDATE ops_ticket

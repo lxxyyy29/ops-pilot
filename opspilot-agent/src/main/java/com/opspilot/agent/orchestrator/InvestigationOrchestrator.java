@@ -6,6 +6,7 @@ import com.opspilot.agent.runtime.AgentRuntime.AgentExecutionResult;
 import com.opspilot.agent.runtime.AgentRuntime.AgentSpec;
 import com.opspilot.agent.toolkit.EvidenceLedger;
 import com.opspilot.agent.toolkit.ReadOnlyToolkitRegistry;
+import com.opspilot.agent.toolkit.RemediationToolRegistry;
 import com.opspilot.agent.toolkit.ToolDefinition;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.service.AuditLogService;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.net.InetAddress;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -48,6 +50,7 @@ public class InvestigationOrchestrator {
     private final TicketStateMachineService ticketService;
     private final AgentRuntime agentRuntime;
     private final ReadOnlyToolkitRegistry toolkitRegistry;
+    private final RemediationToolRegistry remediationToolRegistry;
     private final TicketEventPublisher eventPublisher;
     private final HybridSearchService hybridSearchService;
     private final AuditLogService auditLogService;
@@ -58,6 +61,7 @@ public class InvestigationOrchestrator {
             TicketStateMachineService ticketService,
             AgentRuntime agentRuntime,
             ReadOnlyToolkitRegistry toolkitRegistry,
+            @Autowired(required = false) RemediationToolRegistry remediationToolRegistry,
             @Autowired(required = false) TicketEventPublisher eventPublisher,
             @Autowired(required = false) HybridSearchService hybridSearchService,
             @Autowired(required = false) AuditLogService auditLogService,
@@ -65,6 +69,7 @@ public class InvestigationOrchestrator {
         this.ticketService = ticketService;
         this.agentRuntime = agentRuntime;
         this.toolkitRegistry = toolkitRegistry;
+        this.remediationToolRegistry = remediationToolRegistry;
         this.eventPublisher = eventPublisher;
         this.hybridSearchService = hybridSearchService;
         this.auditLogService = auditLogService;
@@ -95,9 +100,12 @@ public class InvestigationOrchestrator {
                     TransitionPatch.investigating(ownerNode)
             );
 
-            // 2. 规则预分诊确定故障域，筛选域内工具（洋葱第 3 层还会二次动态遮蔽）
+            // 2. 规则预分诊确定故障域，装配本域只读探针 + 高危修复工具（高危工具 100% 由切面 B 第 5 层 HITL 闸门拦截挂起）
             FaultDomain targetDomain = resolveDomain(ticket);
-            List<ToolDefinition> allowedTools = toolkitRegistry.toolsForDomain(targetDomain);
+            List<ToolDefinition> allowedTools = new ArrayList<>(toolkitRegistry.toolsForDomain(targetDomain));
+            if (remediationToolRegistry != null) {
+                allowedTools.addAll(remediationToolRegistry.highRiskToolsForDomain(targetDomain));
+            }
 
             String agentName = targetDomain == FaultDomain.UNKNOWN
                     ? "General-Investigator"
@@ -135,8 +143,8 @@ public class InvestigationOrchestrator {
                         ticketId,
                         TicketStatus.INVESTIGATING,
                         TicketStatus.PENDING_APPROVAL,
-                        new TransitionPatch(targetDomain, null, result.finalReport(),
-                                result.evidenceSnapshotJson(), null, null, "HITL 高危修复等待审批")
+                        TransitionPatch.pendingApproval(targetDomain, result.finalReport(),
+                                result.evidenceSnapshotJson(), "HITL 高危修复等待人工审批 actionId=" + result.hitlActionId())
                 );
             }
 

@@ -80,6 +80,22 @@ public class TicketStateMachineService {
         public static TransitionPatch resolved(FaultDomain domain, String rcaSummary, String evidenceSnapshot) {
             return new TransitionPatch(domain, DiagnosisMode.AI, rcaSummary, evidenceSnapshot, null, LocalDateTime.now(), "根因分析完成");
         }
+
+        public static TransitionPatch pendingApproval(FaultDomain domain, String rcaSummary, String evidenceSnapshot, String reason) {
+            return new TransitionPatch(domain, null, rcaSummary, evidenceSnapshot, null, LocalDateTime.now(), reason);
+        }
+
+        public static TransitionPatch executing(String reason) {
+            return new TransitionPatch(null, null, null, null, null, LocalDateTime.now(), reason);
+        }
+
+        public static TransitionPatch verifying(String reason) {
+            return new TransitionPatch(null, null, null, null, null, LocalDateTime.now(), reason);
+        }
+
+        public static TransitionPatch terminal(String rcaSummary, String reason) {
+            return new TransitionPatch(null, null, rcaSummary, null, null, LocalDateTime.now(), reason);
+        }
     }
 
     /**
@@ -193,6 +209,32 @@ public class TicketStateMachineService {
             throw new BizException(ErrorCode.TICKET_NOT_FOUND, "工单不存在: id=" + ticketId);
         }
         return ticket;
+    }
+
+    /**
+     * 回归验证失败后尝试 CAS 回退 INVESTIGATING（硬性限制 reinvestigate_count < maxReinvestigateCount，严禁无限循环）
+     */
+    public boolean tryReinvestigate(Long ticketId, int maxReinvestigateCount, String reason) {
+        int affected = opsTicketMapper.casReinvestigate(ticketId, maxReinvestigateCount);
+        if (affected == 0) {
+            return false;
+        }
+        OpsTicket updated = opsTicketMapper.selectById(ticketId);
+        if (updated != null) {
+            evictCache(updated.getTicketNo());
+        }
+        log.warn("回归验证未通过，工单回退重查: ticketId={}, reinvestigateCount={}",
+                ticketId, updated != null ? updated.getReinvestigateCount() : -1);
+        publishStateChange(ticketId, TicketStatus.VERIFYING, TicketStatus.INVESTIGATING, reason);
+        return true;
+    }
+
+    public List<OpsTicket> findZombieTickets(LocalDateTime heartbeatBefore, int limit) {
+        return opsTicketMapper.selectZombieTickets(heartbeatBefore, Math.max(1, Math.min(limit, 100)));
+    }
+
+    public void refreshHeartbeat(Long ticketId) {
+        opsTicketMapper.refreshHeartbeat(ticketId);
     }
 
     public OpsTicket getByTicketNo(String ticketNo) {

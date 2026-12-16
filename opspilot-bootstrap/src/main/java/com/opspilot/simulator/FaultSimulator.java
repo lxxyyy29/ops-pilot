@@ -248,6 +248,11 @@ public class FaultSimulator {
                     "端点不在靶场注册白名单内: " + endpoint);
         }
         degradeSwitches.put(endpoint, enabled);
+        if (enabled) {
+            // 开启降级开关后同步释放阻塞队列，模拟熔断快速返回兜底结果
+            appPoolSaturated.set(false);
+            releasePoolBlocker();
+        }
         log.info("靶场端点降级开关已变更: endpoint={}, enabled={}", endpoint, enabled);
         return enabled;
     }
