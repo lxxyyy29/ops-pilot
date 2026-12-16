@@ -1,5 +1,6 @@
 package com.opspilot.agent.orchestrator;
 
+import com.opspilot.agent.orchestrator.HybridTriageRouter.TriagePlan;
 import com.opspilot.agent.runtime.AgentRuntime;
 import com.opspilot.agent.runtime.AgentRuntime.AgentContext;
 import com.opspilot.agent.runtime.AgentRuntime.AgentExecutionResult;
@@ -25,36 +26,46 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 /**
- * OpsPilot 智能排障核心编排器（Phase 3 升级版）：
- * PENDING -> INVESTIGATING -> 规则预分诊 -> PG16 中文混合 RAG SOP 召回(发射 rag_hit)
- * -> 双切面五层洋葱 AgentRuntime 取证与归因 -> RESOLVED / PENDING_APPROVAL / FAILED
+ * OpsPilot 确定性多智能体 DAG 排障编排器（Phase 3 收官版 · 对齐设计基线 §4.2）：
+ * - Stage 1：HybridTriageRouter（规则预筛 + LLM 语义兜底），产出单域或多域 TriagePlan
+ * - Stage 2：
+ *   - 单域告警：低延迟直达本域专家 Agent（含本域只读探针 + 高危修复工具，受双切面洋葱护栏保护）
+ *   - 多域复合告警：在隔离线程池 investigationExecutor（TTL 透传 TraceContext）并发扇出各域只读专家，
+ *     支持单域超时（默认 15s）与部分失败容错（Partial Success），汇总写入共享线程安全 EvidenceLedger
+ * - Stage 3：混合 RAG 召回历史 SOP + RcaSynthesizerAgent 综合归因（受证据防线与 HITL 高危闸门双约束）
  */
 @Service
 public class InvestigationOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(InvestigationOrchestrator.class);
     private static final int DEFAULT_MAX_STEPS = 6;
+    private static final int SPECIALIST_MAX_STEPS = 4;
+    private static final int SYNTHESIZER_MAX_STEPS = 4;
     private static final int RAG_TOP_K = 3;
 
     private final TicketStateMachineService ticketService;
     private final AgentRuntime agentRuntime;
     private final ReadOnlyToolkitRegistry toolkitRegistry;
     private final RemediationToolRegistry remediationToolRegistry;
+    private final HybridTriageRouter triageRouter;
     private final TicketEventPublisher eventPublisher;
     private final HybridSearchService hybridSearchService;
     private final AuditLogService auditLogService;
     private final Executor investigationExecutor;
+    private final long perDomainTimeoutMs;
     private final String ownerNode;
 
     public InvestigationOrchestrator(
@@ -62,18 +73,22 @@ public class InvestigationOrchestrator {
             AgentRuntime agentRuntime,
             ReadOnlyToolkitRegistry toolkitRegistry,
             @Autowired(required = false) RemediationToolRegistry remediationToolRegistry,
+            @Autowired(required = false) HybridTriageRouter triageRouter,
             @Autowired(required = false) TicketEventPublisher eventPublisher,
             @Autowired(required = false) HybridSearchService hybridSearchService,
             @Autowired(required = false) AuditLogService auditLogService,
-            @Qualifier("investigationExecutor") Executor investigationExecutor) {
+            @Qualifier("investigationExecutor") Executor investigationExecutor,
+            @Value("${opspilot.dag.domain-timeout-ms:15000}") long perDomainTimeoutMs) {
         this.ticketService = ticketService;
         this.agentRuntime = agentRuntime;
         this.toolkitRegistry = toolkitRegistry;
         this.remediationToolRegistry = remediationToolRegistry;
+        this.triageRouter = triageRouter != null ? triageRouter : new HybridTriageRouter(null);
         this.eventPublisher = eventPublisher;
         this.hybridSearchService = hybridSearchService;
         this.auditLogService = auditLogService;
         this.investigationExecutor = investigationExecutor;
+        this.perDomainTimeoutMs = Math.max(500L, perDomainTimeoutMs);
         this.ownerNode = resolveOwnerNode();
     }
 
@@ -100,60 +115,44 @@ public class InvestigationOrchestrator {
                     TransitionPatch.investigating(ownerNode)
             );
 
-            // 2. 规则预分诊确定故障域，装配本域只读探针 + 高危修复工具（高危工具 100% 由切面 B 第 5 层 HITL 闸门拦截挂起）
-            FaultDomain targetDomain = resolveDomain(ticket);
-            List<ToolDefinition> allowedTools = new ArrayList<>(toolkitRegistry.toolsForDomain(targetDomain));
-            if (remediationToolRegistry != null) {
-                allowedTools.addAll(remediationToolRegistry.highRiskToolsForDomain(targetDomain));
+            // 2. Stage 1：混合分诊路由
+            TriagePlan plan = triageRouter.route(ticket);
+            if (eventPublisher != null) {
+                eventPublisher.publish(ticketId, TicketEventType.THOUGHT, "HybridTriageRouter", Map.of(
+                        "routeSource", plan.routeSource(),
+                        "targetDomains", plan.targetDomains().stream().map(Enum::name).toList(),
+                        "multiDomainDag", plan.isMultiDomain(),
+                        "hypothesis", plan.initialHypothesis()
+                ));
             }
 
-            String agentName = targetDomain == FaultDomain.UNKNOWN
-                    ? "General-Investigator"
-                    : targetDomain.name() + "-Investigator";
+            // 3. 分发执行：单域直通 vs 多域并发取证 DAG
+            AgentExecutionResult result;
+            FaultDomain finalDomain = plan.primaryDomain();
 
-            // 3. 接入 PostgreSQL 16 + pgvector 中文混合 RAG 检索历史 SOP（故障降级不阻断排障主链）
-            List<SearchHit> ragHits = recallSopFromRag(ticket, targetDomain, agentName);
+            if (plan.isMultiDomain()) {
+                result = runMultiDomainDag(ticket, plan);
+            } else {
+                result = runSingleDomainFastPath(ticket, finalDomain);
+            }
 
-            AgentSpec spec = new AgentSpec(
-                    agentName,
-                    buildSystemPrompt(targetDomain),
-                    DEFAULT_MAX_STEPS,
-                    targetDomain
-            );
-
-            AgentContext context = new AgentContext(
-                    ticket.getId(),
-                    ticket.getTicketNo(),
-                    TraceContext.getTraceId(),
-                    targetDomain,
-                    buildUserPrompt(ticket, targetDomain, ragHits),
-                    new EvidenceLedger()
-            );
-
-            log.info("开始执行智能排障: ticketId={}, ticketNo={}, domain={}, ragHits={}, tools={}",
-                    ticket.getId(), ticket.getTicketNo(), targetDomain, ragHits.size(),
-                    allowedTools.stream().map(ToolDefinition::name).toList());
-
-            // 4. 运行双切面洋葱 ReAct Agent 取证并产出根因分析报告
-            AgentExecutionResult result = agentRuntime.run(spec, context, allowedTools);
-
-            // 5. 若 HITL 高危闸门拦截挂起，工单跃迁至 PENDING_APPROVAL（保留 active_fingerprint 防止风暴重复建单）
+            // 4. 若 HITL 高危闸门拦截挂起，工单跃迁至 PENDING_APPROVAL（保留 active_fingerprint 防止风暴重复建单）
             if (result.suspendedForHitl()) {
                 return ticketService.transition(
                         ticketId,
                         TicketStatus.INVESTIGATING,
                         TicketStatus.PENDING_APPROVAL,
-                        TransitionPatch.pendingApproval(targetDomain, result.finalReport(),
+                        TransitionPatch.pendingApproval(finalDomain, result.finalReport(),
                                 result.evidenceSnapshotJson(), "HITL 高危修复等待人工审批 actionId=" + result.hitlActionId())
                 );
             }
 
-            // 6. CAS 落终态 RESOLVED（同步置 active_fingerprint=NULL 并释放 SSE）
+            // 5. CAS 落终态 RESOLVED（同步置 active_fingerprint=NULL 并释放 SSE）
             return ticketService.transition(
                     ticketId,
                     TicketStatus.INVESTIGATING,
                     TicketStatus.RESOLVED,
-                    TransitionPatch.resolved(targetDomain, result.finalReport(), result.evidenceSnapshotJson())
+                    TransitionPatch.resolved(finalDomain, result.finalReport(), result.evidenceSnapshotJson())
             );
         } catch (Exception ex) {
             log.error("智能排障执行异常: ticketId={}, err={}", ticketId, ex.getMessage(), ex);
@@ -175,6 +174,176 @@ public class InvestigationOrchestrator {
                 return ticketService.getById(ticketId);
             }
         }
+    }
+
+    // ==================== 单域快速通道 ====================
+
+    private AgentExecutionResult runSingleDomainFastPath(OpsTicket ticket, FaultDomain targetDomain) {
+        List<ToolDefinition> allowedTools = new ArrayList<>(toolkitRegistry.toolsForDomain(targetDomain));
+        if (remediationToolRegistry != null) {
+            allowedTools.addAll(remediationToolRegistry.highRiskToolsForDomain(targetDomain));
+        }
+
+        String agentName = targetDomain == FaultDomain.UNKNOWN
+                ? "General-Investigator"
+                : targetDomain.name() + "-Investigator";
+
+        List<SearchHit> ragHits = recallSopFromRag(ticket, targetDomain, agentName);
+
+        AgentSpec spec = new AgentSpec(
+                agentName,
+                buildSystemPrompt(targetDomain),
+                DEFAULT_MAX_STEPS,
+                targetDomain
+        );
+
+        AgentContext context = new AgentContext(
+                ticket.getId(),
+                ticket.getTicketNo(),
+                TraceContext.getTraceId(),
+                targetDomain,
+                buildUserPrompt(ticket, targetDomain, ragHits),
+                new EvidenceLedger()
+        );
+
+        log.info("启动单域排障通道: ticketId={}, ticketNo={}, domain={}, ragHits={}, tools={}",
+                ticket.getId(), ticket.getTicketNo(), targetDomain, ragHits.size(),
+                allowedTools.stream().map(ToolDefinition::name).toList());
+
+        return agentRuntime.run(spec, context, allowedTools);
+    }
+
+    // ==================== 多智能体并发取证 DAG（Stage 2 并行 + 部分失败容错 + Stage 3 综合归因） ====================
+
+    private record DomainInvestigationOutcome(
+            FaultDomain domain,
+            String agentName,
+            boolean success,
+            String findings,
+            String errorMessage,
+            int promptTokens,
+            int completionTokens
+    ) {
+    }
+
+    private AgentExecutionResult runMultiDomainDag(OpsTicket ticket, TriagePlan plan) {
+        List<FaultDomain> domains = plan.targetDomains();
+        EvidenceLedger sharedLedger = new EvidenceLedger();
+        String traceId = TraceContext.getTraceId();
+
+        log.info("启动多智能体并发取证 DAG: ticketId={}, ticketNo={}, domains={}, perDomainTimeoutMs={}",
+                ticket.getId(), ticket.getTicketNo(), domains, perDomainTimeoutMs);
+
+        // Stage 2：隔离线程池并发扇出，各专家上下文物理隔离、仅见本域只读探针、共享线程安全 EvidenceLedger
+        List<CompletableFuture<DomainInvestigationOutcome>> futures = new ArrayList<>(domains.size());
+        for (FaultDomain domain : domains) {
+            CompletableFuture<DomainInvestigationOutcome> future = CompletableFuture
+                    .supplyAsync(() -> executeDomainSpecialist(ticket, domain, traceId, sharedLedger), investigationExecutor)
+                    .orTimeout(perDomainTimeoutMs, TimeUnit.MILLISECONDS)
+                    .exceptionally(ex -> {
+                        Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                        String errMsg = cause.getClass().getSimpleName() + ": "
+                                + (cause.getMessage() != null ? cause.getMessage() : "domain investigation timeout/error");
+                        log.warn("多域并发取证部分失败容错触发: ticketId={}, domain={}, err={}",
+                                ticket.getId(), domain, errMsg);
+                        if (eventPublisher != null) {
+                            eventPublisher.publish(ticket.getId(), TicketEventType.ERROR, domain.name() + "-Investigator", Map.of(
+                                    "domain", domain.name(),
+                                    "partialFailure", true,
+                                    "message", errMsg
+                            ));
+                        }
+                        return new DomainInvestigationOutcome(
+                                domain, domain.name() + "-Investigator", false, null, errMsg, 0, 0);
+                    });
+            futures.add(future);
+        }
+
+        // 汇聚所有并行分支（单域超时已由 orTimeout 兜底，不会永久阻塞）
+        List<DomainInvestigationOutcome> outcomes = futures.stream()
+                .map(CompletableFuture::join)
+                .toList();
+
+        long successCount = outcomes.stream().filter(DomainInvestigationOutcome::success).count();
+        if (successCount == 0) {
+            throw new IllegalStateException("多域并发取证全部失败，无法产出归因报告");
+        }
+
+        int specialistPromptTokens = outcomes.stream().mapToInt(DomainInvestigationOutcome::promptTokens).sum();
+        int specialistCompletionTokens = outcomes.stream().mapToInt(DomainInvestigationOutcome::completionTokens).sum();
+
+        // Stage 3：检索 PG 混合 RAG SOP + RcaSynthesizerAgent 跨证据台账综合归因
+        List<SearchHit> ragHits = recallSopFromRag(ticket, FaultDomain.UNKNOWN, "RcaSynthesizerAgent");
+        List<ToolDefinition> synthesizerTools = new ArrayList<>();
+        if (remediationToolRegistry != null) {
+            for (FaultDomain d : domains) {
+                synthesizerTools.addAll(remediationToolRegistry.highRiskToolsForDomain(d));
+            }
+        }
+
+        AgentSpec synthSpec = new AgentSpec(
+                "RcaSynthesizerAgent",
+                buildSynthesizerSystemPrompt(domains),
+                SYNTHESIZER_MAX_STEPS,
+                FaultDomain.UNKNOWN
+        );
+        AgentContext synthContext = new AgentContext(
+                ticket.getId(),
+                ticket.getTicketNo(),
+                traceId,
+                FaultDomain.UNKNOWN,
+                buildSynthesizerUserPrompt(ticket, outcomes, sharedLedger, ragHits),
+                sharedLedger
+        );
+
+        AgentExecutionResult synthResult = agentRuntime.run(synthSpec, synthContext, synthesizerTools);
+        return new AgentExecutionResult(
+                synthResult.success(),
+                synthResult.finalReport(),
+                synthResult.stepsExecuted() + outcomes.size(),
+                specialistPromptTokens + synthResult.totalPromptTokens(),
+                specialistCompletionTokens + synthResult.totalCompletionTokens(),
+                synthResult.evidenceSnapshotJson(),
+                synthResult.errorMessage(),
+                synthResult.suspendedForHitl(),
+                synthResult.hitlActionId(),
+                synthResult.hitlToolName()
+        );
+    }
+
+    private DomainInvestigationOutcome executeDomainSpecialist(
+            OpsTicket ticket,
+            FaultDomain domain,
+            String traceId,
+            EvidenceLedger sharedLedger) {
+        String agentName = domain.name() + "-Investigator";
+        // 多域取证阶段仅开放本域只读探针（不给高危修复工具，修复决策统一收口至 Stage 3 RcaSynthesizerAgent）
+        List<ToolDefinition> readOnlyTools = toolkitRegistry.toolsForDomain(domain);
+        AgentSpec spec = new AgentSpec(
+                agentName,
+                buildSpecialistSystemPrompt(domain),
+                SPECIALIST_MAX_STEPS,
+                domain
+        );
+        AgentContext context = new AgentContext(
+                ticket.getId(),
+                ticket.getTicketNo(),
+                traceId,
+                domain,
+                buildUserPrompt(ticket, domain, List.of()),
+                sharedLedger
+        );
+
+        AgentExecutionResult res = agentRuntime.run(spec, context, readOnlyTools);
+        return new DomainInvestigationOutcome(
+                domain,
+                agentName,
+                res.success(),
+                res.finalReport(),
+                res.errorMessage(),
+                res.totalPromptTokens(),
+                res.totalCompletionTokens()
+        );
     }
 
     private List<SearchHit> recallSopFromRag(OpsTicket ticket, FaultDomain domain, String agentName) {
@@ -247,40 +416,6 @@ public class InvestigationOrchestrator {
         return sb.toString().trim();
     }
 
-    private FaultDomain resolveDomain(OpsTicket ticket) {
-        if (ticket.getFaultDomain() != null && !ticket.getFaultDomain().isBlank()) {
-            try {
-                FaultDomain parsed = FaultDomain.valueOf(ticket.getFaultDomain().toUpperCase(Locale.ROOT));
-                if (parsed != FaultDomain.UNKNOWN) {
-                    return parsed;
-                }
-            } catch (IllegalArgumentException ignored) {
-                // 继续走规则关键词预判
-            }
-        }
-
-        String text = ((ticket.getAlertFingerprint() != null ? ticket.getAlertFingerprint() : "")
-                + " " + (ticket.getAlertPayload() != null ? ticket.getAlertPayload() : "")).toLowerCase(Locale.ROOT);
-
-        if (text.contains("hikari") || text.contains("mysql") || text.contains("sql")
-                || text.contains("db_pool") || text.contains("connection")) {
-            return FaultDomain.DB;
-        }
-        if (text.contains("redis") || text.contains("bigkey") || text.contains("大key")
-                || text.contains("slowlog") || text.contains("bloom")) {
-            return FaultDomain.REDIS;
-        }
-        if (text.contains("rocketmq") || text.contains("mq") || text.contains("lag")
-                || text.contains("dlq") || text.contains("积压") || text.contains("死信")) {
-            return FaultDomain.MQ;
-        }
-        if (text.contains("npe") || text.contains("nullpointer") || text.contains("threadpool")
-                || text.contains("rejected") || text.contains("500") || text.contains("order")) {
-            return FaultDomain.APP;
-        }
-        return FaultDomain.UNKNOWN;
-    }
-
     private String buildSystemPrompt(FaultDomain domain) {
         return """
                 你是 OpsPilot 企业级 AIOps 故障排障专家（当前负责故障域：%s）。
@@ -293,6 +428,25 @@ public class InvestigationOrchestrator {
                    - 【核心根因】（引用具体数据与 [EV-x] 编号）
                    - 【建议修复动作】（如需要人工审批的高危操作，请明确列出目标对象如 processId、Redis Key 或端点名）
                 """.formatted(domain.name());
+    }
+
+    private String buildSpecialistSystemPrompt(FaultDomain domain) {
+        return """
+                你是 OpsPilot 多智能体并发排障小组的【%s 领域取证专家】。
+                你的职责仅限使用本域只读探针采集真实数据并产出精炼取证摘要（<= 500 字）：
+                1. 必须调用至少一个本域只读工具，严禁猜测；
+                2. 结论中必须显式标注拿到的真实证据编号 [EV-x]，供后续主诊断官综合归因。
+                """.formatted(domain.name());
+    }
+
+    private String buildSynthesizerSystemPrompt(List<FaultDomain> domains) {
+        return """
+                你是 OpsPilot 首席故障综合归因专家（RcaSynthesizerAgent），本次协调了 %s 多个领域专家并发取证。
+                严格遵守以下铁律：
+                1. 综合所有成功域的现场取证结论与共享证据台账，识别跨领域因果链（若某域出现部分失败/超时，请在报告中诚实标注）；
+                2. 必须显式引用台账中真实存在的 [EV-x] 编号，严禁伪造不存在的证据编号；
+                3. 输出结构化中文《多域联合根因分析报告》，必要时可发起对应的高危修复工具调用（系统将自动交由人工 HITL 审批）。
+                """.formatted(domains);
     }
 
     private String buildUserPrompt(OpsTicket ticket, FaultDomain domain, List<SearchHit> ragHits) {
@@ -316,6 +470,48 @@ public class InvestigationOrchestrator {
                 ticket.getAlertPayload()
         ));
 
+        appendRagHits(sb, ragHits);
+        return sb.toString();
+    }
+
+    private String buildSynthesizerUserPrompt(
+            OpsTicket ticket,
+            List<DomainInvestigationOutcome> outcomes,
+            EvidenceLedger sharedLedger,
+            List<SearchHit> ragHits) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("""
+                请基于以下多领域并发专家取证结果与共享证据台账，输出最终跨领域《多域联合根因分析报告》：
+                - 工单编号：%s
+                - 告警服务：%s
+                - 告警级别：%s
+                - 原始告警报文：%s
+                - 共享证据台账可用编号：%s
+
+                【各领域专家并发取证汇报】
+                """.formatted(
+                ticket.getTicketNo(),
+                ticket.getServiceName(),
+                ticket.getSeverity(),
+                ticket.getAlertPayload(),
+                sharedLedger.allIds()
+        ));
+
+        for (DomainInvestigationOutcome out : outcomes) {
+            if (out.success()) {
+                sb.append("- [").append(out.agentName()).append(" · 成功]：")
+                        .append(out.findings()).append("\n");
+            } else {
+                sb.append("- [").append(out.agentName()).append(" · 部分失败/降级]：")
+                        .append(out.errorMessage()).append("\n");
+            }
+        }
+
+        appendRagHits(sb, ragHits);
+        return sb.toString();
+    }
+
+    private static void appendRagHits(StringBuilder sb, List<SearchHit> ragHits) {
         if (ragHits != null && !ragHits.isEmpty()) {
             sb.append("\n【历史 SOP 参考（PostgreSQL 混合检索 Top ").append(ragHits.size()).append("，仅供参考排查路径）】\n");
             for (int i = 0; i < ragHits.size(); i++) {
@@ -326,7 +522,6 @@ public class InvestigationOrchestrator {
                         .append("   摘要：").append(hit.content()).append("\n");
             }
         }
-        return sb.toString();
     }
 
     private static String resolveOwnerNode() {

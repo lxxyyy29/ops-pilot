@@ -10,7 +10,9 @@ import com.opspilot.common.enums.StepType;
 import com.opspilot.common.enums.TicketEventType;
 import com.opspilot.common.enums.TicketStatus;
 import com.opspilot.common.spi.TargetProbePort;
+import com.opspilot.common.spi.TargetProbePort.MqConsumerLagInfo;
 import com.opspilot.common.spi.TargetProbePort.PoolMetrics;
+import com.opspilot.common.spi.TargetProbePort.RedisBigKeyInfo;
 import com.opspilot.common.spi.TargetProbePort.SlowSqlInfo;
 import com.opspilot.common.spi.TargetProbePort.ThreadPoolMetrics;
 import com.opspilot.common.spi.TargetRemediationPort.RemediationResult;
@@ -177,6 +179,27 @@ public class VerifierAgent {
                         ? String.format("APP 线程池队列积压已清空(queue=%d/%d)，降级/修复生效",
                                 tp.queueSize(), tp.queueCapacity())
                         : String.format("APP 线程池仍有积压(queue=%d/%d)", tp.queueSize(), tp.queueCapacity());
+                return new HealthCheckResult(healthy, summary, metrics);
+            }
+            case REDIS -> {
+                List<RedisBigKeyInfo> bigKeys = targetProbePort.scanBigKeys("sim:biz:bigkey:", 10);
+                metrics.put("remainingBigKeys", bigKeys.size());
+                boolean healthy = bigKeys.isEmpty() && (remediationResult == null || remediationResult.success());
+                String summary = healthy
+                        ? "REDIS 靶场大 Key 已清理完毕（remainingBigKeys=0）"
+                        : "REDIS 靶场仍存在 " + bigKeys.size() + " 个大 Key 未清理";
+                return new HealthCheckResult(healthy, summary, metrics);
+            }
+            case MQ -> {
+                MqConsumerLagInfo lag = targetProbePort.getMqConsumerLag(
+                        "SIM_ORDER_EVENT_TOPIC", "SIM_ORDER_CONSUMER_GROUP");
+                metrics.put("consumerLag", lag.consumerLag());
+                metrics.put("consumerPaused", lag.consumerPaused());
+                metrics.put("dlqCount", lag.dlqCount());
+                boolean healthy = !lag.consumerPaused() && lag.consumerLag() == 0;
+                String summary = healthy
+                        ? "MQ 消费组已恢复正常消费且积压归零（consumerLag=0）"
+                        : String.format("MQ 消费仍异常：paused=%s, consumerLag=%d", lag.consumerPaused(), lag.consumerLag());
                 return new HealthCheckResult(healthy, summary, metrics);
             }
             default -> {

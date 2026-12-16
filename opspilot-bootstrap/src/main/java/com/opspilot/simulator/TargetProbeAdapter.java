@@ -3,20 +3,30 @@ package com.opspilot.simulator;
 import com.opspilot.common.spi.TargetProbePort;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.connection.DataType;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 六边形架构 · 只读取证适配器（Adapter）
- * 实现 opspilot-common 的 TargetProbePort，所有数据库探查严格走独立的只读 probeJdbcTemplate，
- * 保证靶场连接池被打满时依然可以毫秒级取证。
+ * 六边形架构 · 四域只读取证适配器（Adapter：DB / APP / REDIS / MQ）
+ * 实现 opspilot-common 的 TargetProbePort：
+ * - DB 探查严格走独立的只读 probeJdbcTemplate
+ * - REDIS 大 Key 探查严格使用非阻塞 SCAN + sim:biz:* 前缀白名单（绝不用 KEYS *）
+ * - MQ 探查严格隔离在 SIM_ORDER_EVENT_TOPIC / SIM_ORDER_CONSUMER_GROUP 沙箱
  */
 @Component
 public class TargetProbeAdapter implements TargetProbePort {
@@ -27,16 +37,19 @@ public class TargetProbeAdapter implements TargetProbePort {
     private final HikariDataSource simulatorTargetDataSource;
     private final ThreadPoolTaskExecutor simulatorBizExecutor;
     private final FaultSimulator faultSimulator;
+    private final StringRedisTemplate stringRedisTemplate;
 
     public TargetProbeAdapter(
             @Qualifier("probeJdbcTemplate") JdbcTemplate probeJdbcTemplate,
             @Qualifier("simulatorTargetDataSource") HikariDataSource simulatorTargetDataSource,
             @Qualifier("simulatorBizExecutor") ThreadPoolTaskExecutor simulatorBizExecutor,
-            FaultSimulator faultSimulator) {
+            FaultSimulator faultSimulator,
+            @Autowired(required = false) StringRedisTemplate stringRedisTemplate) {
         this.probeJdbcTemplate = probeJdbcTemplate;
         this.simulatorTargetDataSource = simulatorTargetDataSource;
         this.simulatorBizExecutor = simulatorBizExecutor;
         this.faultSimulator = faultSimulator;
+        this.stringRedisTemplate = stringRedisTemplate;
     }
 
     @Override
@@ -113,6 +126,60 @@ public class TargetProbeAdapter implements TargetProbePort {
                 simulatorBizExecutor.getQueueCapacity(),
                 faultSimulator.getAppRejectedCount()
         );
+    }
+
+    @Override
+    public List<RedisBigKeyInfo> scanBigKeys(String prefix, int limit) {
+        if (stringRedisTemplate == null) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 30));
+        // 强制限定在 sim:biz:* 键空间内，避免触碰平台控制面 opspilot:* 键
+        String effectivePrefix = (prefix != null && prefix.startsWith(FaultSimulator.SIM_REDIS_PREFIX))
+                ? prefix
+                : FaultSimulator.SIM_REDIS_PREFIX;
+        String matchPattern = effectivePrefix.endsWith("*") ? effectivePrefix : effectivePrefix + "*";
+
+        List<RedisBigKeyInfo> found = new ArrayList<>();
+        ScanOptions options = ScanOptions.scanOptions().match(matchPattern).count(100).build();
+        stringRedisTemplate.execute((org.springframework.data.redis.connection.RedisConnection conn) -> {
+            try (Cursor<byte[]> cursor = conn.keyCommands().scan(options)) {
+                while (cursor.hasNext() && found.size() < safeLimit * 3) {
+                    byte[] rawKey = cursor.next();
+                    String key = new String(rawKey, StandardCharsets.UTF_8);
+                    DataType type = conn.keyCommands().type(rawKey);
+                    String typeName = type != null ? type.code() : "string";
+                    long sizeBytes = 0L;
+                    if (type == DataType.STRING) {
+                        Long len = conn.stringCommands().strLen(rawKey);
+                        sizeBytes = len != null ? len : 0L;
+                    }
+                    Long ttl = stringRedisTemplate.getExpire(key, TimeUnit.SECONDS);
+                    found.add(new RedisBigKeyInfo(key, typeName, sizeBytes, ttl != null ? ttl : -1L));
+                }
+            } catch (Exception ignored) {
+                // SCAN 关闭容错
+            }
+            return null;
+        });
+
+        found.sort(Comparator.comparingLong(RedisBigKeyInfo::sizeBytes).reversed());
+        return found.size() > safeLimit ? found.subList(0, safeLimit) : found;
+    }
+
+    @Override
+    public List<RedisSlowLogEntry> getRedisSlowLog(int limit) {
+        return faultSimulator.recentRedisSlowLogs(limit);
+    }
+
+    @Override
+    public MqConsumerLagInfo getMqConsumerLag(String topic, String consumerGroup) {
+        return faultSimulator.getMqConsumerLag(topic, consumerGroup);
+    }
+
+    @Override
+    public List<MqDeadLetterMsg> inspectDeadLetterMsg(String topic, String consumerGroup, int limit) {
+        return faultSimulator.inspectMqDeadLetters(topic, consumerGroup, limit);
     }
 
     private static String asString(Object obj) {

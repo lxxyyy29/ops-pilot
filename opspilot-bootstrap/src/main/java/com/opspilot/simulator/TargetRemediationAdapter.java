@@ -114,10 +114,11 @@ public class TargetRemediationAdapter implements TargetRemediationPort {
             throw new BizException(ErrorCode.REMEDIATION_WHITELIST_BLOCKED,
                     "安全白名单拒绝：仅允许操作 " + MQ_SIM_GROUP_PREFIX + "* 靶场消费组: " + group);
         }
-        log.warn("HITL 零信任修复执行完成: 恢复靶场消费组 group={}, topic={}", group, topic);
+        Map<String, Object> result = faultSimulator.resumeMqConsumer(group, topic);
+        log.warn("HITL 零信任修复执行完成: 恢复靶场消费组 group={}, topic={}, result={}", group, topic, result);
         return RemediationResult.ok(
-                "已恢复靶场 MQ 消费组",
-                "group=" + group + ", topic=" + topic
+                "已恢复靶场 MQ 消费组并追平积压",
+                "group=" + group + ", topic=" + topic + ", drainedLag=" + result.get("drainedLag")
         );
     }
 }

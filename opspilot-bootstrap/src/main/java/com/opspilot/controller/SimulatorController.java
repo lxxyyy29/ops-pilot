@@ -17,7 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 故障靶场控制面 REST 接口（Phase 1：支持 DB 与 APP 故障触发、恢复与状态查看）
+ * 四域可控故障靶场 REST 接口（DB / APP / REDIS / MQ 一键触发、恢复与状态查看）
  */
 @RestController
 @RequestMapping("/api/simulator")
@@ -35,13 +35,17 @@ public class SimulatorController {
     public Result<Map<String, Object>> triggerFault(
             @PathVariable String domain,
             @RequestParam(defaultValue = "30") int durationSec,
-            @RequestParam(defaultValue = "true") boolean saturatePool) {
+            @RequestParam(defaultValue = "true") boolean saturatePool,
+            @RequestParam(defaultValue = "512") int sizeKb,
+            @RequestParam(defaultValue = "5000") int burstCount) {
         String normalized = domain.toUpperCase(Locale.ROOT);
         return switch (normalized) {
             case "DB" -> Result.ok(faultSimulator.triggerDbPoolExhaustion(durationSec));
             case "APP" -> Result.ok(faultSimulator.triggerAppFault(saturatePool));
+            case "REDIS" -> Result.ok(faultSimulator.triggerRedisBigKeyFault(sizeKb, 3));
+            case "MQ" -> Result.ok(faultSimulator.triggerMqLagFault(burstCount));
             default -> throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD,
-                    "Phase 1 仅开放 DB / APP 故障靶场，收到: " + domain);
+                    "不支持的故障域（仅支持 DB / APP / REDIS / MQ），收到: " + domain);
         };
     }
 
@@ -51,10 +55,14 @@ public class SimulatorController {
         return switch (normalized) {
             case "DB" -> Result.ok(faultSimulator.recoverDbFault());
             case "APP" -> Result.ok(faultSimulator.recoverAppFault());
+            case "REDIS" -> Result.ok(faultSimulator.recoverRedisFault());
+            case "MQ" -> Result.ok(faultSimulator.recoverMqFault());
             case "ALL" -> {
                 Map<String, Object> summary = new LinkedHashMap<>();
                 summary.put("db", faultSimulator.recoverDbFault());
                 summary.put("app", faultSimulator.recoverAppFault());
+                summary.put("redis", faultSimulator.recoverRedisFault());
+                summary.put("mq", faultSimulator.recoverMqFault());
                 yield Result.ok(summary);
             }
             default -> throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD,
@@ -69,6 +77,9 @@ public class SimulatorController {
         data.put("dbPool", targetProbePort.getHikariPoolMetrics());
         data.put("appThreadPool", targetProbePort.getJvmThreadPoolMetrics());
         data.put("activeSlowSqlCount", targetProbePort.queryActiveSlowSql(1).size());
+        data.put("redisBigKeyCount", targetProbePort.scanBigKeys(FaultSimulator.SIM_REDIS_PREFIX, 10).size());
+        data.put("mqLag", targetProbePort.getMqConsumerLag(
+                FaultSimulator.SIM_MQ_TOPIC, FaultSimulator.SIM_MQ_CONSUMER_GROUP));
         return Result.ok(data);
     }
 
