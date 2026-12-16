@@ -108,10 +108,10 @@ export function ResilienceView({
           <div>
             <h3 className="panel-title">
               <Activity size={16} color={cb.state === 'OPEN' ? '#f43f5e' : '#10b981'} aria-hidden="true" />
-              1. 防雪崩：大模型三态熔断 + 本地规则降级
+              1. 防卡死：AI 故障时自动切到备用规则引擎
             </h3>
             <p style={{ margin: '5px 0 0', fontSize: 13, color: '#cbd5e1' }}>
-              如果大模型连续 3 次超时（超过 {cb.ttftTimeoutMs}ms）或报错，系统会自动「跳闸熔断」，立刻切到本地确定性规则引擎出报告，不让排障卡死。
+              如果外部 AI 接口连续 3 次超时（超过 {cb.ttftTimeoutMs}ms）或连不上，平台会自动「跳闸保护」，立刻改用本地规则引擎继续出诊断报告，绝不卡死。
             </p>
           </div>
           <span
@@ -120,7 +120,7 @@ export function ResilienceView({
             }`}
           >
             {cb.state === 'OPEN' ? <ShieldOff size={12} aria-hidden="true" /> : <ShieldCheck size={12} aria-hidden="true" />}
-            {cb.state === 'OPEN' ? '已熔断 · 自动降级中 (OPEN)' : cb.state === 'HALF_OPEN' ? '半开探测中 (HALF_OPEN)' : '正常通流 (CLOSED)'}
+            {cb.state === 'OPEN' ? '已保护 · 备用规则运行中' : cb.state === 'HALF_OPEN' ? '正在尝试恢复 AI' : 'AI 正常连接'}
           </span>
         </div>
 
@@ -154,11 +154,11 @@ export function ResilienceView({
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {mode === 'demo' && (
             <button type="button" className="btn btn-danger btn-sm" disabled={govBusy} onClick={onSimulateCircuitTrip}>
-              <AlertOctagon size={13} aria-hidden="true" /> 模拟大模型连续超时（触发熔断）
+              <AlertOctagon size={13} aria-hidden="true" /> 模拟 AI 接口卡死（测试自动切备用）
             </button>
           )}
           <button type="button" className="btn btn-emerald btn-sm" disabled={govBusy} onClick={onResetCircuit}>
-            <RotateCcw size={13} aria-hidden="true" /> 手动恢复正常 (CLOSED)
+            <RotateCcw size={13} aria-hidden="true" /> 恢复正常连接
           </button>
         </div>
       </article>
@@ -168,14 +168,14 @@ export function ResilienceView({
         <article className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Gauge size={16} color="#22d3ee" aria-hidden="true" /> 2. 防饥饿：高并发分级限流
+              <Gauge size={16} color="#22d3ee" aria-hidden="true" /> 2. 防拥堵：紧急故障优先通道
             </h3>
             <span className="badge badge-info">
-              当前并发 {rl.activePermits} / {rl.maxCapacity}
+              当前繁忙度 {rl.activePermits} / {rl.maxCapacity}
             </span>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            槽位紧张时给紧急故障留足通道（P0 可用 100%、P1 用 70%、P2 用 40%）；低优 P2 等久了会自动「老化提权」，确保永远不会饿死。
+            同时涌入很多故障时，优先放行最紧急的（P0 最高优先），但普通故障等久了也会自动提级插队，不会一直排不上号。
           </p>
           <div className="meter-track">
             <div
@@ -212,22 +212,22 @@ export function ResilienceView({
         <article className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Radar size={16} color="#a78bfa" aria-hidden="true" /> 3. 防刷库：布隆过滤器防穿透
+              <Radar size={16} color="#a78bfa" aria-hidden="true" /> 3. 防刷库：拦截不存在的假单号扫描
             </h3>
             <button type="button" className="btn btn-cyan btn-sm" disabled={scanning} onClick={onRunBloomScan}>
-              <Zap size={13} aria-hidden="true" /> {scanning ? '攻击测试中...' : '发起 20 次假单号攻击测试'}
+              <Zap size={13} aria-hidden="true" /> {scanning ? '模拟攻击中...' : '模拟 20 次恶意乱查'}
             </button>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            模拟黑客随机生成 20 个不存在的假工单号疯狂查询，验证请求在 Redis 内存层就被直接拦掉，不会把数据库打挂。
+            模拟有人随机编造 20 个不存在的假编号疯狂查询，验证系统会在内存里直接拦掉，不让数据库累垮。
           </p>
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="stat-tile">
-              <span className="stat-label">布隆内存层直接拦截</span>
+              <span className="stat-label">已在最外层直接拦截</span>
               <span className="stat-value" style={{ color: '#c4b5fd' }}>{cacheStats.bloomBlockedCount} 次</span>
             </div>
             <div className="stat-tile">
-              <span className="stat-label">正常缓存命中 / 打到数据库</span>
+              <span className="stat-label">正常缓存命中 / 实际查库</span>
               <span className="stat-value" style={{ color: '#6ee7b7' }}>
                 {cacheStats.cacheHitCount} <span style={{ fontSize: 13, color: '#94a3b8' }}>/ {cacheStats.dbFallbackCount}</span>
               </span>

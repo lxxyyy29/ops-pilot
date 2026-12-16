@@ -11,36 +11,36 @@ interface TicketQueuePanelProps {
 const DOMAIN_NAMES: Record<string, string> = {
   ALL: '全部',
   DB: '数据库',
-  APP: '应用',
-  REDIS: 'Redis',
+  APP: '网站/接口',
+  REDIS: '缓存 (Redis)',
   MQ: '消息队列',
-  UNKNOWN: '复合故障',
+  UNKNOWN: '多项并发故障',
 };
 
 export function formatStatusLabel(status: string): { text: string; badgeClass: string } {
   switch (status) {
     case 'PENDING':
-      return { text: '已建单', badgeClass: 'badge-info' };
+      return { text: '已收到故障', badgeClass: 'badge-info' };
     case 'INVESTIGATING':
       return { text: 'AI 排查中', badgeClass: 'badge-info' };
     case 'PENDING_APPROVAL':
-      return { text: '待你审批', badgeClass: 'badge-warn' };
+      return { text: '等你点同意', badgeClass: 'badge-warn' };
     case 'EXECUTING':
-      return { text: '执行修复中', badgeClass: 'badge-info' };
+      return { text: '正在修复', badgeClass: 'badge-info' };
     case 'VERIFYING':
-      return { text: '回归复查中', badgeClass: 'badge-info' };
+      return { text: '正在复查', badgeClass: 'badge-info' };
     case 'RESOLVED':
-      return { text: '已解决', badgeClass: 'badge-ok' };
+      return { text: '已修好', badgeClass: 'badge-ok' };
     case 'DEGRADED_DONE':
-      return { text: '规则降级完成', badgeClass: 'badge-ok' };
+      return { text: '自动诊断完成', badgeClass: 'badge-ok' };
     case 'REJECTED':
-      return { text: '已驳回', badgeClass: 'badge-danger' };
+      return { text: '已取消修复', badgeClass: 'badge-danger' };
     case 'TIMEOUT_CLOSED':
-      return { text: '超时关闭', badgeClass: 'badge-neutral' };
+      return { text: '超时已关闭', badgeClass: 'badge-neutral' };
     case 'FAILED':
     case 'EXEC_FAILED':
     case 'MANUAL_REQUIRED':
-      return { text: '需人工介入', badgeClass: 'badge-danger' };
+      return { text: '需人工处理', badgeClass: 'badge-danger' };
     default:
       return { text: status, badgeClass: 'badge-neutral' };
   }
@@ -56,9 +56,9 @@ export function TicketQueuePanel({ tickets, selectedTicketId, onSelectTicket }: 
       <div className="panel-header">
         <h2 className="panel-title">
           <ClipboardList size={16} color="#22d3ee" aria-hidden="true" />
-          故障工单 ({tickets.length})
+          故障记录 ({tickets.length})
         </h2>
-        <span className="ticket-sub">点击工单查看排障详情</span>
+        <span className="ticket-sub">点一条记录看排查结果</span>
       </div>
 
       <div className="filter-row" role="group" aria-label="按故障类型筛选">

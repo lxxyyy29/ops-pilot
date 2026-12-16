@@ -1520,11 +1520,11 @@ export default function App() {
           >
             <div className="nav-item-top">
               <span className="nav-item-label">
-                <Terminal size={16} aria-hidden="true" /> 排障演练台
+                <Terminal size={16} aria-hidden="true" /> 智能排障台
               </span>
-              {pendingApprovalCount > 0 && <span className="badge badge-warn">{pendingApprovalCount} 待审批</span>}
+              {pendingApprovalCount > 0 && <span className="badge badge-warn">{pendingApprovalCount} 待确认</span>}
             </div>
-            <span className="nav-item-desc">看 AI 逐步查根因并审批修复</span>
+            <span className="nav-item-desc">看故障原因并点同意自动修复</span>
           </button>
 
           <button
@@ -1535,11 +1535,11 @@ export default function App() {
           >
             <div className="nav-item-top">
               <span className="nav-item-label">
-                <Flame size={16} aria-hidden="true" /> 故障模拟靶场
+                <Flame size={16} aria-hidden="true" /> 故障模拟实验室
               </span>
-              {activeFaultCount > 0 && <span className="badge badge-danger">{activeFaultCount} 故障中</span>}
+              {activeFaultCount > 0 && <span className="badge badge-danger">{activeFaultCount} 模拟中</span>}
             </div>
-            <span className="nav-item-desc">手动制造 DB/APP/Redis/MQ 故障</span>
+            <span className="nav-item-desc">安全制造测试故障看 AI 怎么修</span>
           </button>
 
           <button
@@ -1550,13 +1550,13 @@ export default function App() {
           >
             <div className="nav-item-top">
               <span className="nav-item-label">
-                <Radar size={16} aria-hidden="true" /> 高可用与缓存
+                <Radar size={16} aria-hidden="true" /> 系统安全防护
               </span>
               {governanceStatus.circuitBreaker.state !== 'CLOSED' && (
-                <span className="badge badge-danger">熔断中</span>
+                <span className="badge badge-danger">已切备用</span>
               )}
             </div>
-            <span className="nav-item-desc">测试熔断降级、限流与防穿透</span>
+            <span className="nav-item-desc">防卡死、防拥堵、防恶意乱查</span>
           </button>
 
           <button
@@ -1567,7 +1567,7 @@ export default function App() {
           >
             <div className="nav-item-top">
               <span className="nav-item-label">
-                <Link2 size={16} aria-hidden="true" /> 项目接入与诊断
+                <Link2 size={16} aria-hidden="true" /> 我的项目监控
               </span>
               {projectStatus && (
                 <span className={`badge ${projectStatus.overallStatus === 'HEALTHY' ? 'badge-ok' : 'badge-warn'}`}>
@@ -1575,13 +1575,13 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="nav-item-desc">多项目自动发现与依赖根因归约</span>
+            <span className="nav-item-desc">接入本机或服务器项目查故障</span>
           </button>
         </nav>
 
         <div className="sidebar-footer">
           <details className="disclosure">
-            <summary>底层中间件 (4)</summary>
+            <summary>后台运行组件 (4)</summary>
             <div className="disclosure-body mono" style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div>● MySQL :13306</div>
               <div>● PG16 Vector :15432</div>
@@ -1639,12 +1639,12 @@ export default function App() {
                 >
                   <div className="scenario-card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Database size={14} color="#f59e0b" aria-hidden="true" /> 1. 数据库慢 SQL + 人工审批
+                      <Database size={14} color="#f59e0b" aria-hidden="true" /> 1. 数据库卡死 + 人工确认修复
                     </span>
                     <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
                   </div>
                   <span className="scenario-card-desc">
-                    体验最核心闭环：AI 查出慢 SQL 证据 → 暂停请你点「批准」→ 自动清理并复查恢复。
+                    体验完整流程：AI 查出慢查询 → 暂停等你点「同意」→ 自动清理并复查恢复正常。
                   </span>
                 </button>
 
@@ -1656,12 +1656,12 @@ export default function App() {
                 >
                   <div className="scenario-card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Layers size={14} color="#a78bfa" aria-hidden="true" /> 2. Redis + MQ 复合故障排查
+                      <Layers size={14} color="#a78bfa" aria-hidden="true" /> 2. 缓存 + 消息同时堵车排查
                     </span>
                     <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
                   </div>
                   <span className="scenario-card-desc">
-                    同时制造大 Key 与消息积压，看系统如何自动识别复合故障并并行调度多智能体取证。
+                    同时制造缓存塞满和消息积压，看多个 AI 助手如何分工合作一起查原因。
                   </span>
                 </button>
 
@@ -1673,12 +1673,12 @@ export default function App() {
                 >
                   <div className="scenario-card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Zap size={14} color="#22d3ee" aria-hidden="true" /> 3. 100 条并发告警风暴收敛
+                      <Zap size={14} color="#22d3ee" aria-hidden="true" /> 3. 100 条重复报错自动合并
                     </span>
                     <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
                   </div>
                   <span className="scenario-card-desc">
-                    模拟 100 条相同故障告警同时涌入，验证 Redis Lua 自动去重并只建 1 张工单。
+                    模拟 1 秒内涌入 100 条同样的报错，验证平台会自动合并成 1 条记录，绝不刷屏。
                   </span>
                 </button>
               </div>

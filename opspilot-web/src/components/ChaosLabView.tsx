@@ -52,9 +52,9 @@ export function ChaosLabView({
       <section className="card" style={{ padding: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 15 }}>内置安全演练沙箱（放心把目标搞崩，绝不拖垮平台）</h2>
+            <h2 style={{ margin: 0, fontSize: 15 }}>安全模拟测试区（放心把目标弄崩，绝不影响平台和真实项目）</h2>
             <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-              下面 4 个模块都是独立隔离的模拟故障靶场。你可以任意制造单域或组合故障，再点「让 AI 排查」去演练台看系统怎么定位根因。
+              下面 4 个模块都是独立的模拟故障实验。点「制造故障」再点「让 AI 排查」，就能去智能排障台围观自动定位和修复。
             </p>
           </div>
           <button
@@ -63,7 +63,7 @@ export function ChaosLabView({
             disabled={busyAction !== null}
             onClick={() => onRecoverFault('ALL')}
           >
-            <RotateCcw size={14} aria-hidden="true" /> 一键恢复全部 4 个靶场
+            <RotateCcw size={14} aria-hidden="true" /> 一键全部恢复正常
           </button>
         </div>
       </section>
@@ -73,7 +73,7 @@ export function ChaosLabView({
         <article className={`card ${dbHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Database size={16} color="#f43f5e" aria-hidden="true" /> 1. 数据库连接池打满 (DB)
+              <Database size={16} color="#f43f5e" aria-hidden="true" /> 1. 数据库连接被占满
             </h3>
             <span className={`badge ${dbHot ? 'badge-danger' : 'badge-ok'}`}>
               {dbHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
@@ -111,15 +111,15 @@ export function ChaosLabView({
         <article className={`card ${appHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <Cpu size={16} color="#f59e0b" aria-hidden="true" /> 2. 应用接口报错 + 线程池塞满 (APP)
+              <Cpu size={16} color="#f59e0b" aria-hidden="true" /> 2. 网站接口报错 + 请求堵车
             </h3>
             <span className={`badge ${appHot ? 'badge-warn' : 'badge-ok'}`}>
               {appHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-              {appHot ? '故障演练中' : '运行正常'}
+              {appHot ? '故障模拟中' : '运行正常'}
             </span>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            开启订单接口空指针缺陷（NPE），同时把独立业务线程池队列塞满 20/20 触发拒绝策略，模拟服务 500 报错飙升。
+            模拟订单接口代码报错，同时把后台处理队列塞满（20/20），让用户请求大量失败。
           </p>
           <div className="meter-track">
             <div className="meter-fill" style={{ width: `${appPct}%`, background: appHot ? '#f59e0b' : '#10b981' }} />
@@ -149,15 +149,15 @@ export function ChaosLabView({
         <article className={`card ${redisHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <HardDrive size={16} color="#a78bfa" aria-hidden="true" /> 3. Redis 大 Key 阻塞慢查询 (REDIS)
+              <HardDrive size={16} color="#a78bfa" aria-hidden="true" /> 3. 缓存塞入超大数据导致变慢
             </h3>
             <span className={`badge ${redisHot ? 'badge-danger' : 'badge-ok'}`}>
               {redisHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-              {redisHot ? `大 Key ${Math.max(1, redisBigKeyCount)} 个` : '运行正常'}
+              {redisHot ? `超大数据 ${Math.max(1, redisBigKeyCount)} 个` : '运行正常'}
             </span>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            在隔离前缀 <code className="mono">sim:biz:bigkey:*</code> 下写入多个 512KB 大 Key 与慢日志，测试缓存扫描与安全异步清理白名单。
+            往测试缓存里塞入多个超大文件数据，拖慢整个缓存响应速度，测试平台能否自动揪出来并安全清理。
           </p>
           <div className="meter-track">
             <div className="meter-fill" style={{ width: `${redisPct}%`, background: redisHot ? '#a78bfa' : '#10b981' }} />
@@ -185,7 +185,7 @@ export function ChaosLabView({
         <article className={`card ${mqHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="timeline-head">
             <h3 className="panel-title">
-              <MailWarning size={16} color="#3b82f6" aria-hidden="true" /> 4. RocketMQ 消费暂停与消息积压 (MQ)
+              <MailWarning size={16} color="#3b82f6" aria-hidden="true" /> 4. 消息队列暂停导致大量积压
             </h3>
             <span className={`badge ${mqHot ? 'badge-danger' : 'badge-ok'}`}>
               {mqHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
@@ -193,7 +193,7 @@ export function ChaosLabView({
             </span>
           </div>
           <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            暂停模拟业务消费组 <code className="mono">SIM_ORDER_CONSUMER_GROUP</code> 并注入 5000 条积压消息与死信样本，不影响平台自身工单队列。
+            暂停模拟业务的消息接收程序并塞入 5000 条待处理消息，模拟订单通知发不出去、消息大面积堆积。
           </p>
           <div className="meter-track">
             <div className="meter-fill" style={{ width: `${mqPct}%`, background: mqHot ? '#3b82f6' : '#10b981' }} />

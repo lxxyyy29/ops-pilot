@@ -35,60 +35,60 @@ interface AgentTimelineStageProps {
 }
 
 const PIPELINE_STEPS = [
-  { key: 'PENDING', label: '1. 收到告警' },
-  { key: 'INVESTIGATING', label: '2. AI 查证' },
-  { key: 'PENDING_APPROVAL', label: '3. 人工确认' },
-  { key: 'VERIFYING', label: '4. 自动复查' },
+  { key: 'PENDING', label: '1. 发现故障' },
+  { key: 'INVESTIGATING', label: '2. 自动找原因' },
+  { key: 'PENDING_APPROVAL', label: '3. 等你确认' },
+  { key: 'VERIFYING', label: '4. 检查是否修好' },
   { key: 'RESOLVED', label: '5. 已解决' },
 ] as const;
 
 const TOOL_DESC: Record<string, string> = {
-  getHikariPoolMetrics: '检查数据库连接池水位',
-  queryActiveSlowSql: '排查正在执行的慢 SQL',
-  tailAppErrorLogs: '拉取应用最近报错日志',
-  getJvmThreadPoolMetrics: '检查业务线程池队列与拒绝数',
-  scanBigKeys: '扫描 Redis 靶场大 Key',
-  queryRedisSlowLog: '拉取 Redis 慢查询日志',
-  getMqConsumerLag: '查看 RocketMQ 消费组消息积压',
-  inspectMqDeadLetters: '查看 RocketMQ 死信队列样本',
-  killSlowQuery: '终止靶场中长耗时慢 SQL 会话',
-  toggleDegradeSwitch: '开启接口降级开关快速止血',
-  deleteOrExpireKey: '异步清理靶场大 Key',
-  resumeMqConsumer: '恢复 RocketMQ 消费组并追平积压',
-  probeRagentTopology: '并发探测本地 Ragent 全链路 9 个组件端口',
-  tailRagentBackendLogs: '扫描本地 Ragent backend.log 与 mcp-server.log 异常日志',
-  probeProjectTopology: '并发探测项目服务拓扑与依赖根因归约',
-  inspectProjectContainers: '检查项目白名单 Docker 容器运行态与退出码/OOM',
-  extractProjectRootExceptions: '拉取多源日志并提取去噪后的 4 语言底层根异常',
-  readProjectSourceOrConfig: '只读截取目标源码/配置脱敏上下文 (±25 行)',
-  inspectProjectRecentGitChanges: '查询目标项目近期 Git 提交与变更文件',
-  probeProjectRuntimeMetrics: '探测项目 Actuator 健康与运行态指标',
-  startOrRestartProjectContainer: '按档案白名单启动/重启本机 Docker 容器',
-  invokeProjectRemediationWebhook: '调用项目档案预登记的远端自愈 Webhook',
-  searchSop: 'PG16 混合检索历史运维 SOP 手册',
+  getHikariPoolMetrics: '检查数据库连接是否被占满',
+  queryActiveSlowSql: '查找卡住数据库的慢查询',
+  tailAppErrorLogs: '查看程序最近的报错记录',
+  getJvmThreadPoolMetrics: '检查程序处理队列是否堵车',
+  scanBigKeys: '检查缓存里有没有超大数据',
+  queryRedisSlowLog: '查看缓存变慢的记录',
+  getMqConsumerLag: '查看消息队列有没有积压',
+  inspectMqDeadLetters: '查看处理失败的异常消息',
+  killSlowQuery: '结束卡住数据库的慢查询',
+  toggleDegradeSwitch: '临时保护故障接口快速止血',
+  deleteOrExpireKey: '清理占满缓存的超大数据',
+  resumeMqConsumer: '恢复消息处理并清空积压',
+  probeRagentTopology: '检查项目各个服务是否在线',
+  tailRagentBackendLogs: '查看后台日志里的报错信息',
+  probeProjectTopology: '检查项目各服务是否在线，并找出最先出问题的源头',
+  inspectProjectContainers: '检查容器状态（看是手动停了、内存爆了还是报错退出）',
+  extractProjectRootExceptions: '从日志里过滤杂音，提取真正报错的代码位置',
+  readProjectSourceOrConfig: '查看报错附近的代码/配置（已自动隐藏密码）',
+  inspectProjectRecentGitChanges: '查看最近几次代码修改记录',
+  probeProjectRuntimeMetrics: '检查项目健康状态与运行指标',
+  startOrRestartProjectContainer: '启动或重启指定容器',
+  invokeProjectRemediationWebhook: '调用服务器预留的一键恢复接口',
+  searchSop: '查找历史排障经验手册',
 };
 
 const LOCK_LEVEL_META: Record<string, { label: string; badgeClass: string }> = {
-  INFRA_CONTAINER: { label: '基础设施 / 容器故障', badgeClass: 'badge-danger' },
-  CONFIG: { label: '配置错误定位', badgeClass: 'badge-warn' },
-  CODE_LINE: { label: '精确代码行定位', badgeClass: 'badge-info' },
-  RESOURCE: { label: '资源瓶颈定位', badgeClass: 'badge-warn' },
-  EXTERNAL_DEP: { label: '外部依赖故障', badgeClass: 'badge-danger' },
-  INCONCLUSIVE: { label: '证据待补全', badgeClass: 'badge-neutral' },
+  INFRA_CONTAINER: { label: '底层服务 / 容器停了', badgeClass: 'badge-danger' },
+  CONFIG: { label: '配置文件有误', badgeClass: 'badge-warn' },
+  CODE_LINE: { label: '具体某行代码报错', badgeClass: 'badge-info' },
+  RESOURCE: { label: '内存 / 连接数不够', badgeClass: 'badge-warn' },
+  EXTERNAL_DEP: { label: '外部服务连不上', badgeClass: 'badge-danger' },
+  INCONCLUSIVE: { label: '暂未发现明显硬故障', badgeClass: 'badge-neutral' },
 };
 
 const CONFIDENCE_META: Record<string, { label: string; badgeClass: string }> = {
-  HIGH: { label: '高置信度', badgeClass: 'badge-ok' },
-  MEDIUM: { label: '中置信度', badgeClass: 'badge-warn' },
-  LOW: { label: '低置信度', badgeClass: 'badge-neutral' },
+  HIGH: { label: '非常确定', badgeClass: 'badge-ok' },
+  MEDIUM: { label: '大概率是它', badgeClass: 'badge-warn' },
+  LOW: { label: '待进一步确认', badgeClass: 'badge-neutral' },
 };
 
 const ACTION_TYPE_LABEL: Record<string, string> = {
-  HITL_CONTAINER_START: 'HITL 容器恢复',
-  HITL_REMOTE_WEBHOOK: 'HITL 远端自愈 Webhook',
-  CODE_FIX: '代码修复建议（只读不改盘）',
-  CONFIG_FIX: '配置修正建议（只读不改盘）',
-  MANUAL_CHECK: '人工核查建议',
+  HITL_CONTAINER_START: '建议启动容器（需你确认）',
+  HITL_REMOTE_WEBHOOK: '建议触发服务器恢复接口（需你确认）',
+  CODE_FIX: '需要修改代码（平台不会擅自改文件）',
+  CONFIG_FIX: '需要修改配置（平台不会擅自改文件）',
+  MANUAL_CHECK: '建议人工核查',
 };
 
 function parseVerdictSafe(raw: string | null | undefined): RcaVerdict | null {
@@ -137,27 +137,27 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       };
     }
     case 'rag_hit': {
-      const title = String(payload.topHitTitle ?? payload.title ?? '运维排查手册');
-      const latency = payload.latencyMs ? `（检索耗时 ${String(payload.latencyMs)}ms）` : '';
+      const title = String(payload.topHitTitle ?? payload.title ?? '排障经验手册');
+      const latency = payload.latencyMs ? `（用时 ${String(payload.latencyMs)}ms）` : '';
       return {
-        title: '知识库匹配 SOP 手册',
+        title: '找到相关排障经验',
         accent: 'accent-violet',
-        body: `命中历史排障文档：《${title}》${latency}，将严格按手册步骤取证。`,
+        body: `匹配到经验手册《${title}》${latency}，将对照手册里的步骤逐项核查。`,
       };
     }
     case 'thought':
       return {
-        title: 'AI 排查思路',
+        title: 'AI 分析思路',
         accent: 'accent-violet',
-        body: String(payload.thought ?? ''),
+        body: String(payload.thought ?? payload.hypothesis ?? ''),
       };
     case 'tool_call': {
       const toolName = String(payload.toolName ?? '');
-      const desc = TOOL_DESC[toolName] ?? `执行只读探针 ${toolName}`;
+      const desc = TOOL_DESC[toolName] ?? `检查项目数据（${toolName}）`;
       return {
-        title: `调用只读探针：${desc}`,
+        title: `正在检查：${desc}`,
         accent: 'accent-blue',
-        body: `向目标环境只读查询实时现场数据（工具：${toolName}），不会修改任何业务数据。`,
+        body: `只读取当前运行状态，不会改动你的任何数据。`,
       };
     }
     case 'tool_result': {
@@ -165,43 +165,43 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const evId = typeof payload.evidenceId === 'string' ? payload.evidenceId : '';
       const desc = TOOL_DESC[toolName] ?? toolName;
       return {
-        title: `已采集现场证据：${desc}`,
+        title: `查到线索：${desc}`,
         accent: 'accent-cyan',
-        tag: evId || undefined,
-        body: `探针返回真实运行指标并登记为证据 ${evId || ''}，后续根因结论必须引用此证据，禁止模型凭空编造。`,
+        tag: evId ? `依据 ${evId}` : undefined,
+        body: `已把真实查到的数据记为「${evId || '现场依据'}」，后面的结论都必须以此为准，防止 AI 乱猜。`,
       };
     }
     case 'rca_report':
       return {
-        title: '输出根因分析结论 (RCA)',
+        title: '得出故障诊断结论',
         accent: 'accent-emerald',
         body: String(payload.summary ?? ''),
       };
     case 'hitl_card': {
       const toolName = String(payload.toolName ?? '');
       return {
-        title: '命中高危操作闸门，暂停等待人工确认',
+        title: '准备执行修复，等你点同意',
         accent: 'accent-amber',
-        body: `AI 建议执行「${TOOL_DESC[toolName] ?? toolName}」。出于安全零信任原则，系统已暂停自动执行，请在上方审批卡片中确认或驳回。`,
+        body: `AI 建议执行「${TOOL_DESC[toolName] ?? toolName}」。为了安全，平台不会擅自操作，请点击上方卡片同意或取消。`,
       };
     }
     case 'verify_result':
       return {
-        title: '自动回归复查通过',
+        title: '修复后复查结果',
         accent: 'accent-emerald',
-        body: String(payload.detail ?? '修复执行后，复查探针确认系统指标已恢复正常。'),
+        body: String(payload.summary ?? payload.detail ?? '修复后再次检查，系统已恢复正常。'),
       };
     case 'error':
       return {
-        title: '排障过程中遇到异常',
+        title: '排查遇到异常',
         accent: 'accent-rose',
-        body: String(payload.message ?? payload.error ?? '请展开下方原始数据查看详情。'),
+        body: String(payload.message ?? payload.error ?? '可展开下方详细记录查看原因。'),
       };
     case 'done':
       return {
-        title: '本次排障闭环结束',
+        title: '本次排查已结束',
         accent: 'accent-emerald',
-        body: '工单已落终态并自动释放告警去重指纹，若未来再次出现同类故障可正常重新建单。',
+        body: '本次故障处理完毕，后续如果再次出现同类问题会自动重新记录。',
       };
     default:
       return {
@@ -304,12 +304,12 @@ export function AgentTimelineStage({
             <h2 className="panel-title">{ticketTitle}</h2>
             <span className={`badge ${statusInfo.badgeClass}`}>{statusInfo.text}</span>
             {ticket.diagnosisMode === 'RULE_DEGRADED' && (
-              <span className="badge badge-warn">熔断规则兜底</span>
+              <span className="badge badge-warn">备用规则自动诊断</span>
             )}
           </div>
           <div className="ticket-sub">
-            工单号 <span className="mono">{ticket.ticketNo}</span> · 服务 <strong>{ticket.serviceName}</strong> · 合并{' '}
-            {ticket.alertCount} 条同类告警
+            编号 <span className="mono">{ticket.ticketNo}</span> · 对象 <strong>{ticket.serviceName}</strong> · 共收到{' '}
+            {ticket.alertCount} 次相同报错
           </div>
         </div>
 
@@ -318,9 +318,9 @@ export function AgentTimelineStage({
           className="btn btn-sm"
           disabled={replaying || events.length < 2}
           onClick={onSimulateDisconnectReplay}
-          title="测试网络断开重连后，是否会自动补发漏掉的排障消息（SSE Last-Event-ID）"
+          title="测试网络断开重连后，是否会自动补齐漏掉的排查消息"
         >
-          <WifiOff size={13} aria-hidden="true" /> {replaying ? '正在补发...' : '测试断线自动补发'}
+          <WifiOff size={13} aria-hidden="true" /> {replaying ? '正在补发...' : '测试断网不丢消息'}
         </button>
       </div>
 
@@ -358,7 +358,7 @@ export function AgentTimelineStage({
             className={`tab-btn ${activeTab === 'stream' ? 'active' : ''}`}
             onClick={() => setActiveTab('stream')}
           >
-            <Bot size={15} aria-hidden="true" /> 排障全过程 ({events.length} 步)
+            <Bot size={15} aria-hidden="true" /> 排查全过程 ({events.length} 步)
           </button>
           <button
             type="button"
@@ -367,7 +367,7 @@ export function AgentTimelineStage({
             className={`tab-btn ${activeTab === 'summary' ? 'active' : ''}`}
             onClick={() => setActiveTab('summary')}
           >
-            <ClipboardCheck size={15} aria-hidden="true" /> 根因结论与证据 ({evidenceList.length})
+            <ClipboardCheck size={15} aria-hidden="true" /> 诊断报告与依据 ({evidenceList.length})
           </button>
         </div>
       </div>
@@ -386,23 +386,23 @@ export function AgentTimelineStage({
           const evIds = verdict.primaryRootCause?.evidenceIds ?? [];
           const expandedEv = expandedEvId ? evidenceById.get(expandedEvId) ?? null : null;
           return (
-            <section className="verdict-card" aria-label="故障锁定结论卡">
+            <section className="verdict-card" aria-label="诊断结论卡">
               <div className="timeline-head" style={{ flexWrap: 'wrap' }}>
                 <span className="timeline-label" style={{ fontSize: 14, color: '#ecfeff' }}>
                   <Crosshair size={16} color="#22d3ee" aria-hidden="true" />
-                  故障锁定结论卡（RcaVerdict）
+                  诊断结论卡 · 故障出在哪
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span className={`badge ${levelMeta.badgeClass}`}>{levelMeta.label}</span>
                   <span className={`badge ${confMeta.badgeClass}`}>{confMeta.label}</span>
                   {ticket.diagnosisMode === 'RULE_DEGRADED' && (
-                    <span className="badge badge-warn">规则引擎降级锁定</span>
+                    <span className="badge badge-warn">备用规则自动诊断</span>
                   )}
                 </div>
               </div>
 
               <div className="verdict-primary-box">
-                <div className="verdict-row-label">一级根因锁定对象</div>
+                <div className="verdict-row-label">真正出问题的源头</div>
                 <div className="mono verdict-target">{verdict.primaryRootCause.target}</div>
                 <div className="timeline-body" style={{ color: '#f1f5f9', marginTop: 4 }}>
                   {verdict.primaryRootCause.summary}
@@ -410,7 +410,7 @@ export function AgentTimelineStage({
 
                 {evIds.length > 0 && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-                    <span className="ticket-sub">证据锚点（点击展开）：</span>
+                    <span className="ticket-sub">排查依据（点开看原始记录）：</span>
                     {evIds.map((evId) => {
                       const active = expandedEvId === evId;
                       return (
@@ -420,7 +420,7 @@ export function AgentTimelineStage({
                           className={`badge ${active ? 'badge-ok' : 'badge-info'} verdict-ev-btn`}
                           onClick={() => setExpandedEvId(active ? null : evId)}
                         >
-                          [{evId}] {active ? '收起' : '查看证据'}
+                          依据 {evId} {active ? '▲' : '▼'}
                         </button>
                       );
                     })}
@@ -431,7 +431,7 @@ export function AgentTimelineStage({
                   <div className="verdict-ev-drawer">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                       <span className="mono" style={{ fontSize: 11.5, color: '#67e8f9' }}>
-                        [{expandedEvId}] {expandedEv ? (TOOL_DESC[expandedEv.toolName] ?? expandedEv.toolName) : '实时证据'}
+                        依据 {expandedEvId} · {expandedEv ? (TOOL_DESC[expandedEv.toolName] ?? expandedEv.toolName) : '实时数据'}
                       </span>
                       <button type="button" className="btn btn-sm" onClick={() => setExpandedEvId(null)}>
                         收起
@@ -440,7 +440,7 @@ export function AgentTimelineStage({
                     <pre className="code-block" style={{ maxHeight: 220, fontSize: 11.5 }}>
                       {expandedEv
                         ? JSON.stringify(expandedEv.result, null, 2)
-                        : '证据正在写入台账，请稍候或在「根因结论与证据」页签查看。'}
+                        : '数据正在整理中，请稍候或在「诊断报告与依据」页签查看。'}
                     </pre>
                   </div>
                 )}
@@ -449,7 +449,7 @@ export function AgentTimelineStage({
               {verdict.cascadingImpacts && verdict.cascadingImpacts.length > 0 && (
                 <div className="verdict-cascading-box">
                   <div className="verdict-row-label" style={{ color: '#fde68a', display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <AlertTriangle size={12} aria-hidden="true" /> 连带受影响节点（{verdict.cascadingImpacts.length} 项 · 非一级根因）
+                    <AlertTriangle size={12} aria-hidden="true" /> 被连累跟着报错的服务（{verdict.cascadingImpacts.length} 个 · 源头修好它们就会恢复）
                   </div>
                   <ul className="verdict-impact-list">
                     {verdict.cascadingImpacts.map((impact, idx) => (
@@ -464,11 +464,11 @@ export function AgentTimelineStage({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                     <span className="mono" style={{ fontSize: 12, color: '#67e8f9', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <Code2 size={13} aria-hidden="true" />
-                      {verdict.codeOrConfigLocation.file || '配置/源码定位'}
-                      {verdict.codeOrConfigLocation.line ? `:${verdict.codeOrConfigLocation.line}` : ''}
+                      {verdict.codeOrConfigLocation.file || '出问题的代码/配置'}
+                      {verdict.codeOrConfigLocation.line ? ` 第 ${verdict.codeOrConfigLocation.line} 行` : ''}
                     </span>
                     <span className="badge badge-neutral">
-                      {verdict.codeOrConfigLocation.language} · 只读脱敏窗口 (±25 行)
+                      {verdict.codeOrConfigLocation.language} · 已自动隐藏密码
                     </span>
                   </div>
                   {verdict.codeOrConfigLocation.snippet && (
@@ -503,19 +503,19 @@ export function AgentTimelineStage({
               <div className="timeline-head" style={{ flexWrap: 'wrap' }}>
                 <span className="timeline-label" style={{ color: '#fde68a', fontSize: 14 }}>
                   <ShieldAlert size={17} color="#f59e0b" aria-hidden="true" />
-                  需要你人工确认：AI 申请执行高危修复操作
+                  需要你点头确认：AI 申请执行修复操作
                 </span>
                 <span className="badge badge-warn">
-                  <Lock size={11} aria-hidden="true" /> 参数已在后端锁死，防篡改
+                  <Lock size={11} aria-hidden="true" /> 操作内容已锁定，安全防篡改
                 </span>
               </div>
 
               <div className="timeline-body" style={{ color: '#f1f5f9' }}>
-                <strong>拟执行动作：</strong>
-                {actionDesc}（<code className="mono">{action.toolName}</code>）
+                <strong>准备执行的操作：</strong>
+                {actionDesc}
                 <br />
                 <span style={{ color: '#cbd5e1', fontSize: 12.5 }}>
-                  点击「批准」后，后端会直接读取数据库中锁定的参数执行修复，并由复查 Agent 自动确认故障是否真正消除。
+                  点「同意执行」后，系统会严格按锁定好的内容修复，并自动再次检查确认故障是否真正消除。
                 </span>
               </div>
 
@@ -565,7 +565,7 @@ export function AgentTimelineStage({
                     disabled={hitlBusy}
                     onClick={() => onHitlDecision(ticket.id, action.id, 'REJECT', reason, operator)}
                   >
-                    <XCircle size={14} aria-hidden="true" /> {hitlBusy ? '提交中...' : '驳回并关单'}
+                    <XCircle size={14} aria-hidden="true" /> {hitlBusy ? '提交中...' : '不同意，直接关闭'}
                   </button>
                   <button
                     type="button"
@@ -573,7 +573,7 @@ export function AgentTimelineStage({
                     disabled={hitlBusy}
                     onClick={() => onHitlDecision(ticket.id, action.id, 'APPROVE', reason, operator)}
                   >
-                    <CheckCircle2 size={14} aria-hidden="true" /> {hitlBusy ? '执行复查中...' : '批准执行并自动复查'}
+                    <CheckCircle2 size={14} aria-hidden="true" /> {hitlBusy ? '执行复查中...' : '同意执行并自动复查'}
                   </button>
                 </div>
               </div>
@@ -635,7 +635,7 @@ export function AgentTimelineStage({
                 <div className="timeline-body">{info.body}</div>
 
                 <details className="disclosure">
-                  <summary>查看底层原始数据（事件 #{ev.id} · {ev.agentName || 'System'}）</summary>
+                  <summary>展开查看详细技术记录（第 #{ev.id} 条）</summary>
                   <div className="disclosure-body">
                     <pre className="code-block">{JSON.stringify(payload, null, 2)}</pre>
                   </div>
@@ -684,11 +684,11 @@ export function AgentTimelineStage({
 
         {/* 底部折叠的技术元信息，不打扰主视图 */}
         <details className="disclosure">
-          <summary>查看工单底层技术状态（TraceID / 乐观锁 / 断线续传位点）</summary>
+          <summary>查看技术细节（高级）</summary>
           <div className="disclosure-body mono" style={{ fontSize: 12, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div>TraceID：{ticket.traceId || '-'}</div>
-            <div>数据库乐观锁版本：v{ticket.version} · 去重指纹：{ticket.activeFingerprint ? '活跃锁定中' : '已置 NULL 释放'}</div>
-            <div>SSE 断线重连游标（Last-Event-ID）：{lastEventId}</div>
+            <div>追踪号 (TraceID)：{ticket.traceId || '-'}</div>
+            <div>数据版本：v{ticket.version} · 去重锁：{ticket.activeFingerprint ? '生效中（防重复建单）' : '已释放'}</div>
+            <div>断网续传进度：{lastEventId}</div>
           </div>
         </details>
       </div>

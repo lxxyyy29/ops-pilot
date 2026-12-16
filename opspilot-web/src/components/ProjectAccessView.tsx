@@ -53,6 +53,25 @@ interface ProjectAccessViewProps {
   onOpenTicket: (ticketId: number) => void;
 }
 
+const PROJECT_TYPE_LABELS: Record<string, string> = {
+  JAVA_SPRING: 'Java (Spring)',
+  PYTHON: 'Python',
+  NODE: 'Node.js',
+  GO: 'Go',
+  DOCKER_COMPOSE: 'Docker 多服务',
+  GENERIC: '通用项目',
+};
+
+function formatContainerTag(raw: string): string {
+  const upper = (raw || '').toUpperCase();
+  if (upper.includes('RUNNING')) return '容器运行中';
+  if (upper.includes('OOM') || upper.includes('137')) return '内存爆了被系统强杀';
+  if (upper.includes('STOPPED_NORMALLY') || upper.includes('EXITCODE 0')) return '已手动停止';
+  if (upper.includes('CRASH') || upper.includes('EXITCODE')) return '报错异常退出';
+  if (upper.includes('NOT_FOUND')) return '本机无此容器';
+  return raw || '未知状态';
+}
+
 const EMPTY_FORM: ProjectUpsertRequest = {
   projectKey: '',
   displayName: '',
@@ -115,6 +134,7 @@ export function ProjectAccessView({
   const titleId = useId();
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [deployEnv, setDeployEnv] = useState<'local' | 'remote'>('local');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ProjectUpsertRequest>(EMPTY_FORM);
   const [discoverPath, setDiscoverPath] = useState('');
@@ -165,9 +185,30 @@ export function ProjectAccessView({
     }
   }, [modalOpen]);
 
-  const openCreateModal = () => {
+  const openCreateModal = (env: 'local' | 'remote' = 'local') => {
     setEditingId(null);
-    setForm(EMPTY_FORM);
+    setDeployEnv(env);
+    setForm(
+      env === 'remote'
+        ? {
+            ...EMPTY_FORM,
+            sourceMode: 'NONE',
+            topology: [
+              {
+                id: 'web',
+                name: '主网站 / 接口服务',
+                domain: 'APP',
+                protocol: 'HTTP',
+                endpoint: 'https://你的域名或服务器IP/health',
+                containerName: null,
+                accept4xxAsAlive: true,
+                dependsOn: [],
+                dockerHint: '',
+              },
+            ],
+          }
+        : EMPTY_FORM,
+    );
     setDiscoverPath('');
     setDiscoveredFiles([]);
     setFormError(null);
@@ -176,11 +217,45 @@ export function ProjectAccessView({
 
   const openEditModal = (project: ProjectProfile) => {
     setEditingId(project.id);
+    setDeployEnv(project.sourceMode === 'LOCAL_PATH' ? 'local' : 'remote');
     setForm(profileToForm(project));
     setDiscoverPath(project.repoRoot ?? '');
     setDiscoveredFiles([]);
     setFormError(null);
     setModalOpen(true);
+  };
+
+  const handleSwitchDeployEnv = (env: 'local' | 'remote') => {
+    setDeployEnv(env);
+    setFormError(null);
+    if (env === 'remote') {
+      setForm((prev) => ({
+        ...prev,
+        sourceMode: prev.sourceMode === 'LOCAL_PATH' ? 'NONE' : prev.sourceMode,
+        repoRoot: null,
+        topology:
+          prev.topology.length === 0
+            ? [
+                {
+                  id: 'web',
+                  name: '主网站 / 接口服务',
+                  domain: 'APP',
+                  protocol: 'HTTP',
+                  endpoint: 'https://你的域名或服务器IP/health',
+                  containerName: null,
+                  accept4xxAsAlive: true,
+                  dependsOn: [],
+                  dockerHint: '',
+                },
+              ]
+            : prev.topology,
+      }));
+    } else {
+      setForm((prev) => ({
+        ...prev,
+        sourceMode: prev.sourceMode === 'NONE' ? 'LOCAL_PATH' : prev.sourceMode,
+      }));
+    }
   };
 
   const closeModal = () => {
@@ -359,7 +434,7 @@ export function ProjectAccessView({
                   <Link2 size={13} aria-hidden="true" />
                   <span>{p.displayName}</span>
                   <span className="badge badge-neutral" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                    {p.projectType}
+                    {PROJECT_TYPE_LABELS[p.projectType] ?? p.projectType}
                   </span>
                 </button>
               );
@@ -367,7 +442,7 @@ export function ProjectAccessView({
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-cyan btn-sm" onClick={openCreateModal}>
+            <button type="button" className="btn btn-cyan btn-sm" onClick={() => openCreateModal('local')}>
               <Plus size={14} aria-hidden="true" /> 接入新项目
             </button>
             {selectedProject && (
@@ -378,21 +453,21 @@ export function ProjectAccessView({
                   disabled={busy}
                   onClick={() => onRefreshStatus(selectedProject.id)}
                 >
-                  <RefreshCw size={13} aria-hidden="true" /> {busy ? '探测中...' : '刷新探测'}
+                  <RefreshCw size={13} aria-hidden="true" /> {busy ? '检查中...' : '重新检查'}
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => openEditModal(selectedProject)}
                 >
-                  <Pencil size={13} aria-hidden="true" /> 编辑档案
+                  <Pencil size={13} aria-hidden="true" /> 修改配置
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
                   style={{ color: '#fda4af' }}
                   onClick={() => {
-                    if (window.confirm(`确认删除项目档案「${selectedProject.displayName}」吗？`)) {
+                    if (window.confirm(`确认删除项目「${selectedProject.displayName}」的监控配置吗？`)) {
                       onDeleteProject(selectedProject.id);
                     }
                   }}
@@ -410,31 +485,28 @@ export function ProjectAccessView({
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5, color: '#cbd5e1' }}>
               <span className={`badge ${overall === 'HEALTHY' ? 'badge-ok' : overall === 'DOWN' ? 'badge-danger' : 'badge-warn'}`}>
                 {overall === 'HEALTHY' ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
-                在线 {statusSnapshot?.upCount ?? 0} / {statusSnapshot?.totalCount ?? selectedProject.topology.length}
+                正常在线 {statusSnapshot?.upCount ?? 0} / {statusSnapshot?.totalCount ?? selectedProject.topology.length} 个服务
               </span>
               <span className="badge badge-info">
                 {selectedProject.sourceMode === 'REMOTE_GIT' ? (
                   <>
-                    <GitBranch size={11} aria-hidden="true" /> 远端 Git
+                    <GitBranch size={11} aria-hidden="true" /> 关联远端代码库
                   </>
                 ) : selectedProject.sourceMode === 'LOCAL_PATH' ? (
                   <>
-                    <FolderSearch size={11} aria-hidden="true" /> 本地源码
+                    <FolderSearch size={11} aria-hidden="true" /> 本机项目
                   </>
                 ) : (
                   <>
-                    <Globe size={11} aria-hidden="true" /> 远端黑盒探测
+                    <Globe size={11} aria-hidden="true" /> 服务器远端监控
                   </>
                 )}
               </span>
-              {selectedProject.basePackage && (
-                <span className="ticket-sub mono">包前缀：{selectedProject.basePackage}</span>
-              )}
               <span className="ticket-sub">
-                日志源：{selectedProject.logSources.length} 个 · 定时巡检：
-                {selectedProject.patrolEnabled ? `已开启 (${selectedProject.patrolIntervalSec}s)` : '关闭'}
+                监控日志：{selectedProject.logSources.length} 个 · 定时自动巡检：
+                {selectedProject.patrolEnabled ? `已开启（每 ${selectedProject.patrolIntervalSec} 秒）` : '未开启'}
               </span>
-              {mode === 'demo' && <span className="badge badge-neutral">演示模式（切到直连后端可真实探测）</span>}
+              {mode === 'demo' && <span className="badge badge-neutral">演示模式（切到直连后端即可真实检查）</span>}
             </div>
 
             <button
@@ -443,7 +515,7 @@ export function ProjectAccessView({
               disabled={busy}
               onClick={() => onDiagnoseProject(selectedProject.id)}
             >
-              <Stethoscope size={13} aria-hidden="true" /> {busy ? '建单排查中...' : '一键深度锁定根因'}
+              <Stethoscope size={13} aria-hidden="true" /> {busy ? '体检排查中...' : '一键体检找故障'}
             </button>
           </div>
         )}
@@ -451,16 +523,19 @@ export function ProjectAccessView({
         {selectedProject && (
           <details className="disclosure">
             <summary style={{ fontSize: 12 }}>
-              三入口触发说明：Webhook 告警接入示例（携带 <code className="mono">projectKey: &quot;{selectedProject.projectKey}&quot;</code>）
+              进阶用法：让外部服务器出故障时自动发消息通知本平台（代号 <code className="mono">{selectedProject.projectKey}</code>）
             </summary>
             <div className="disclosure-body">
+              <div className="ticket-sub" style={{ marginBottom: 6 }}>
+                往 <code className="mono">POST /api/alerts/ingest</code> 发送下面这段 JSON，平台就会自动给该项目建单并排查原因：
+              </div>
               <pre className="code-block" style={{ fontSize: 11.5 }}>{JSON.stringify(
                 {
                   serviceName: selectedProject.displayName,
                   alertFingerprint: `webhook:${selectedProject.projectKey}:health-down`,
                   projectKey: selectedProject.projectKey,
                   severity: 'P1',
-                  payload: { summary: `${selectedProject.displayName} 外部告警触发深度故障锁定` },
+                  payload: { summary: `${selectedProject.displayName} 服务器接口告警` },
                 },
                 null,
                 2,
@@ -475,13 +550,13 @@ export function ProjectAccessView({
         <section className="card" style={{ padding: 16, borderColor: 'rgba(244, 63, 94, 0.45)', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <ShieldAlert size={16} color="#f43f5e" aria-hidden="true" />
-            <strong style={{ fontSize: 14 }}>依赖拓扑自动归因：已自动区分「一级根因」与「连带受影响」节点</strong>
+            <strong style={{ fontSize: 14 }}>已帮你理清因果关系：先修左边「真正源头」，右边「被连累的服务」就会跟着恢复</strong>
           </div>
 
           <div className="grid-2">
             <div className="stat-tile" style={{ borderColor: 'rgba(244, 63, 94, 0.45)', gap: 6 }}>
               <span className="stat-label" style={{ color: '#fda4af', fontWeight: 600 }}>
-                疑似一级根因节点（{rootCauses.length} 个 · 优先排查）
+                真正源头（{rootCauses.length} 个 · 必须先修它们）
               </span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {rootCauses.map((n) => (
@@ -494,11 +569,11 @@ export function ProjectAccessView({
 
             <div className="stat-tile" style={{ borderColor: 'rgba(245, 158, 11, 0.4)', gap: 6 }}>
               <span className="stat-label" style={{ color: '#fcd34d', fontWeight: 600 }}>
-                连带受影响节点（{cascadingNodes.length} 个 · 被上游离线阻塞）
+                被连累的服务（{cascadingNodes.length} 个 · 源头挂了才连不上）
               </span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {cascadingNodes.length === 0 ? (
-                  <span className="ticket-sub">暂无被连带阻塞的上游服务</span>
+                  <span className="ticket-sub">目前没有被连累的其他服务</span>
                 ) : (
                   cascadingNodes.map((n) => (
                     <span key={n.id} className="badge badge-warn">
@@ -518,17 +593,14 @@ export function ProjectAccessView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Radar size={15} color="#22d3ee" aria-hidden="true" />
-              <strong style={{ fontSize: 13.5 }}>最新深度诊断工单：{latestDiagnosis.ticketNo}</strong>
+              <strong style={{ fontSize: 13.5 }}>最新体检单：{latestDiagnosis.ticketNo}</strong>
               <span className="badge badge-info">{latestDiagnosis.status}</span>
               {latestDiagnosis.deduplicated && (
-                <span className="badge badge-warn">已收敛至活跃工单（x{latestDiagnosis.alertCount}）</span>
-              )}
-              {latestDiagnosis.rcaVerdict && (
-                <span className="badge badge-ok">{latestDiagnosis.rcaVerdict.lockLevel}</span>
+                <span className="badge badge-warn">已合并到同一条记录（共 {latestDiagnosis.alertCount} 次）</span>
               )}
             </div>
             <button type="button" className="btn btn-cyan btn-sm" onClick={() => onOpenTicket(latestDiagnosis.ticketId)}>
-              去排障演练台查看结论卡与实时时间线 <ArrowRight size={13} aria-hidden="true" />
+              去智能排障台看详细诊断卡 <ArrowRight size={13} aria-hidden="true" />
             </button>
           </div>
           {latestDiagnosis.rcaSummary && (
@@ -571,11 +643,11 @@ export function ProjectAccessView({
                       <span>{comp.name}</span>
                     </span>
                     {comp.up ? (
-                      <span className="badge badge-ok">在线</span>
+                      <span className="badge badge-ok">正常在线</span>
                     ) : isRootCause ? (
-                      <span className="badge badge-danger">一级根因</span>
+                      <span className="badge badge-danger">真正源头 · 先修它</span>
                     ) : (
-                      <span className="badge badge-warn">连带受影响</span>
+                      <span className="badge badge-warn">被连累离线</span>
                     )}
                   </div>
 
@@ -602,8 +674,8 @@ export function ProjectAccessView({
                               ? 'badge-danger'
                               : 'badge-warn';
                           return (
-                            <span className={`badge ${cls}`} style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                              {cInfo.diagnosisTag}
+                            <span className={`badge ${cls}`} style={{ fontSize: 10.5, padding: '1px 6px' }} title={cInfo.diagnosisTag}>
+                              {formatContainerTag(cInfo.diagnosisTag)}
                             </span>
                           );
                         })()}
@@ -664,14 +736,14 @@ export function ProjectAccessView({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Bug size={15} color="#f43f5e" aria-hidden="true" />
               <strong style={{ fontSize: 14 }}>
-                多语言根异常深度提取（{deepStatus.rootExceptions.length} 条去噪根因块）
+                日志里的真实报错（已揪出 {deepStatus.rootExceptions.length} 条关键错误）
               </strong>
             </div>
-            <span className="ticket-sub">支持 Java / Python / Node / Go · 已自动过滤构建噪音并完成密钥脱敏</span>
+            <span className="ticket-sub">支持 Java / Python / Node / Go · 已自动过滤杂音并隐藏密码</span>
           </div>
 
           {deepStatus.rootExceptions.length === 0 ? (
-            <div className="ticket-sub">当前已配置日志源中未检测到结构化异常栈或报错块。</div>
+            <div className="ticket-sub">目前日志里没有发现报错记录。</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {deepStatus.rootExceptions.map((ex, idx) => {
@@ -706,7 +778,7 @@ export function ProjectAccessView({
                           onClick={() => handleLoadSnippet(key, ex.sourceFile!, ex.lineNumber)}
                         >
                           <Code2 size={12} aria-hidden="true" />
-                          {snippetLoadingKey === key ? '读取中...' : '查看脱敏源码 (±25 行)'}
+                          {snippetLoadingKey === key ? '读取中...' : '看报错的那段代码'}
                         </button>
                       )}
                     </div>
@@ -797,7 +869,7 @@ export function ProjectAccessView({
         <form className="dialog-shell" onSubmit={handleSubmit}>
           <div className="dialog-header">
             <h2 id={titleId} style={{ margin: 0, fontSize: 15.5 }}>
-              {editingId ? '编辑项目档案' : '接入新项目（支持一键自动发现与远端配置）'}
+              {editingId ? '修改项目监控配置' : '接入新项目（本机项目 & 云服务器项目都支持）'}
             </h2>
             <button type="button" className="btn btn-sm" onClick={closeModal} aria-label="关闭弹窗">
               <X size={14} aria-hidden="true" />
@@ -821,96 +893,157 @@ export function ProjectAccessView({
               </div>
             )}
 
-            {/* Step 1: 本地目录一键自动发现 */}
-            <div className="card" style={{ padding: 13, background: 'rgba(34, 211, 238, 0.05)', borderColor: 'rgba(34, 211, 238, 0.28)' }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: '#67e8f9' }}>
-                方式一：输入本地白名单项目根目录，一键自动发现拓扑与依赖
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="text"
-                  className="field-input mono"
-                  placeholder="例如：C:\workspace\12306-main"
-                  value={discoverPath}
-                  onChange={(e) => setDiscoverPath(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-cyan btn-sm"
-                  disabled={discovering}
-                  onClick={handleRunDiscover}
-                  style={{ flexShrink: 0 }}
-                >
-                  <FolderSearch size={13} aria-hidden="true" /> {discovering ? '扫描中...' : '自动扫描填充'}
-                </button>
-              </div>
-              {discoveredFiles.length > 0 && (
-                <div className="ticket-sub" style={{ marginTop: 8 }}>
-                  已识别配置文件：<code className="mono">{discoveredFiles.slice(0, 6).join(', ')}</code>
-                </div>
-              )}
+            {/* 顶部二选一：本机项目 vs 云服务器项目 */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button
+                type="button"
+                className={`card ${deployEnv === 'local' ? 'project-pill active' : ''}`}
+                style={{
+                  padding: '11px 14px',
+                  borderRadius: 10,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                  border: deployEnv === 'local' ? '1px solid rgba(34, 211, 238, 0.6)' : '1px solid var(--border-default)',
+                  background: deployEnv === 'local' ? 'rgba(34, 211, 238, 0.12)' : 'var(--bg-surface-2)',
+                }}
+                onClick={() => handleSwitchDeployEnv('local')}
+              >
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: deployEnv === 'local' ? '#67e8f9' : '#e2e8f0', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <FolderSearch size={14} aria-hidden="true" /> 1. 本机电脑上的项目
+                </span>
+                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                  贴入电脑文件夹路径，自动帮你填好所有服务和日志
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`card ${deployEnv === 'remote' ? 'project-pill active' : ''}`}
+                style={{
+                  padding: '11px 14px',
+                  borderRadius: 10,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                  border: deployEnv === 'remote' ? '1px solid rgba(34, 211, 238, 0.6)' : '1px solid var(--border-default)',
+                  background: deployEnv === 'remote' ? 'rgba(34, 211, 238, 0.12)' : 'var(--bg-surface-2)',
+                }}
+                onClick={() => handleSwitchDeployEnv('remote')}
+              >
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: deployEnv === 'remote' ? '#67e8f9' : '#e2e8f0', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Globe size={14} aria-hidden="true" /> 2. 云服务器 / 远端项目
+                </span>
+                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                  直接填服务器网址或 IP:端口，还可选挂 Git 仓库看报错代码
+                </span>
+              </button>
             </div>
+
+            {deployEnv === 'local' ? (
+              <div className="card" style={{ padding: 13, background: 'rgba(34, 211, 238, 0.05)', borderColor: 'rgba(34, 211, 238, 0.28)' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: '#67e8f9' }}>
+                  省事一步：贴入项目在本机电脑里的文件夹路径，自动扫描填充
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    className="field-input mono"
+                    placeholder="例如：C:\workspace\12306-main"
+                    value={discoverPath}
+                    onChange={(e) => setDiscoverPath(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-cyan btn-sm"
+                    disabled={discovering}
+                    onClick={handleRunDiscover}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <FolderSearch size={13} aria-hidden="true" /> {discovering ? '扫描中...' : '自动扫描填充'}
+                  </button>
+                </div>
+                {discoveredFiles.length > 0 && (
+                  <div className="ticket-sub" style={{ marginTop: 8 }}>
+                    已自动找到这些配置文件：<code className="mono">{discoveredFiles.slice(0, 6).join(', ')}</code>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="card" style={{ padding: 13, background: 'rgba(16, 185, 129, 0.06)', borderColor: 'rgba(16, 185, 129, 0.3)' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4, color: '#6ee7b7' }}>
+                  接入云服务器项目只需 3 步：
+                </div>
+                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.6 }}>
+                  ① 下面填个项目名称和代号；② 在「服务列表」填入你的服务器网址（如 <code className="mono">https://你的域名/health</code>）或端口（如 <code className="mono">1.2.3.4:3306</code>）；③ 想看报错代码就选「关联 Git 代码库」，想拉日志或一键恢复就展开底部「高级配置」。
+                </div>
+              </div>
+            )}
 
             {/* Step 2: 项目基础与源码模式 */}
             <div className="grid-2">
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-key">项目标识 (projectKey) *</label>
+                <label className="field-label" htmlFor="proj-key">项目英文代号 *</label>
                 <input
                   id="proj-key"
                   className="field-input mono"
                   required
-                  placeholder="如 12306-local / order-prod"
+                  placeholder="英文/数字/短横线，如 my-blog-server"
                   value={form.projectKey}
                   onChange={(e) => setForm((p) => ({ ...p, projectKey: e.target.value }))}
                 />
               </div>
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-name">展示名称 *</label>
+                <label className="field-label" htmlFor="proj-name">项目中文名称 *</label>
                 <input
                   id="proj-name"
                   className="field-input"
                   required
-                  placeholder="如 12306 购票微服务"
+                  placeholder="方便自己认的名字，如 我的云端博客"
                   value={form.displayName}
                   onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
                 />
               </div>
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-type">主技术栈</label>
+                <label className="field-label" htmlFor="proj-type">项目开发语言</label>
                 <select
                   id="proj-type"
                   className="field-select"
                   value={form.projectType}
                   onChange={(e) => setForm((p) => ({ ...p, projectType: e.target.value }))}
                 >
-                  <option value="JAVA_SPRING">JAVA_SPRING</option>
-                  <option value="PYTHON">PYTHON</option>
-                  <option value="NODE">NODE</option>
-                  <option value="GO">GO</option>
-                  <option value="DOCKER_COMPOSE">DOCKER_COMPOSE</option>
-                  <option value="GENERIC">GENERIC</option>
+                  <option value="JAVA_SPRING">Java (Spring Boot)</option>
+                  <option value="PYTHON">Python</option>
+                  <option value="NODE">Node.js / 前端服务</option>
+                  <option value="GO">Go</option>
+                  <option value="DOCKER_COMPOSE">Docker 多服务组合</option>
+                  <option value="GENERIC">其他 / 不确定</option>
                 </select>
               </div>
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-source-mode">源码定位方式</label>
+                <label className="field-label" htmlFor="proj-source-mode">要不要关联代码（用于定位具体报错行）</label>
                 <select
                   id="proj-source-mode"
                   className="field-select"
                   value={form.sourceMode}
                   onChange={(e) => setForm((p) => ({ ...p, sourceMode: e.target.value }))}
                 >
-                  <option value="LOCAL_PATH">LOCAL_PATH（本地白名单目录）</option>
-                  <option value="REMOTE_GIT">REMOTE_GIT（远端 Git 只读浅克隆）</option>
-                  <option value="NONE">NONE（纯远端黑盒探测）</option>
+                  <option value="NONE">不关联代码（只检查服务通不通、看日志）</option>
+                  <option value="REMOTE_GIT">关联远端 Git 仓库（适合云服务器项目）</option>
+                  <option value="LOCAL_PATH">关联本机文件夹（适合本机电脑项目）</option>
                 </select>
               </div>
 
               {form.sourceMode === 'LOCAL_PATH' && (
                 <div className="field-group">
-                  <label className="field-label" htmlFor="proj-repo-root">本地仓库目录</label>
+                  <label className="field-label" htmlFor="proj-repo-root">本机代码文件夹路径</label>
                   <input
                     id="proj-repo-root"
                     className="field-input mono"
@@ -923,17 +1056,17 @@ export function ProjectAccessView({
               {form.sourceMode === 'REMOTE_GIT' && (
                 <>
                   <div className="field-group">
-                    <label className="field-label" htmlFor="proj-git-url">远端 Git 仓库 URL (HTTPS)</label>
+                    <label className="field-label" htmlFor="proj-git-url">Git 仓库网址 (HTTPS)</label>
                     <input
                       id="proj-git-url"
                       className="field-input mono"
-                      placeholder="https://github.com/org/repo.git"
+                      placeholder="https://github.com/你的用户名/仓库名.git"
                       value={form.gitRepoUrl ?? ''}
                       onChange={(e) => setForm((p) => ({ ...p, gitRepoUrl: e.target.value }))}
                     />
                   </div>
                   <div className="field-group">
-                    <label className="field-label" htmlFor="proj-git-branch">分支名</label>
+                    <label className="field-label" htmlFor="proj-git-branch">代码分支</label>
                     <input
                       id="proj-git-branch"
                       className="field-input mono"
@@ -945,11 +1078,11 @@ export function ProjectAccessView({
               )}
 
               <div className="field-group">
-                <label className="field-label" htmlFor="proj-base-pkg">业务包前缀 / 源码标识（过滤框架堆栈）</label>
+                <label className="field-label" htmlFor="proj-base-pkg">你的代码包名或目录前缀（选填，过滤系统杂音）</label>
                 <input
                   id="proj-base-pkg"
                   className="field-input mono"
-                  placeholder="如 com.nageoffer.ai.ragent"
+                  placeholder="不确定可以留空，如 com.mycompany.shop"
                   value={form.basePackage ?? ''}
                   onChange={(e) => setForm((p) => ({ ...p, basePackage: e.target.value }))}
                 />
@@ -964,10 +1097,10 @@ export function ProjectAccessView({
                   checked={form.patrolEnabled}
                   onChange={(e) => setForm((p) => ({ ...p, patrolEnabled: e.target.checked }))}
                 />
-                开启后台定时巡检（异常自动按活跃指纹去重建单）
+                开启后台自动巡检（服务一挂就自动建单排查，同一故障不重复刷屏）
               </label>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#94a3b8' }}>
-                巡检间隔(秒)：
+                每隔多少秒查一次：
                 <input
                   type="number"
                   min={15}
@@ -980,33 +1113,53 @@ export function ProjectAccessView({
               </label>
             </div>
 
-            {/* 服务拓扑与 dependsOn 编辑器 */}
+            {/* 服务列表编辑器（带清晰中文列标题） */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="field-label">服务拓扑节点与依赖边（{form.topology.length} 个）</span>
+                <span className="field-label">这个项目包含哪些服务（填网址或 服务器IP:端口，共 {form.topology.length} 个）</span>
                 <button type="button" className="btn btn-sm" onClick={addTopologyNode}>
-                  <Plus size={12} aria-hidden="true" /> 添加节点
+                  <Plus size={12} aria-hidden="true" /> 添加一个服务
                 </button>
               </div>
+              {form.topology.length > 0 && (
+                <div
+                  className="ticket-sub"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1.2fr 84px 80px 1.7fr 1fr 1.2fr 34px',
+                    gap: 6,
+                    padding: '0 2px',
+                  }}
+                >
+                  <span>服务编号</span>
+                  <span>中文名称</span>
+                  <span>类型</span>
+                  <span>检查方式</span>
+                  <span>网址 或 IP:端口</span>
+                  <span>本机容器(选填)</span>
+                  <span>依赖谁(填编号)</span>
+                  <span />
+                </div>
+              )}
               {form.topology.map((node, idx) => (
                 <div
                   key={`${node.id}-${idx}`}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '1fr 1.2fr 80px 80px 1.6fr 1fr 1.2fr auto',
+                    gridTemplateColumns: '1fr 1.2fr 84px 80px 1.7fr 1fr 1.2fr 34px',
                     gap: 6,
                     alignItems: 'center',
                   }}
                 >
                   <input
                     className="field-input mono"
-                    placeholder="节点ID"
+                    placeholder="如 web"
                     value={node.id}
                     onChange={(e) => updateTopologyNode(idx, { id: e.target.value })}
                   />
                   <input
                     className="field-input"
-                    placeholder="名称"
+                    placeholder="如 主网站"
                     value={node.name}
                     onChange={(e) => updateTopologyNode(idx, { name: e.target.value })}
                   />
@@ -1015,34 +1168,34 @@ export function ProjectAccessView({
                     value={node.domain}
                     onChange={(e) => updateTopologyNode(idx, { domain: e.target.value })}
                   >
-                    <option value="APP">APP</option>
-                    <option value="DB">DB</option>
-                    <option value="REDIS">REDIS</option>
-                    <option value="MQ">MQ</option>
+                    <option value="APP">网站/接口</option>
+                    <option value="DB">数据库</option>
+                    <option value="REDIS">缓存</option>
+                    <option value="MQ">消息队列</option>
                   </select>
                   <select
                     className="field-select"
                     value={node.protocol}
                     onChange={(e) => updateTopologyNode(idx, { protocol: e.target.value })}
                   >
-                    <option value="HTTP">HTTP</option>
-                    <option value="TCP">TCP</option>
+                    <option value="HTTP">网址</option>
+                    <option value="TCP">端口</option>
                   </select>
                   <input
                     className="field-input mono"
-                    placeholder="URL 或 host:port"
+                    placeholder="https://... 或 IP:端口"
                     value={node.endpoint}
                     onChange={(e) => updateTopologyNode(idx, { endpoint: e.target.value })}
                   />
                   <input
                     className="field-input mono"
-                    placeholder="容器名(可选)"
+                    placeholder="选填"
                     value={node.containerName ?? ''}
                     onChange={(e) => updateTopologyNode(idx, { containerName: e.target.value || null })}
                   />
                   <input
                     className="field-input mono"
-                    placeholder="dependsOn(逗号分隔)"
+                    placeholder="如 db,redis"
                     value={(node.dependsOn ?? []).join(',')}
                     onChange={(e) =>
                       updateTopologyNode(idx, {
@@ -1057,7 +1210,7 @@ export function ProjectAccessView({
                     type="button"
                     className="btn btn-sm"
                     onClick={() => removeTopologyNode(idx)}
-                    aria-label="删除节点"
+                    aria-label="删除服务"
                   >
                     <Trash2 size={12} aria-hidden="true" />
                   </button>
@@ -1065,27 +1218,27 @@ export function ProjectAccessView({
               ))}
             </div>
 
-            {/* 渐进披露：多源日志 & 远端自愈 Webhook */}
+            {/* 渐进披露：多源日志 & 远端自愈接口 */}
             <details className="disclosure">
               <summary>
-                高级配置：多源日志（{form.logSources.length}）与远端白名单自愈 Webhook（{form.remediationWebhooks.length}）
+                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（{form.remediationWebhooks.length}）
               </summary>
               <div className="disclosure-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="field-label">日志来源（本地文件 / Docker 容器 / 远端 HTTP 接口）</span>
+                    <span className="field-label">日志来源（本机文件 / Docker 容器 / 服务器日志网址）</span>
                     <button type="button" className="btn btn-sm" onClick={addLogSource}>
-                      <Plus size={12} aria-hidden="true" /> 添加日志源
+                      <Plus size={12} aria-hidden="true" /> 添加日志来源
                     </button>
                   </div>
                   {form.logSources.map((src, idx) => (
                     <div
                       key={`${src.id}-${idx}`}
-                      style={{ display: 'grid', gridTemplateColumns: '1fr 140px 2fr 1fr auto', gap: 6 }}
+                      style={{ display: 'grid', gridTemplateColumns: '1fr 150px 2fr 1fr auto', gap: 6 }}
                     >
                       <input
                         className="field-input"
-                        placeholder="名称"
+                        placeholder="日志名称"
                         value={src.name}
                         onChange={(e) => updateLogSource(idx, { name: e.target.value })}
                       />
@@ -1094,19 +1247,19 @@ export function ProjectAccessView({
                         value={src.type}
                         onChange={(e) => updateLogSource(idx, { type: e.target.value as LogSourceConfig['type'] })}
                       >
-                        <option value="LOCAL_FILE">LOCAL_FILE</option>
-                        <option value="DOCKER_CONTAINER">DOCKER_CONTAINER</option>
-                        <option value="REMOTE_HTTP_TAIL">REMOTE_HTTP_TAIL</option>
+                        <option value="LOCAL_FILE">本机日志文件</option>
+                        <option value="DOCKER_CONTAINER">本机容器日志</option>
+                        <option value="REMOTE_HTTP_TAIL">服务器日志网址</option>
                       </select>
                       <input
                         className="field-input mono"
-                        placeholder="相对路径 / 容器名 / 远端日志 URL"
+                        placeholder="文件名 / 容器名 / https://服务器日志网址"
                         value={src.pathOrTarget}
                         onChange={(e) => updateLogSource(idx, { pathOrTarget: e.target.value })}
                       />
                       <input
                         className="field-input mono"
-                        placeholder="鉴权环境变量名(可选)"
+                        placeholder="密码环境变量名(选填)"
                         value={src.authHeaderEnv ?? ''}
                         onChange={(e) => updateLogSource(idx, { authHeaderEnv: e.target.value || null })}
                       />
@@ -1119,9 +1272,9 @@ export function ProjectAccessView({
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="field-label">远端白名单自愈 Webhook（仅 HITL 人工批准后触发）</span>
+                    <span className="field-label">服务器一键恢复接口（只有你点同意后才会调用）</span>
                     <button type="button" className="btn btn-sm" onClick={addWebhook}>
-                      <Plus size={12} aria-hidden="true" /> 添加 Webhook
+                      <Plus size={12} aria-hidden="true" /> 添加恢复接口
                     </button>
                   </div>
                   {form.remediationWebhooks.map((wh, idx) => (
@@ -1131,19 +1284,19 @@ export function ProjectAccessView({
                     >
                       <input
                         className="field-input"
-                        placeholder="动作名"
+                        placeholder="恢复动作名称"
                         value={wh.name}
                         onChange={(e) => updateWebhook(idx, { name: e.target.value })}
                       />
                       <input
                         className="field-input mono"
-                        placeholder="目标节点 ID"
+                        placeholder="对应服务编号"
                         value={wh.targetNodeId}
                         onChange={(e) => updateWebhook(idx, { targetNodeId: e.target.value })}
                       />
                       <input
                         className="field-input mono"
-                        placeholder="https://.../recover"
+                        placeholder="https://你的服务器/recover"
                         value={wh.url}
                         onChange={(e) => updateWebhook(idx, { url: e.target.value })}
                       />
