@@ -104,7 +104,7 @@ public class ReadOnlyToolkitRegistry {
             return allReadOnlyTools;
         }
         List<ToolDefinition> filtered = allReadOnlyTools.stream()
-                .filter(tool -> tool.domain() == domain)
+                .filter(tool -> tool.domain() == domain || tool.domain() == FaultDomain.UNKNOWN)
                 .toList();
         return filtered.isEmpty() ? allReadOnlyTools : filtered;
     }

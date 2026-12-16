@@ -61,7 +61,20 @@ class DualFacetOnionInterceptorTest {
         ToolDefinition appTool = new ToolDefinition("tailAppErrorLogs", "应用日志", FaultDomain.APP, false,
                 Map.of("type", "object", "properties", Map.of()), args -> List.of());
 
-        LightweightAgentRuntime runtime = new LightweightAgentRuntime(stubLlm, objectMapper, null);
+        LightweightAgentRuntime runtime = new LightweightAgentRuntime(
+                stubLlm, 
+                objectMapper, 
+                null, 
+                List.of(
+                        new DynamicSkillMaskingInterceptor(),
+                        new EvidenceGuardModelInterceptor()
+                ), 
+                List.of(
+                        new ToolDomainPermissionInterceptor(objectMapper),
+                        new ToolLoopAndOutputGuardInterceptor(objectMapper),
+                        new EvidenceAutoRecordInterceptor(objectMapper)
+                ), 
+                16000);
         EvidenceLedger ledger = new EvidenceLedger();
 
         // 故意传入三域全量工具给 DB-Investigator，验证切面 A 第 3 层动态技能遮蔽
@@ -109,7 +122,20 @@ class DualFacetOnionInterceptorTest {
             return Map.of("log", hugeLog);
         });
 
-        LightweightAgentRuntime runtime = new LightweightAgentRuntime(stubLlm, objectMapper, null);
+        LightweightAgentRuntime runtime = new LightweightAgentRuntime(
+                stubLlm, 
+                objectMapper, 
+                null, 
+                List.of(
+                        new DynamicSkillMaskingInterceptor(),
+                        new EvidenceGuardModelInterceptor()
+                ), 
+                List.of(
+                        new ToolDomainPermissionInterceptor(objectMapper),
+                        new ToolLoopAndOutputGuardInterceptor(objectMapper),
+                        new EvidenceAutoRecordInterceptor(objectMapper)
+                ), 
+                16000);
         AgentExecutionResult result = runtime.run(
                 new AgentSpec("APP-Investigator", "sys", 5, FaultDomain.APP),
                 new AgentContext(102L, "OPS-P3-2", "trace-p3-2", FaultDomain.APP, "NPE报警", new EvidenceLedger()),

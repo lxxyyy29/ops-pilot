@@ -108,13 +108,13 @@ class OnionRagAndAuditIntegrationTest {
         Thread.sleep(1000);
 
         String fp = "p3-onion-rag-" + runTag;
-        OpsTicket created = ticketService.createPendingTicket(
+        OpsTicket created = ticketService.createOrConvergeTicket(
                 "order-service",
                 fp,
                 FaultDomain.DB,
                 Severity.P0,
                 "{\"alertName\":\"HikariCP连接池耗尽\",\"summary\":\"order-service 数据库连接池耗尽并伴随慢SQL\"}"
-        );
+        ).ticket();
         createdTicketIds.add(created.getId());
 
         when(llmClient.chat(anyList(), anyList()))

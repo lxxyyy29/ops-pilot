@@ -8,36 +8,68 @@ import com.opspilot.agent.toolkit.ToolDefinition;
 
 import java.util.Map;
 
+/**
+ * 切面 B（ToolCallInterceptor）上下文对象
+ */
 public class ToolCallContext {
+
     private final AgentSpec spec;
     private final AgentContext agentContext;
     private final int stepNo;
     private final ToolCallRequest request;
-    private final Map<String, ToolDefinition> allowedTools;
+    private final Map<String, ToolDefinition> allowedToolMap;
     private final ToolDefinition toolDefinition;
-    private final JsonNode parsedArgs;
+    private final JsonNode parsedArguments;
     private final ToolLoopDetector loopDetector;
 
-    public ToolCallContext(AgentSpec spec, AgentContext agentContext, int stepNo, ToolCallRequest request, Map<String, ToolDefinition> allowedTools, ToolDefinition toolDefinition, JsonNode parsedArgs, ToolLoopDetector loopDetector) {
+    public ToolCallContext(
+            AgentSpec spec,
+            AgentContext agentContext,
+            int stepNo,
+            ToolCallRequest request,
+            Map<String, ToolDefinition> allowedToolMap,
+            ToolDefinition toolDefinition,
+            JsonNode parsedArguments,
+            ToolLoopDetector loopDetector) {
         this.spec = spec;
         this.agentContext = agentContext;
         this.stepNo = stepNo;
         this.request = request;
-        this.allowedTools = allowedTools;
+        this.allowedToolMap = allowedToolMap;
         this.toolDefinition = toolDefinition;
-        this.parsedArgs = parsedArgs;
+        this.parsedArguments = parsedArguments;
         this.loopDetector = loopDetector;
     }
 
-    public ToolCallRequest getRequest() { return request; }
-    public ToolDefinition getToolDefinition() { return toolDefinition; }
-    public JsonNode getParsedArgs() { return parsedArgs; }
-    public AgentContext getAgentContext() { return agentContext; }
-    public AgentSpec getSpec() { return spec; }
-    public int getStepNo() { return stepNo; }
-    public Map<String, ToolDefinition> getAllowedTools() { return allowedTools; }
-    public Map<String, ToolDefinition> getAllowedToolMap() { return allowedTools; }
-    public ToolLoopDetector getLoopDetector() { return loopDetector; }
-    
-    public JsonNode getParsedArguments() { return parsedArgs; }
+    public AgentSpec getSpec() {
+        return spec;
+    }
+
+    public AgentContext getAgentContext() {
+        return agentContext;
+    }
+
+    public int getStepNo() {
+        return stepNo;
+    }
+
+    public ToolCallRequest getRequest() {
+        return request;
+    }
+
+    public Map<String, ToolDefinition> getAllowedToolMap() {
+        return allowedToolMap;
+    }
+
+    public ToolDefinition getToolDefinition() {
+        return toolDefinition;
+    }
+
+    public JsonNode getParsedArguments() {
+        return parsedArguments;
+    }
+
+    public ToolLoopDetector getLoopDetector() {
+        return loopDetector;
+    }
 }
