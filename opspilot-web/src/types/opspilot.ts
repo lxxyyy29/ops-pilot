@@ -28,7 +28,9 @@ export interface OpsTicket {
   alertCount: number;
   lastFiredAt: string;
   alertPayload: string;
+  targetProjectId?: number | null;
   rcaSummary: string | null;
+  rcaVerdictJson?: string | null;
   evidenceSnapshot: string | null;
   ownerNode: string | null;
   version: number;
@@ -424,4 +426,54 @@ export interface ProjectDeepStatus {
   rootExceptions: RootExceptionEvidence[];
   recentCommits: GitCommitSummary[];
   runtimeMetrics: RuntimeMetricsEvidence;
+}
+
+export type RcaLockLevel =
+  | 'INFRA_CONTAINER'
+  | 'CONFIG'
+  | 'CODE_LINE'
+  | 'RESOURCE'
+  | 'EXTERNAL_DEP'
+  | 'INCONCLUSIVE';
+
+export interface RcaVerdict {
+  lockLevel: RcaLockLevel | string;
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW' | string;
+  primaryRootCause: {
+    target: string;
+    summary: string;
+    evidenceIds: string[];
+  };
+  cascadingImpacts: string[];
+  codeOrConfigLocation: {
+    language: string;
+    file: string | null;
+    line: number | null;
+    snippet: string | null;
+  } | null;
+  recommendedAction: {
+    type:
+      | 'HITL_CONTAINER_START'
+      | 'HITL_REMOTE_WEBHOOK'
+      | 'CODE_FIX'
+      | 'CONFIG_FIX'
+      | 'MANUAL_CHECK'
+      | string;
+    summary: string;
+  };
+}
+
+export interface ProjectDiagnoseResult {
+  ticketId: number;
+  ticketNo: string;
+  status: string;
+  diagnosisMode: string;
+  deduplicated: boolean;
+  alertCount: number;
+  targetProjectId: number | null;
+  projectKey: string;
+  displayName: string;
+  streamUrl: string;
+  rcaSummary: string | null;
+  rcaVerdict: RcaVerdict | null;
 }

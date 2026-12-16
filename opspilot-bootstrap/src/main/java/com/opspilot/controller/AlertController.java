@@ -9,8 +9,11 @@ import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.enums.Severity;
 import com.opspilot.common.model.Result;
 import com.opspilot.common.trace.TraceContext;
+import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
+import com.opspilot.project.TargetProjectService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,10 +33,15 @@ public class AlertController {
 
     private final AlertIngestService alertIngestService;
     private final ObjectMapper objectMapper;
+    private final TargetProjectService targetProjectService;
 
-    public AlertController(AlertIngestService alertIngestService, ObjectMapper objectMapper) {
+    public AlertController(
+            AlertIngestService alertIngestService,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) TargetProjectService targetProjectService) {
         this.alertIngestService = alertIngestService;
         this.objectMapper = objectMapper;
+        this.targetProjectService = targetProjectService;
     }
 
     public record AlertIngestRequest(
@@ -42,15 +50,43 @@ public class AlertController {
             FaultDomain faultDomain,
             Severity severity,
             Map<String, Object> payload,
-            Boolean autoInvestigate
+            Boolean autoInvestigate,
+            String projectKey
     ) {
+        public AlertIngestRequest(
+                String serviceName,
+                String alertFingerprint,
+                FaultDomain faultDomain,
+                Severity severity,
+                Map<String, Object> payload,
+                Boolean autoInvestigate) {
+            this(serviceName, alertFingerprint, faultDomain, severity, payload, autoInvestigate, null);
+        }
     }
 
     @PostMapping("/ingest")
     public Result<Map<String, Object>> ingest(@Valid @RequestBody AlertIngestRequest request) {
         TraceContext.ensureTraceId();
         try {
-            String payloadJson = serializePayload(request.payload());
+            Long targetProjectId = null;
+            String resolvedProjectKey = null;
+            Map<String, Object> enrichedPayload = new LinkedHashMap<>();
+            if (request.payload() != null) {
+                enrichedPayload.putAll(request.payload());
+            }
+
+            if (request.projectKey() != null && !request.projectKey().isBlank() && targetProjectService != null) {
+                ProjectProfileDto profile = targetProjectService.getProjectByKey(request.projectKey().trim());
+                targetProjectId = profile.id();
+                resolvedProjectKey = profile.projectKey();
+                enrichedPayload.putIfAbsent("triggerSource", "ALERT_WEBHOOK");
+                enrichedPayload.putIfAbsent("targetProjectId", profile.id());
+                enrichedPayload.putIfAbsent("projectKey", profile.projectKey());
+                enrichedPayload.putIfAbsent("displayName", profile.displayName());
+                enrichedPayload.putIfAbsent("projectType", profile.projectType());
+            }
+
+            String payloadJson = serializePayload(enrichedPayload);
             boolean triggerInvestigateMq = !Boolean.FALSE.equals(request.autoInvestigate());
 
             CreateTicketResult created = alertIngestService.ingestAlert(
@@ -59,7 +95,8 @@ public class AlertController {
                     request.faultDomain() != null ? request.faultDomain() : FaultDomain.UNKNOWN,
                     request.severity() != null ? request.severity() : Severity.P1,
                     payloadJson,
-                    triggerInvestigateMq
+                    triggerInvestigateMq,
+                    targetProjectId
             );
 
             OpsTicket ticket = created.ticket();
@@ -71,6 +108,10 @@ public class AlertController {
             data.put("status", ticket.getStatus());
             data.put("deduplicated", created.deduplicated());
             data.put("alertCount", ticket.getAlertCount());
+            data.put("targetProjectId", ticket.getTargetProjectId());
+            if (resolvedProjectKey != null) {
+                data.put("projectKey", resolvedProjectKey);
+            }
             data.put("streamUrl", "/api/tickets/" + ticket.getId() + "/stream");
             return Result.ok(data);
         } finally {

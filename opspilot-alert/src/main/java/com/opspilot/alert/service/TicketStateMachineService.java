@@ -64,37 +64,78 @@ public class TicketStateMachineService {
             FaultDomain faultDomain,
             DiagnosisMode diagnosisMode,
             String rcaSummary,
+            String rcaVerdictJson,
             String evidenceSnapshot,
             String ownerNode,
             LocalDateTime heartbeatTime,
             String reason
     ) {
+        public TransitionPatch(
+                FaultDomain faultDomain,
+                DiagnosisMode diagnosisMode,
+                String rcaSummary,
+                String evidenceSnapshot,
+                String ownerNode,
+                LocalDateTime heartbeatTime,
+                String reason) {
+            this(faultDomain, diagnosisMode, rcaSummary, null, evidenceSnapshot, ownerNode, heartbeatTime, reason);
+        }
+
         public static TransitionPatch empty() {
-            return new TransitionPatch(null, null, null, null, null, null, null);
+            return new TransitionPatch(null, null, null, null, null, null, null, null);
         }
 
         public static TransitionPatch investigating(String ownerNode) {
-            return new TransitionPatch(null, null, null, null, ownerNode, LocalDateTime.now(), "开始排障取证");
+            return new TransitionPatch(null, null, null, null, null, ownerNode, LocalDateTime.now(), "开始排障取证");
         }
 
         public static TransitionPatch resolved(FaultDomain domain, String rcaSummary, String evidenceSnapshot) {
-            return new TransitionPatch(domain, DiagnosisMode.AI, rcaSummary, evidenceSnapshot, null, LocalDateTime.now(), "根因分析完成");
+            return resolved(domain, rcaSummary, null, evidenceSnapshot);
+        }
+
+        public static TransitionPatch resolved(
+                FaultDomain domain,
+                String rcaSummary,
+                String rcaVerdictJson,
+                String evidenceSnapshot) {
+            return new TransitionPatch(domain, DiagnosisMode.AI, rcaSummary, rcaVerdictJson,
+                    evidenceSnapshot, null, LocalDateTime.now(), "根因分析完成");
         }
 
         public static TransitionPatch pendingApproval(FaultDomain domain, String rcaSummary, String evidenceSnapshot, String reason) {
-            return new TransitionPatch(domain, null, rcaSummary, evidenceSnapshot, null, LocalDateTime.now(), reason);
+            return pendingApproval(domain, rcaSummary, null, evidenceSnapshot, reason);
+        }
+
+        public static TransitionPatch pendingApproval(
+                FaultDomain domain,
+                String rcaSummary,
+                String rcaVerdictJson,
+                String evidenceSnapshot,
+                String reason) {
+            return new TransitionPatch(domain, null, rcaSummary, rcaVerdictJson,
+                    evidenceSnapshot, null, LocalDateTime.now(), reason);
+        }
+
+        public static TransitionPatch degradedDone(
+                FaultDomain domain,
+                String rcaSummary,
+                String rcaVerdictJson,
+                String evidenceSnapshot,
+                String reason) {
+            return new TransitionPatch(domain, DiagnosisMode.RULE_DEGRADED, rcaSummary, rcaVerdictJson,
+                    evidenceSnapshot, null, LocalDateTime.now(), reason);
         }
 
         public static TransitionPatch executing(String reason) {
-            return new TransitionPatch(null, null, null, null, null, LocalDateTime.now(), reason);
+            return new TransitionPatch(null, null, null, null, null, null, LocalDateTime.now(), reason);
         }
 
         public static TransitionPatch verifying(String reason) {
-            return new TransitionPatch(null, null, null, null, null, LocalDateTime.now(), reason);
+            return new TransitionPatch(null, null, null, null, null, null, LocalDateTime.now(), reason);
         }
 
         public static TransitionPatch terminal(String rcaSummary, String reason) {
-            return new TransitionPatch(null, null, rcaSummary, null, null, LocalDateTime.now(), reason);
+            return new TransitionPatch(null, null, rcaSummary, null, null, null, LocalDateTime.now(), reason);
         }
     }
 
@@ -107,8 +148,19 @@ public class TicketStateMachineService {
             FaultDomain faultDomain,
             Severity severity,
             String alertPayloadJson) {
+        return createOrConvergeTicket(serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, null);
+    }
+
+    public CreateTicketResult createOrConvergeTicket(
+            String serviceName,
+            String alertFingerprint,
+            FaultDomain faultDomain,
+            Severity severity,
+            String alertPayloadJson,
+            Long targetProjectId) {
         if (stormAggregator == null) {
-            return insertOrConvergeInDatabase(serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+            return insertOrConvergeInDatabase(
+                    serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, targetProjectId);
         }
 
         for (int attempt = 0; attempt < MAX_LOCK_WAIT_ATTEMPTS; attempt++) {
@@ -131,7 +183,7 @@ public class TicketStateMachineService {
             if (decision.type() == DecisionType.ACQUIRED_CREATE_LOCK) {
                 try {
                     return insertOrConvergeInDatabase(
-                            serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+                            serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, targetProjectId);
                 } finally {
                     stormAggregator.releaseCreateLock(alertFingerprint, decision.lockToken());
                 }
@@ -147,7 +199,8 @@ public class TicketStateMachineService {
         }
 
         // 自旋超时兜底：直接交由 MySQL uk_active_fingerprint 强一致仲裁
-        return insertOrConvergeInDatabase(serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+        return insertOrConvergeInDatabase(
+                serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, targetProjectId);
     }
 
     /**
@@ -174,6 +227,7 @@ public class TicketStateMachineService {
                 effective.faultDomain() != null ? effective.faultDomain().name() : null,
                 effective.diagnosisMode() != null ? effective.diagnosisMode().name() : null,
                 effective.rcaSummary(),
+                effective.rcaVerdictJson(),
                 effective.evidenceSnapshot(),
                 effective.ownerNode(),
                 effective.heartbeatTime()
@@ -266,8 +320,20 @@ public class TicketStateMachineService {
             FaultDomain faultDomain,
             Severity severity,
             String alertPayloadJson) {
+        return createOrConvergeWithPresetTicketNo(
+                presetTicketNo, serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, null);
+    }
+
+    public CreateTicketResult createOrConvergeWithPresetTicketNo(
+            String presetTicketNo,
+            String serviceName,
+            String alertFingerprint,
+            FaultDomain faultDomain,
+            Severity severity,
+            String alertPayloadJson,
+            Long targetProjectId) {
         return insertOrConvergeInDatabase(
-                presetTicketNo, serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+                presetTicketNo, serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, targetProjectId);
     }
 
     private CreateTicketResult insertOrConvergeInDatabase(
@@ -275,9 +341,10 @@ public class TicketStateMachineService {
             String alertFingerprint,
             FaultDomain faultDomain,
             Severity severity,
-            String alertPayloadJson) {
+            String alertPayloadJson,
+            Long targetProjectId) {
         return insertOrConvergeInDatabase(
-                generateTicketNo(), serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson);
+                generateTicketNo(), serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson, targetProjectId);
     }
 
     private CreateTicketResult insertOrConvergeInDatabase(
@@ -286,7 +353,8 @@ public class TicketStateMachineService {
             String alertFingerprint,
             FaultDomain faultDomain,
             Severity severity,
-            String alertPayloadJson) {
+            String alertPayloadJson,
+            Long targetProjectId) {
         OpsTicket ticket = new OpsTicket();
         ticket.setTicketNo(ticketNo != null && !ticketNo.isBlank() ? ticketNo : generateTicketNo());
         ticket.setServiceName(serviceName);
@@ -299,6 +367,7 @@ public class TicketStateMachineService {
         ticket.setAlertCount(1);
         ticket.setLastFiredAt(LocalDateTime.now());
         ticket.setAlertPayload(alertPayloadJson != null ? alertPayloadJson : "{}");
+        ticket.setTargetProjectId(targetProjectId);
         ticket.setReinvestigateCount(0);
         ticket.setVersion(0);
 

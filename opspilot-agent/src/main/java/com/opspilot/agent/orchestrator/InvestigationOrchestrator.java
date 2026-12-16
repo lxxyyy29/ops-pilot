@@ -1,5 +1,6 @@
 package com.opspilot.agent.orchestrator;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.agent.governance.DeterministicRuleFallbackEngine;
 import com.opspilot.agent.governance.DeterministicRuleFallbackEngine.FallbackReport;
 import com.opspilot.agent.orchestrator.HybridTriageRouter.TriagePlan;
@@ -23,6 +24,7 @@ import com.opspilot.common.enums.TicketEventType;
 import com.opspilot.common.enums.TicketStatus;
 import com.opspilot.common.exception.BizException;
 import com.opspilot.common.exception.ErrorCode;
+import com.opspilot.common.model.RcaVerdict;
 import com.opspilot.common.spi.TicketEventPublisher;
 import com.opspilot.common.trace.TraceContext;
 import com.opspilot.gov.circuit.LlmCircuitBreaker;
@@ -59,6 +61,7 @@ public class InvestigationOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(InvestigationOrchestrator.class);
     private static final int DEFAULT_MAX_STEPS = 6;
+    private static final int EXTERNAL_PROJECT_MAX_STEPS = 8;
     private static final int SPECIALIST_MAX_STEPS = 4;
     private static final int SYNTHESIZER_MAX_STEPS = 4;
     private static final int RAG_TOP_K = 3;
@@ -73,10 +76,30 @@ public class InvestigationOrchestrator {
     private final TicketEventPublisher eventPublisher;
     private final HybridSearchService hybridSearchService;
     private final AuditLogService auditLogService;
+    private final RcaVerdictSynthesizer verdictSynthesizer;
     private final Executor investigationExecutor;
     private final long perDomainTimeoutMs;
     private final String ownerNode;
 
+    public InvestigationOrchestrator(
+            TicketStateMachineService ticketService,
+            AgentRuntime agentRuntime,
+            ReadOnlyToolkitRegistry toolkitRegistry,
+            RemediationToolRegistry remediationToolRegistry,
+            HybridTriageRouter triageRouter,
+            DeterministicRuleFallbackEngine ruleFallbackEngine,
+            LlmCircuitBreaker circuitBreaker,
+            TicketEventPublisher eventPublisher,
+            HybridSearchService hybridSearchService,
+            AuditLogService auditLogService,
+            Executor investigationExecutor,
+            long perDomainTimeoutMs) {
+        this(ticketService, agentRuntime, toolkitRegistry, remediationToolRegistry, triageRouter,
+                ruleFallbackEngine, circuitBreaker, eventPublisher, hybridSearchService, auditLogService,
+                new RcaVerdictSynthesizer(new ObjectMapper()), investigationExecutor, perDomainTimeoutMs);
+    }
+
+    @Autowired
     public InvestigationOrchestrator(
             TicketStateMachineService ticketService,
             AgentRuntime agentRuntime,
@@ -88,6 +111,7 @@ public class InvestigationOrchestrator {
             @Autowired(required = false) TicketEventPublisher eventPublisher,
             @Autowired(required = false) HybridSearchService hybridSearchService,
             @Autowired(required = false) AuditLogService auditLogService,
+            @Autowired(required = false) RcaVerdictSynthesizer verdictSynthesizer,
             @Qualifier("investigationExecutor") Executor investigationExecutor,
             @Value("${opspilot.dag.domain-timeout-ms:15000}") long perDomainTimeoutMs) {
         this.ticketService = ticketService;
@@ -100,6 +124,9 @@ public class InvestigationOrchestrator {
         this.eventPublisher = eventPublisher;
         this.hybridSearchService = hybridSearchService;
         this.auditLogService = auditLogService;
+        this.verdictSynthesizer = verdictSynthesizer != null
+                ? verdictSynthesizer
+                : new RcaVerdictSynthesizer(new ObjectMapper());
         this.investigationExecutor = investigationExecutor;
         this.perDomainTimeoutMs = Math.max(500L, perDomainTimeoutMs);
         this.ownerNode = resolveOwnerNode();
@@ -128,7 +155,12 @@ public class InvestigationOrchestrator {
                     TransitionPatch.investigating(ownerNode)
             );
 
-            // 2. Stage 1：混合分诊路由
+            // 2. 分支判定：通用外部接入项目（targetProjectId != null）vs 内置四域靶场
+            if (ticket.getTargetProjectId() != null) {
+                return investigateExternalProject(ticket);
+            }
+
+            // 3. 内置四域靶场 Stage 1：混合分诊路由
             TriagePlan plan = triageRouter.route(ticket);
             if (eventPublisher != null) {
                 eventPublisher.publish(ticketId, TicketEventType.THOUGHT, "HybridTriageRouter", Map.of(
@@ -139,7 +171,7 @@ public class InvestigationOrchestrator {
                 ));
             }
 
-            // 3. 分发执行：单域直通 vs 多域并发取证 DAG
+            // 4. 分发执行：单域直通 vs 多域并发取证 DAG
             AgentExecutionResult result;
             FaultDomain finalDomain = plan.primaryDomain();
 
@@ -149,7 +181,7 @@ public class InvestigationOrchestrator {
                 result = runSingleDomainFastPath(ticket, finalDomain);
             }
 
-            // 4. 若 HITL 高危闸门拦截挂起，工单跃迁至 PENDING_APPROVAL（保留 active_fingerprint 防止风暴重复建单）
+            // 5. 若 HITL 高危闸门拦截挂起，工单跃迁至 PENDING_APPROVAL（保留 active_fingerprint 防止风暴重复建单）
             if (result.suspendedForHitl()) {
                 return ticketService.transition(
                         ticketId,
@@ -160,7 +192,7 @@ public class InvestigationOrchestrator {
                 );
             }
 
-            // 5. CAS 落终态 RESOLVED（同步置 active_fingerprint=NULL 并释放 SSE）
+            // 6. CAS 落终态 RESOLVED（同步置 active_fingerprint=NULL 并释放 SSE）
             return ticketService.transition(
                     ticketId,
                     TicketStatus.INVESTIGATING,
@@ -168,22 +200,22 @@ public class InvestigationOrchestrator {
                     TransitionPatch.resolved(finalDomain, result.finalReport(), result.evidenceSnapshotJson())
             );
         } catch (Exception ex) {
-            // 若命中 LLM 熔断（OPEN）或限流降级且规则兜底引擎已装配 -> 优雅降级产出 DEGRADED_DONE（绝不拖垮主链路）
+            // 若命中 LLM 熔断（OPEN）、限流降级或未配置 API Key 且规则兜底引擎已装配 -> 优雅降级产出 DEGRADED_DONE
             if (ruleFallbackEngine != null && shouldTriggerRuleDegradation(ex)) {
-                FaultDomain fallbackDomain = triageRouter.route(ticket).primaryDomain();
+                FaultDomain fallbackDomain = ticket.getTargetProjectId() != null
+                        ? parseDomainOrDefault(ticket.getFaultDomain(), FaultDomain.APP)
+                        : triageRouter.route(ticket).primaryDomain();
                 FallbackReport degraded = ruleFallbackEngine.diagnoseByRules(ticket, fallbackDomain, ex.getMessage());
                 return ticketService.transition(
                         ticketId,
                         TicketStatus.INVESTIGATING,
                         TicketStatus.DEGRADED_DONE,
-                        new TransitionPatch(
+                        TransitionPatch.degradedDone(
                                 degraded.resolvedDomain(),
-                                DiagnosisMode.RULE_DEGRADED,
                                 degraded.rcaSummary(),
+                                degraded.rcaVerdictJson(),
                                 degraded.evidenceSnapshotJson(),
-                                null,
-                                java.time.LocalDateTime.now(),
-                                "LLM 熔断触发确定性规则引擎降级初判"
+                                "LLM 熔断或未配置密钥，触发确定性规则引擎深度降级锁定"
                         )
                 );
             }
@@ -207,6 +239,143 @@ public class InvestigationOrchestrator {
                 return ticketService.getById(ticketId);
             }
         }
+    }
+
+    // ==================== 通用外部项目深度故障锁定通道 ====================
+
+    private OpsTicket investigateExternalProject(OpsTicket ticket) {
+        Long projectId = ticket.getTargetProjectId();
+        FaultDomain targetDomain = parseDomainOrDefault(ticket.getFaultDomain(), FaultDomain.UNKNOWN);
+        List<ToolDefinition> projectTools = new ArrayList<>(toolkitRegistry.projectTools());
+
+        if (eventPublisher != null) {
+            eventPublisher.publish(ticket.getId(), TicketEventType.THOUGHT, "ProjectFaultLocalizer", Map.of(
+                    "thought", "识别为通用外部接入项目（projectId=" + projectId + "），启动「拓扑归约 → 容器运行态 → 4 语言根异常 → 脱敏源码/配置窗口」深度下钻锁定流程。",
+                    "targetProjectId", projectId,
+                    "tools", projectTools.stream().map(ToolDefinition::name).toList()
+            ));
+        }
+
+        List<SearchHit> ragHits = recallSopFromRag(ticket, FaultDomain.UNKNOWN, "ProjectFaultLocalizer");
+        EvidenceLedger ledger = new EvidenceLedger();
+
+        AgentSpec spec = new AgentSpec(
+                "ProjectFaultLocalizer",
+                buildExternalProjectSystemPrompt(),
+                EXTERNAL_PROJECT_MAX_STEPS,
+                FaultDomain.UNKNOWN
+        );
+
+        AgentContext context = new AgentContext(
+                ticket.getId(),
+                ticket.getTicketNo(),
+                TraceContext.getTraceId(),
+                FaultDomain.UNKNOWN,
+                parseSeverity(ticket.getSeverity()),
+                buildExternalProjectUserPrompt(ticket, projectId, ragHits),
+                ledger
+        );
+
+        log.info("启动通用外部项目深度故障锁定: ticketId={}, ticketNo={}, projectId={}, tools={}",
+                ticket.getId(), ticket.getTicketNo(), projectId,
+                projectTools.stream().map(ToolDefinition::name).toList());
+
+        AgentExecutionResult result = agentRuntime.run(spec, context, projectTools);
+        RcaVerdict verdict = verdictSynthesizer.extractOrSynthesize(result.finalReport(), ledger, ticket);
+        String verdictJson = verdictSynthesizer.toJson(verdict);
+        String cleanSummary = verdictSynthesizer.stripVerdictJsonBlock(result.finalReport());
+
+        if (eventPublisher != null && verdict != null) {
+            Map<String, Object> verdictEvent = new LinkedHashMap<>();
+            verdictEvent.put("thought", "已完成结构化故障锁定结论校验（lockLevel=" + verdict.lockLevel()
+                    + ", confidence=" + verdict.confidence() + "）");
+            verdictEvent.put("verdict", verdict);
+            eventPublisher.publish(ticket.getId(), TicketEventType.THOUGHT, "RcaVerdictValidator", verdictEvent);
+        }
+
+        if (result.suspendedForHitl()) {
+            return ticketService.transition(
+                    ticket.getId(),
+                    TicketStatus.INVESTIGATING,
+                    TicketStatus.PENDING_APPROVAL,
+                    TransitionPatch.pendingApproval(
+                            targetDomain,
+                            cleanSummary,
+                            verdictJson,
+                            result.evidenceSnapshotJson(),
+                            "HITL 高危修复等待人工审批 actionId=" + result.hitlActionId()
+                    )
+            );
+        }
+
+        return ticketService.transition(
+                ticket.getId(),
+                TicketStatus.INVESTIGATING,
+                TicketStatus.RESOLVED,
+                TransitionPatch.resolved(targetDomain, cleanSummary, verdictJson, result.evidenceSnapshotJson())
+        );
+    }
+
+    private String buildExternalProjectSystemPrompt() {
+        return """
+                你是 OpsPilot 企业级通用项目深度故障锁定专家（ProjectFaultLocalizer）。
+                你的任务是对接入的真实外部项目（Java / Python / Node / Go / Docker Compose）逐层下钻并精准锁定故障根因，严禁只给泛泛排障思路。
+                严格遵守以下铁律：
+                1. 必须先调用系统提供的通用只读深度探针采集真实证据（传入工单中的 projectId）：
+                   - 第一步优先调用 `probeProjectTopology` 获取拓扑状态与「一级根因候选 / 连带受影响」归约结果；
+                   - 第二步调用 `inspectProjectContainers` 核查白名单 Docker 容器的 ExitCode / OOMKilled / 尾部日志；
+                   - 第三步调用 `extractProjectRootExceptions` 提取去噪后的 4 语言底层根异常与业务代码 文件:行号；
+                   - 若提取到具体业务代码或配置文件与行号，进一步调用 `readProjectSourceOrConfig`（radiusLines=25）获取脱敏上下文；需要时可查 `inspectProjectRecentGitChanges` 或 `probeProjectRuntimeMetrics`。
+                2. 每次工具返回都会登记真实证据编号（EV-1、EV-2...），你在最终结论与 JSON 的 `evidenceIds` 中必须严格引用真实存在的 [EV-x]，严禁伪造编号。
+                3. 严禁建议自动修改源码或自动改盘；代码/配置问题只输出精确文件、行号与修改建议。
+                4. 收集足够证据后，先输出简洁的中文《故障锁定分析报告》，然后在报告末尾附上**严格符合以下结构的 ```json 代码块**（用于前端「故障锁定结论卡」直接渲染）：
+                ```json
+                {
+                  "lockLevel": "INFRA_CONTAINER | CONFIG | CODE_LINE | RESOURCE | EXTERNAL_DEP | INCONCLUSIVE",
+                  "confidence": "HIGH | MEDIUM | LOW",
+                  "primaryRootCause": {
+                    "target": "一级根因对象（如容器名:端口 或 文件:行号 或 配置键）",
+                    "summary": "一句话明确根因结论，必须显式引用 [EV-x]",
+                    "evidenceIds": ["EV-1", "EV-2"]
+                  },
+                  "cascadingImpacts": ["被上游拖垮的连带受影响节点描述（无则空数组）"],
+                  "codeOrConfigLocation": {
+                    "language": "JAVA | PYTHON | NODE | GO | CONFIG",
+                    "file": "相对项目根路径（无则 null）",
+                    "line": 42,
+                    "snippet": "脱敏后的关键代码或配置上下文（无则 null）"
+                  },
+                  "recommendedAction": {
+                    "type": "HITL_CONTAINER_START | HITL_REMOTE_WEBHOOK | CODE_FIX | CONFIG_FIX | MANUAL_CHECK",
+                    "summary": "最小可执行处置建议"
+                  }
+                }
+                ```
+                """;
+    }
+
+    private String buildExternalProjectUserPrompt(OpsTicket ticket, Long projectId, List<SearchHit> ragHits) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("""
+                收到一条通用接入项目的故障锁定工单，请你立即使用项目深度探针取证并锁定一级根因：
+                - 工单编号：%s
+                - 接入项目档案 ID（调用工具时必填 projectId）：%d
+                - 目标项目名称：%s
+                - 告警级别：%s
+                - 告警指纹：%s
+                - 聚合告警次数：%d
+                - 触发上下文与原始报文：%s
+                """.formatted(
+                ticket.getTicketNo(),
+                projectId,
+                ticket.getServiceName(),
+                ticket.getSeverity(),
+                ticket.getAlertFingerprint(),
+                ticket.getAlertCount(),
+                ticket.getAlertPayload()
+        ));
+        appendRagHits(sb, ragHits);
+        return sb.toString();
     }
 
     // ==================== 单域快速通道 ====================
@@ -566,14 +735,28 @@ public class InvestigationOrchestrator {
         }
         Throwable cur = ex;
         while (cur != null) {
-            if (cur instanceof BizException biz
-                    && (biz.getErrorCode() == ErrorCode.LLM_CIRCUIT_OPEN
-                    || biz.getErrorCode() == ErrorCode.LLM_RATE_LIMITED)) {
-                return true;
+            if (cur instanceof BizException biz) {
+                ErrorCode code = biz.getErrorCode();
+                if (code == ErrorCode.LLM_CIRCUIT_OPEN
+                        || code == ErrorCode.LLM_RATE_LIMITED
+                        || code == ErrorCode.LLM_CALL_FAILED) {
+                    return true;
+                }
             }
             cur = cur.getCause();
         }
         return false;
+    }
+
+    private static FaultDomain parseDomainOrDefault(String raw, FaultDomain fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return FaultDomain.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return fallback;
+        }
     }
 
     private static Severity parseSeverity(String raw) {

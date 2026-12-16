@@ -29,10 +29,11 @@ import type {
   OpsTicketAction,
   OpsTicketEvent,
   ProjectDeepStatus,
+  ProjectDiagnoseResult,
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
-  RagentDiagnosisResult,
+  RcaVerdict,
   SimFaultDomain,
   SimulatorStatus,
   SourceSnippetEvidence,
@@ -310,7 +311,7 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(DEMO_PROJECTS[0].id);
   const [projectStatus, setProjectStatus] = useState<ProjectStatusSnapshot | null>(DEMO_PROJECT_STATUS);
   const [projectDeepStatus, setProjectDeepStatus] = useState<ProjectDeepStatus | null>(null);
-  const [ragentDiagnosis, setRagentDiagnosis] = useState<RagentDiagnosisResult | null>(null);
+  const [latestProjectDiagnosis, setLatestProjectDiagnosis] = useState<ProjectDiagnoseResult | null>(null);
   const [replaying, setReplaying] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [lastScanSummary, setLastScanSummary] = useState<string | null>(null);
@@ -450,6 +451,7 @@ export default function App() {
         evt.type === 'hitl_card' ||
         evt.type === 'verify_result' ||
         evt.type === 'state_change' ||
+        evt.type === 'rca_report' ||
         evt.type === 'done'
       ) {
         refreshLiveData().catch(() => {});
@@ -1315,20 +1317,138 @@ export default function App() {
     showToast('演示模式：已删除项目档案');
   };
 
-  const handleDiagnoseRagent = async () => {
+  const handleDiagnoseProject = async (projectId: number) => {
     setProjectBusy(true);
     try {
-      const res = await liveApi.diagnoseRagent();
-      setRagentDiagnosis(res);
       if (mode === 'live') {
+        const res = await liveApi.diagnoseProject(projectId);
+        setLatestProjectDiagnosis(res);
         await refreshLiveData();
-        if (selectedProjectId) {
-          await refreshProjectStatus(selectedProjectId);
-        }
+        setSelectedTicketId(res.ticketId);
+        setActiveView('command');
+        showToast(
+          res.deduplicated
+            ? `已收敛至活跃诊断工单 ${res.ticketNo}（累计告警 x${res.alertCount}）`
+            : `已发起「${res.displayName}」深度故障锁定，工单 ${res.ticketNo} 正在实时排障`,
+        );
+        return;
       }
-      showToast(`Ragent 实机巡检完成！已生成诊断工单 ${res.ticketNo}`);
+
+      // Demo 模式：模拟完整的多步深度取证 + 结构化 RcaVerdict 结论卡
+      const proj = projects.find((p) => p.id === projectId) ?? projects[0];
+      const newId = ++ticketIdSeqRef.current;
+      const ticketNo = `OPS-DEMO-PRJ-${String(newId).slice(-3)}`;
+      const demoVerdict: RcaVerdict = {
+        lockLevel: 'INFRA_CONTAINER',
+        confidence: 'HIGH',
+        primaryRootCause: {
+          target: 'ragent-postgres (:5432) / neo4j (:7474)',
+          summary:
+            '依据拓扑归约 [EV-1] 与容器运行态 [EV-2]，一级根因锁定为底层容器 ragent-postgres（ExitCode=0 人工停机）与 neo4j（ExitCode=137 OOM 被杀）；应用日志 [EV-3] 与源码窗口 [EV-4] 证实 Ragent 主服务启动连接被拒系下游依赖离线引发。',
+          evidenceIds: ['EV-1', 'EV-2', 'EV-3', 'EV-4'],
+        },
+        cascadingImpacts: [
+          'Ragent 主服务 (:9090) 因上游 PostgreSQL (:5432) 不可达导致启动期数据源初始化失败',
+          'LightRAG 知识图谱 (:9621) 因依赖 Neo4j (:7474) 离线处于不可用状态',
+        ],
+        codeOrConfigLocation: {
+          language: 'JAVA',
+          file: 'com/nageoffer/ai/ragent/RagentApplication.java',
+          line: 24,
+          snippet:
+            '     22 | public static void main(String[] args) {\n     23 |   // datasource password=***REDACTED***\n>>   24 |   SpringApplication.run(RagentApplication.class, args);\n     25 | }',
+        },
+        recommendedAction: {
+          type: 'HITL_CONTAINER_START',
+          summary: '建议调大 neo4j 内存限制后通过 HITL 审批启动 ragent-postgres 与 neo4j 容器，并由 VerifierAgent 复查翻绿。',
+        },
+      };
+      const demoSummary =
+        `【通用项目深度故障锁定报告】\n- 一级根因：ragent-postgres / neo4j（依据 [EV-1][EV-2]）\n- 连带受损：Ragent 主服务 (:9090)、LightRAG (:9621)\n- 最小修复建议：优先恢复一级根因容器并复查全链路翻绿。`;
+      const demoEvidence = [
+        { evidenceId: 'EV-1', toolName: 'probeProjectTopology', argumentsJson: JSON.stringify({ projectId }), result: DEMO_PROJECT_STATUS, collectedAt: new Date().toISOString() },
+        { evidenceId: 'EV-2', toolName: 'inspectProjectContainers', argumentsJson: JSON.stringify({ projectId }), result: [{ containerName: 'neo4j', exitCode: 137, oomKilled: true, diagnosisTag: 'OOM_OR_SIGKILL (ExitCode 137)' }], collectedAt: new Date().toISOString() },
+        { evidenceId: 'EV-3', toolName: 'extractProjectRootExceptions', argumentsJson: JSON.stringify({ projectId }), result: [{ language: 'JAVA', exceptionType: 'org.postgresql.util.PSQLException', rootMessage: 'Connection to 127.0.0.1:5432 refused.', sourceFile: 'com/nageoffer/ai/ragent/RagentApplication.java', lineNumber: 24 }], collectedAt: new Date().toISOString() },
+        { evidenceId: 'EV-4', toolName: 'readProjectSourceOrConfig', argumentsJson: JSON.stringify({ projectId, focusLine: 24 }), result: { relativePath: 'com/nageoffer/ai/ragent/RagentApplication.java', focusLine: 24, redacted: true }, collectedAt: new Date().toISOString() },
+      ];
+      const newTicket: OpsTicket = {
+        id: newId,
+        ticketNo,
+        serviceName: proj?.displayName ?? 'Ragent AI',
+        alertFingerprint: `manual:${proj?.projectKey ?? 'ragent-local'}:demo`,
+        activeFingerprint: null,
+        faultDomain: 'DB',
+        severity: 'P1',
+        status: 'RESOLVED',
+        diagnosisMode: 'AI',
+        alertCount: 1,
+        lastFiredAt: new Date().toISOString(),
+        alertPayload: JSON.stringify({ summary: `${proj?.displayName ?? 'Ragent AI'} 深度故障锁定`, projectKey: proj?.projectKey }),
+        targetProjectId: projectId,
+        rcaSummary: demoSummary,
+        rcaVerdictJson: JSON.stringify(demoVerdict),
+        evidenceSnapshot: JSON.stringify(demoEvidence),
+        ownerNode: 'opspilot-demo',
+        version: 2,
+        createTime: new Date().toISOString(),
+      };
+      setTickets((prev) => [newTicket, ...prev]);
+      setEventsByTicket((prev) => ({
+        ...prev,
+        [newId]: [
+          {
+            id: ++eventSeqRef.current,
+            ticketId: newId,
+            eventType: 'thought',
+            agentName: 'ProjectFaultLocalizer',
+            payloadJson: JSON.stringify({ thought: '启动「拓扑归约 → 容器运行态 → 4 语言根异常 → 脱敏源码窗口」深度下钻锁定流程。' }),
+            createTime: new Date().toISOString(),
+          },
+          {
+            id: ++eventSeqRef.current,
+            ticketId: newId,
+            eventType: 'tool_result',
+            agentName: 'ProjectFaultLocalizer',
+            payloadJson: JSON.stringify({ toolName: 'probeProjectTopology', evidenceId: 'EV-1', result: DEMO_PROJECT_STATUS }),
+            createTime: new Date().toISOString(),
+          },
+          {
+            id: ++eventSeqRef.current,
+            ticketId: newId,
+            eventType: 'rca_report',
+            agentName: 'ProjectFaultLocalizer',
+            payloadJson: JSON.stringify({ summary: demoSummary, evidenceCount: 4, verdict: demoVerdict }),
+            createTime: new Date().toISOString(),
+          },
+          {
+            id: ++eventSeqRef.current,
+            ticketId: newId,
+            eventType: 'done',
+            agentName: 'System',
+            payloadJson: JSON.stringify({ ticketId: newId, done: true }),
+            createTime: new Date().toISOString(),
+          },
+        ],
+      }));
+      setLatestProjectDiagnosis({
+        ticketId: newId,
+        ticketNo,
+        status: 'RESOLVED',
+        diagnosisMode: 'AI',
+        deduplicated: false,
+        alertCount: 1,
+        targetProjectId: projectId,
+        projectKey: proj?.projectKey ?? 'ragent-local',
+        displayName: proj?.displayName ?? 'Ragent AI',
+        streamUrl: `/api/tickets/${newId}/stream`,
+        rcaSummary: demoSummary,
+        rcaVerdict: demoVerdict,
+      });
+      setSelectedTicketId(newId);
+      setActiveView('command');
+      showToast(`演示模式：已生成「${proj?.displayName ?? '项目'}」结构化故障锁定结论卡（${ticketNo}）`);
     } catch (err) {
-      showToast(`巡检失败（请先切到直连后端模式）：${err instanceof Error ? err.message : String(err)}`);
+      showToast(`深度诊断触发失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setProjectBusy(false);
     }
@@ -1617,7 +1737,7 @@ export default function App() {
             statusSnapshot={projectStatus}
             deepStatus={projectDeepStatus}
             busy={projectBusy}
-            ragentDiagnosis={ragentDiagnosis}
+            latestDiagnosis={latestProjectDiagnosis}
             onSelectProject={(id) => {
               setSelectedProjectId(id);
               refreshProjectStatus(id);
@@ -1627,7 +1747,7 @@ export default function App() {
             onSaveProject={handleSaveProject}
             onDeleteProject={handleDeleteProject}
             onReadSourceSnippet={handleReadProjectSource}
-            onDiagnoseRagentLegacy={handleDiagnoseRagent}
+            onDiagnoseProject={handleDiagnoseProject}
             onOpenTicket={(tid) => {
               setSelectedTicketId(tid);
               setActiveView('command');

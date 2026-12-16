@@ -26,10 +26,10 @@ import type {
   DiscoverDraftResponse,
   LogSourceConfig,
   ProjectDeepStatus,
+  ProjectDiagnoseResult,
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
-  RagentDiagnosisResult,
   RemediationWebhookConfig,
   SourceSnippetEvidence,
   TopologyNode,
@@ -42,14 +42,14 @@ interface ProjectAccessViewProps {
   statusSnapshot: ProjectStatusSnapshot | null;
   deepStatus: ProjectDeepStatus | null;
   busy: boolean;
-  ragentDiagnosis: RagentDiagnosisResult | null;
+  latestDiagnosis: ProjectDiagnoseResult | null;
   onSelectProject: (id: number) => void;
   onRefreshStatus: (id: number) => void;
   onDiscover: (repoRoot: string) => Promise<DiscoverDraftResponse>;
   onSaveProject: (editingId: number | null, payload: ProjectUpsertRequest) => Promise<void>;
   onDeleteProject: (id: number) => Promise<void>;
   onReadSourceSnippet: (projectId: number, relativePath: string, line?: number | null) => Promise<SourceSnippetEvidence>;
-  onDiagnoseRagentLegacy?: () => void;
+  onDiagnoseProject: (projectId: number) => void;
   onOpenTicket: (ticketId: number) => void;
 }
 
@@ -101,14 +101,14 @@ export function ProjectAccessView({
   statusSnapshot,
   deepStatus,
   busy,
-  ragentDiagnosis,
+  latestDiagnosis,
   onSelectProject,
   onRefreshStatus,
   onDiscover,
   onSaveProject,
   onDeleteProject,
   onReadSourceSnippet,
-  onDiagnoseRagentLegacy,
+  onDiagnoseProject,
   onOpenTicket,
 }: ProjectAccessViewProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -437,17 +437,36 @@ export function ProjectAccessView({
               {mode === 'demo' && <span className="badge badge-neutral">演示模式（切到直连后端可真实探测）</span>}
             </div>
 
-            {selectedProject.projectKey === 'ragent-local' && onDiagnoseRagentLegacy && (
-              <button
-                type="button"
-                className="btn btn-cyan btn-sm"
-                disabled={busy}
-                onClick={onDiagnoseRagentLegacy}
-              >
-                <Stethoscope size={13} aria-hidden="true" /> 一键生成巡检工单
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-cyan btn-sm"
+              disabled={busy}
+              onClick={() => onDiagnoseProject(selectedProject.id)}
+            >
+              <Stethoscope size={13} aria-hidden="true" /> {busy ? '建单排查中...' : '一键深度锁定根因'}
+            </button>
           </div>
+        )}
+
+        {selectedProject && (
+          <details className="disclosure">
+            <summary style={{ fontSize: 12 }}>
+              三入口触发说明：Webhook 告警接入示例（携带 <code className="mono">projectKey: &quot;{selectedProject.projectKey}&quot;</code>）
+            </summary>
+            <div className="disclosure-body">
+              <pre className="code-block" style={{ fontSize: 11.5 }}>{JSON.stringify(
+                {
+                  serviceName: selectedProject.displayName,
+                  alertFingerprint: `webhook:${selectedProject.projectKey}:health-down`,
+                  projectKey: selectedProject.projectKey,
+                  severity: 'P1',
+                  payload: { summary: `${selectedProject.displayName} 外部告警触发深度故障锁定` },
+                },
+                null,
+                2,
+              )}</pre>
+            </div>
+          </details>
         )}
       </section>
 
@@ -493,22 +512,30 @@ export function ProjectAccessView({
         </section>
       )}
 
-      {/* 兼容展示最新一次 Ragent 巡检报告 */}
-      {selectedProject?.projectKey === 'ragent-local' && ragentDiagnosis && (
+      {/* 最新一次通用项目深度锁定工单快捷入口 */}
+      {selectedProject && latestDiagnosis && latestDiagnosis.projectKey === selectedProject.projectKey && (
         <section className="card" style={{ padding: 16, borderColor: 'rgba(34, 211, 238, 0.42)', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Radar size={15} color="#22d3ee" aria-hidden="true" />
-              <strong style={{ fontSize: 13.5 }}>最新诊断工单：{ragentDiagnosis.ticketNo}</strong>
-              <span className="badge badge-ok">{ragentDiagnosis.status}</span>
+              <strong style={{ fontSize: 13.5 }}>最新深度诊断工单：{latestDiagnosis.ticketNo}</strong>
+              <span className="badge badge-info">{latestDiagnosis.status}</span>
+              {latestDiagnosis.deduplicated && (
+                <span className="badge badge-warn">已收敛至活跃工单（x{latestDiagnosis.alertCount}）</span>
+              )}
+              {latestDiagnosis.rcaVerdict && (
+                <span className="badge badge-ok">{latestDiagnosis.rcaVerdict.lockLevel}</span>
+              )}
             </div>
-            <button type="button" className="btn btn-cyan btn-sm" onClick={() => onOpenTicket(ragentDiagnosis.ticketId)}>
-              去排障演练台查看完整时间线 <ArrowRight size={13} aria-hidden="true" />
+            <button type="button" className="btn btn-cyan btn-sm" onClick={() => onOpenTicket(latestDiagnosis.ticketId)}>
+              去排障演练台查看结论卡与实时时间线 <ArrowRight size={13} aria-hidden="true" />
             </button>
           </div>
-          <div className="timeline-body" style={{ background: 'rgba(9, 13, 20, 0.55)', padding: 11, borderRadius: 10 }}>
-            {ragentDiagnosis.rcaSummary}
-          </div>
+          {latestDiagnosis.rcaSummary && (
+            <div className="timeline-body" style={{ background: 'rgba(9, 13, 20, 0.55)', padding: 11, borderRadius: 10 }}>
+              {latestDiagnosis.rcaSummary}
+            </div>
+          )}
         </section>
       )}
 

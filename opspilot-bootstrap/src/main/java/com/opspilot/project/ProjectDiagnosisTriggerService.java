@@ -1,0 +1,271 @@
+package com.opspilot.project;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opspilot.agent.orchestrator.InvestigationOrchestrator;
+import com.opspilot.alert.entity.OpsTicket;
+import com.opspilot.alert.service.AlertIngestService;
+import com.opspilot.alert.service.TicketStateMachineService.CreateTicketResult;
+import com.opspilot.common.enums.FaultDomain;
+import com.opspilot.common.enums.Severity;
+import com.opspilot.common.model.RcaVerdict;
+import com.opspilot.common.trace.TraceContext;
+import com.opspilot.project.TargetProjectModels.ComponentHealthStatus;
+import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
+import com.opspilot.project.TargetProjectModels.ProjectStatusSnapshot;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 通用外部项目故障锁定统一触发服务（打通手动巡检 + 定时巡检建单收敛 + 编排器衔接）：
+ * - 手动触发：POST /api/projects/{id}/diagnose
+ * - 定时巡检：ProjectPatrolScheduler 发现异常后生成确定性指纹 patrol:{projectKey}:{rootCauseHash} 收敛建单
+ * - 所有工单统一落 target_project_id 并进入 InvestigationOrchestrator
+ */
+@Service
+public class ProjectDiagnosisTriggerService {
+
+    private static final Logger log = LoggerFactory.getLogger(ProjectDiagnosisTriggerService.class);
+
+    private final TargetProjectService targetProjectService;
+    private final AlertIngestService alertIngestService;
+    private final InvestigationOrchestrator orchestrator;
+    private final ObjectMapper objectMapper;
+    private final boolean mqConsumersEnabled;
+
+    public ProjectDiagnosisTriggerService(
+            TargetProjectService targetProjectService,
+            AlertIngestService alertIngestService,
+            InvestigationOrchestrator orchestrator,
+            ObjectMapper objectMapper,
+            @Value("${opspilot.mq.consumers.enabled:true}") boolean mqConsumersEnabled) {
+        this.targetProjectService = targetProjectService;
+        this.alertIngestService = alertIngestService;
+        this.orchestrator = orchestrator;
+        this.objectMapper = objectMapper;
+        this.mqConsumersEnabled = mqConsumersEnabled;
+    }
+
+    public record ProjectDiagnoseResult(
+            Long ticketId,
+            String ticketNo,
+            String status,
+            String diagnosisMode,
+            boolean deduplicated,
+            int alertCount,
+            Long targetProjectId,
+            String projectKey,
+            String displayName,
+            String streamUrl,
+            String rcaSummary,
+            RcaVerdict rcaVerdict
+    ) {
+    }
+
+    /**
+     * 入口一：控制台手动一键深度诊断
+     */
+    public ProjectDiagnoseResult triggerManualDiagnosis(
+            Long projectId,
+            Severity severity,
+            String reason,
+            boolean sync,
+            boolean autoInvestigate) {
+        TraceContext.ensureTraceId();
+        ProjectProfileDto profile = targetProjectService.getProject(projectId);
+        ProjectStatusSnapshot snapshot = targetProjectService.inspectProjectStatus(projectId);
+
+        String rootCauseHash = computeRootCauseHash(snapshot);
+        String fingerprint = "manual:" + profile.projectKey() + ":" + rootCauseHash;
+        FaultDomain inferredDomain = inferPrimaryDomain(snapshot);
+        Severity effectiveSeverity = severity != null
+                ? severity
+                : ("DOWN".equals(snapshot.overallStatus()) ? Severity.P0 : Severity.P1);
+
+        String payloadJson = buildTriggerPayload("MANUAL_INSPECT", profile, snapshot, reason);
+        boolean dispatchViaMq = !sync && autoInvestigate && mqConsumersEnabled;
+
+        CreateTicketResult created = alertIngestService.ingestAlert(
+                profile.displayName(),
+                fingerprint,
+                inferredDomain,
+                effectiveSeverity,
+                payloadJson,
+                dispatchViaMq,
+                profile.id()
+        );
+
+        OpsTicket ticket = created.ticket();
+        TraceContext.bindTicket(ticket.getId(), ticket.getTicketNo());
+
+        if (!created.deduplicated()) {
+            if (sync) {
+                ticket = orchestrator.investigateSync(ticket.getId());
+            } else if (autoInvestigate && !mqConsumersEnabled) {
+                orchestrator.investigateAsync(ticket.getId());
+            }
+        }
+
+        return toResult(ticket, created.deduplicated(), profile);
+    }
+
+    /**
+     * 入口三：后台定时巡检发现异常时触发建单（确定性指纹 patrol:{projectKey}:{rootCauseHash} 防刷屏收敛）
+     */
+    public CreateTicketResult triggerPatrolDiagnosis(
+            ProjectProfileDto profile,
+            ProjectStatusSnapshot snapshot,
+            boolean triggerInvestigateMq) {
+        String rootCauseHash = computeRootCauseHash(snapshot);
+        String fingerprint = "patrol:" + profile.projectKey() + ":" + rootCauseHash;
+        FaultDomain inferredDomain = inferPrimaryDomain(snapshot);
+        Severity severity = "DOWN".equals(snapshot.overallStatus()) ? Severity.P0 : Severity.P1;
+        String payloadJson = buildTriggerPayload("SCHEDULED_PATROL", profile, snapshot,
+                "后台定时巡检探测到项目异常（" + snapshot.overallStatus() + "）");
+
+        boolean dispatchViaMq = triggerInvestigateMq && mqConsumersEnabled;
+        CreateTicketResult created = alertIngestService.ingestAlert(
+                profile.displayName(),
+                fingerprint,
+                inferredDomain,
+                severity,
+                payloadJson,
+                dispatchViaMq,
+                profile.id()
+        );
+
+        log.info("定时巡检建单/收敛完成: projectKey={}, fingerprint={}, ticketNo={}, deduplicated={}, alertCount={}",
+                profile.projectKey(), fingerprint, created.ticket().getTicketNo(),
+                created.deduplicated(), created.ticket().getAlertCount());
+        return created;
+    }
+
+    /**
+     * 确定性计算一级根因集合短哈希（保证同一故障集合在持续期间始终产出完全一致的指纹）
+     */
+    public static String computeRootCauseHash(ProjectStatusSnapshot snapshot) {
+        if (snapshot == null) {
+            return "unknown";
+        }
+        List<String> rootIds = snapshot.rootCauseCandidates() != null
+                ? snapshot.rootCauseCandidates().stream()
+                        .map(ComponentHealthStatus::id)
+                        .filter(id -> id != null && !id.isBlank())
+                        .sorted()
+                        .toList()
+                : List.of();
+        String canonical = !rootIds.isEmpty()
+                ? String.join(",", rootIds)
+                : (snapshot.overallStatus() != null ? snapshot.overallStatus().toLowerCase(Locale.ROOT) : "healthy");
+        return sha256Short(canonical, 12);
+    }
+
+    private FaultDomain inferPrimaryDomain(ProjectStatusSnapshot snapshot) {
+        if (snapshot != null && snapshot.rootCauseCandidates() != null && !snapshot.rootCauseCandidates().isEmpty()) {
+            String raw = snapshot.rootCauseCandidates().get(0).domain();
+            if (raw != null && !raw.isBlank()) {
+                try {
+                    return FaultDomain.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException ignored) {
+                    // fall through
+                }
+            }
+        }
+        return FaultDomain.APP;
+    }
+
+    private String buildTriggerPayload(
+            String triggerSource,
+            ProjectProfileDto profile,
+            ProjectStatusSnapshot snapshot,
+            String reason) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("triggerSource", triggerSource);
+        payload.put("targetProjectId", profile.id());
+        payload.put("projectKey", profile.projectKey());
+        payload.put("displayName", profile.displayName());
+        payload.put("projectType", profile.projectType());
+        payload.put("sourceMode", profile.sourceMode());
+        if (profile.basePackage() != null) {
+            payload.put("basePackage", profile.basePackage());
+        }
+        if (reason != null && !reason.isBlank()) {
+            payload.put("reason", reason.trim());
+        }
+        if (snapshot != null) {
+            payload.put("overallStatus", snapshot.overallStatus());
+            payload.put("upCount", snapshot.upCount());
+            payload.put("totalCount", snapshot.totalCount());
+            List<String> rootNames = snapshot.rootCauseCandidates().stream()
+                    .map(ComponentHealthStatus::name)
+                    .toList();
+            List<String> cascadingNames = snapshot.cascadingNodes().stream()
+                    .map(ComponentHealthStatus::name)
+                    .toList();
+            payload.put("rootCauseCandidates", rootNames);
+            payload.put("cascadingNodes", cascadingNames);
+            String summary = rootNames.isEmpty()
+                    ? profile.displayName() + " 深度巡检诊断（在线 " + snapshot.upCount() + "/" + snapshot.totalCount() + "）"
+                    : profile.displayName() + " 故障锁定：" + String.join("、", rootNames) + " 不可达";
+            payload.put("summary", summary);
+        } else {
+            payload.put("summary", profile.displayName() + " 深度故障诊断");
+        }
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception ex) {
+            return "{}";
+        }
+    }
+
+    private ProjectDiagnoseResult toResult(OpsTicket ticket, boolean deduplicated, ProjectProfileDto profile) {
+        RcaVerdict verdict = null;
+        if (ticket.getRcaVerdictJson() != null && !ticket.getRcaVerdictJson().isBlank()) {
+            try {
+                verdict = objectMapper.readValue(ticket.getRcaVerdictJson(), RcaVerdict.class);
+            } catch (Exception ignored) {
+                // ignore malformed verdict json
+            }
+        }
+        return new ProjectDiagnoseResult(
+                ticket.getId(),
+                ticket.getTicketNo(),
+                ticket.getStatus(),
+                ticket.getDiagnosisMode(),
+                deduplicated,
+                ticket.getAlertCount() != null ? ticket.getAlertCount() : 1,
+                ticket.getTargetProjectId(),
+                profile.projectKey(),
+                profile.displayName(),
+                "/api/tickets/" + ticket.getId() + "/stream",
+                ticket.getRcaSummary(),
+                verdict
+        );
+    }
+
+    private static String sha256Short(String input, int hexLen) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+                if (sb.length() >= hexLen) {
+                    break;
+                }
+            }
+            return sb.substring(0, Math.min(hexLen, sb.length()));
+        } catch (Exception ex) {
+            return Integer.toHexString(input.hashCode());
+        }
+    }
+}

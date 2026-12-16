@@ -1,7 +1,10 @@
 import {
+  AlertTriangle,
   Bot,
   CheckCircle2,
   ClipboardCheck,
+  Code2,
+  Crosshair,
   FileSearch,
   Lock,
   ShieldAlert,
@@ -12,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
-import type { EvidenceEntry, OpsTicket, OpsTicketAction, OpsTicketEvent } from '../types/opspilot';
+import type { EvidenceEntry, OpsTicket, OpsTicketAction, OpsTicketEvent, RcaVerdict } from '../types/opspilot';
 import { formatStatusLabel } from './TicketQueuePanel';
 
 interface AgentTimelineStageProps {
@@ -54,7 +57,50 @@ const TOOL_DESC: Record<string, string> = {
   resumeMqConsumer: '恢复 RocketMQ 消费组并追平积压',
   probeRagentTopology: '并发探测本地 Ragent 全链路 9 个组件端口',
   tailRagentBackendLogs: '扫描本地 Ragent backend.log 与 mcp-server.log 异常日志',
+  probeProjectTopology: '并发探测项目服务拓扑与依赖根因归约',
+  inspectProjectContainers: '检查项目白名单 Docker 容器运行态与退出码/OOM',
+  extractProjectRootExceptions: '拉取多源日志并提取去噪后的 4 语言底层根异常',
+  readProjectSourceOrConfig: '只读截取目标源码/配置脱敏上下文 (±25 行)',
+  inspectProjectRecentGitChanges: '查询目标项目近期 Git 提交与变更文件',
+  probeProjectRuntimeMetrics: '探测项目 Actuator 健康与运行态指标',
+  searchSop: 'PG16 混合检索历史运维 SOP 手册',
 };
+
+const LOCK_LEVEL_META: Record<string, { label: string; badgeClass: string }> = {
+  INFRA_CONTAINER: { label: '基础设施 / 容器故障', badgeClass: 'badge-danger' },
+  CONFIG: { label: '配置错误定位', badgeClass: 'badge-warn' },
+  CODE_LINE: { label: '精确代码行定位', badgeClass: 'badge-info' },
+  RESOURCE: { label: '资源瓶颈定位', badgeClass: 'badge-warn' },
+  EXTERNAL_DEP: { label: '外部依赖故障', badgeClass: 'badge-danger' },
+  INCONCLUSIVE: { label: '证据待补全', badgeClass: 'badge-neutral' },
+};
+
+const CONFIDENCE_META: Record<string, { label: string; badgeClass: string }> = {
+  HIGH: { label: '高置信度', badgeClass: 'badge-ok' },
+  MEDIUM: { label: '中置信度', badgeClass: 'badge-warn' },
+  LOW: { label: '低置信度', badgeClass: 'badge-neutral' },
+};
+
+const ACTION_TYPE_LABEL: Record<string, string> = {
+  HITL_CONTAINER_START: 'HITL 容器恢复',
+  HITL_REMOTE_WEBHOOK: 'HITL 远端自愈 Webhook',
+  CODE_FIX: '代码修复建议（只读不改盘）',
+  CONFIG_FIX: '配置修正建议（只读不改盘）',
+  MANUAL_CHECK: '人工核查建议',
+};
+
+function parseVerdictSafe(raw: string | null | undefined): RcaVerdict | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const obj = JSON.parse(raw) as Partial<RcaVerdict>;
+    if (obj && typeof obj === 'object' && obj.lockLevel && obj.primaryRootCause) {
+      return obj as RcaVerdict;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function parseJsonSafe(raw: string): Record<string, unknown> {
   try {
@@ -176,6 +222,7 @@ export function AgentTimelineStage({
   const [activeTab, setActiveTab] = useState<'stream' | 'summary'>('stream');
   const [operator, setOperator] = useState('oncall-sre');
   const [reason, setReason] = useState('');
+  const [expandedEvId, setExpandedEvId] = useState<string | null>(null);
   const formIdPrefix = useId();
 
   const evidenceList = useMemo<EvidenceEntry[]>(() => {
@@ -187,6 +234,43 @@ export function AgentTimelineStage({
       return [];
     }
   }, [ticket?.evidenceSnapshot]);
+
+  // 合并工单落库的证据快照 + SSE 实时流中已到达的 tool_result，保证流式排查期间点击 [EV-x] 也能立即展开
+  const evidenceById = useMemo(() => {
+    const map = new Map<string, { toolName: string; result: unknown }>();
+    for (const ev of events) {
+      if (ev.eventType === 'tool_result') {
+        const p = parseJsonSafe(ev.payloadJson);
+        const evId = typeof p.evidenceId === 'string' ? p.evidenceId : '';
+        if (evId) {
+          map.set(evId, {
+            toolName: String(p.toolName ?? 'probe'),
+            result: p.result ?? p,
+          });
+        }
+      }
+    }
+    for (const entry of evidenceList) {
+      map.set(entry.evidenceId, { toolName: entry.toolName, result: entry.result });
+    }
+    return map;
+  }, [events, evidenceList]);
+
+  // 结构化故障锁定结论卡：优先读 ticket.rcaVerdictJson，其次实时读 SSE 流中带 verdict 字段的事件
+  const verdict = useMemo<RcaVerdict | null>(() => {
+    const fromTicket = parseVerdictSafe(ticket?.rcaVerdictJson);
+    if (fromTicket) return fromTicket;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const p = parseJsonSafe(events[i].payloadJson);
+      if (p.verdict && typeof p.verdict === 'object') {
+        const candidate = p.verdict as Partial<RcaVerdict>;
+        if (candidate.lockLevel && candidate.primaryRootCause) {
+          return candidate as RcaVerdict;
+        }
+      }
+    }
+    return null;
+  }, [ticket?.rcaVerdictJson, events]);
 
   if (!ticket) {
     return (
@@ -287,6 +371,126 @@ export function AgentTimelineStage({
       </div>
 
       <div className="stream-body scroller">
+        {/* 结构化「故障锁定结论卡（RcaVerdict）」 */}
+        {verdict && (() => {
+          const levelMeta = LOCK_LEVEL_META[verdict.lockLevel] ?? {
+            label: verdict.lockLevel,
+            badgeClass: 'badge-info',
+          };
+          const confMeta = CONFIDENCE_META[verdict.confidence] ?? {
+            label: verdict.confidence,
+            badgeClass: 'badge-neutral',
+          };
+          const evIds = verdict.primaryRootCause?.evidenceIds ?? [];
+          const expandedEv = expandedEvId ? evidenceById.get(expandedEvId) ?? null : null;
+          return (
+            <section className="verdict-card" aria-label="故障锁定结论卡">
+              <div className="timeline-head" style={{ flexWrap: 'wrap' }}>
+                <span className="timeline-label" style={{ fontSize: 14, color: '#ecfeff' }}>
+                  <Crosshair size={16} color="#22d3ee" aria-hidden="true" />
+                  故障锁定结论卡（RcaVerdict）
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className={`badge ${levelMeta.badgeClass}`}>{levelMeta.label}</span>
+                  <span className={`badge ${confMeta.badgeClass}`}>{confMeta.label}</span>
+                  {ticket.diagnosisMode === 'RULE_DEGRADED' && (
+                    <span className="badge badge-warn">规则引擎降级锁定</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="verdict-primary-box">
+                <div className="verdict-row-label">一级根因锁定对象</div>
+                <div className="mono verdict-target">{verdict.primaryRootCause.target}</div>
+                <div className="timeline-body" style={{ color: '#f1f5f9', marginTop: 4 }}>
+                  {verdict.primaryRootCause.summary}
+                </div>
+
+                {evIds.length > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                    <span className="ticket-sub">证据锚点（点击展开）：</span>
+                    {evIds.map((evId) => {
+                      const active = expandedEvId === evId;
+                      return (
+                        <button
+                          key={evId}
+                          type="button"
+                          className={`badge ${active ? 'badge-ok' : 'badge-info'} verdict-ev-btn`}
+                          onClick={() => setExpandedEvId(active ? null : evId)}
+                        >
+                          [{evId}] {active ? '收起' : '查看证据'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {expandedEvId && (
+                  <div className="verdict-ev-drawer">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <span className="mono" style={{ fontSize: 11.5, color: '#67e8f9' }}>
+                        [{expandedEvId}] {expandedEv ? (TOOL_DESC[expandedEv.toolName] ?? expandedEv.toolName) : '实时证据'}
+                      </span>
+                      <button type="button" className="btn btn-sm" onClick={() => setExpandedEvId(null)}>
+                        收起
+                      </button>
+                    </div>
+                    <pre className="code-block" style={{ maxHeight: 220, fontSize: 11.5 }}>
+                      {expandedEv
+                        ? JSON.stringify(expandedEv.result, null, 2)
+                        : '证据正在写入台账，请稍候或在「根因结论与证据」页签查看。'}
+                    </pre>
+                  </div>
+                )}
+              </div>
+
+              {verdict.cascadingImpacts && verdict.cascadingImpacts.length > 0 && (
+                <div className="verdict-cascading-box">
+                  <div className="verdict-row-label" style={{ color: '#fde68a', display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <AlertTriangle size={12} aria-hidden="true" /> 连带受影响节点（{verdict.cascadingImpacts.length} 项 · 非一级根因）
+                  </div>
+                  <ul className="verdict-impact-list">
+                    {verdict.cascadingImpacts.map((impact, idx) => (
+                      <li key={idx}>{impact}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {verdict.codeOrConfigLocation && (verdict.codeOrConfigLocation.file || verdict.codeOrConfigLocation.snippet) && (
+                <div className="verdict-code-box">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <span className="mono" style={{ fontSize: 12, color: '#67e8f9', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Code2 size={13} aria-hidden="true" />
+                      {verdict.codeOrConfigLocation.file || '配置/源码定位'}
+                      {verdict.codeOrConfigLocation.line ? `:${verdict.codeOrConfigLocation.line}` : ''}
+                    </span>
+                    <span className="badge badge-neutral">
+                      {verdict.codeOrConfigLocation.language} · 只读脱敏窗口 (±25 行)
+                    </span>
+                  </div>
+                  {verdict.codeOrConfigLocation.snippet && (
+                    <pre className="code-block" style={{ maxHeight: 240, marginTop: 8, fontSize: 11.5 }}>
+                      {verdict.codeOrConfigLocation.snippet}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {verdict.recommendedAction && (
+                <div className="verdict-action-box">
+                  <span className="badge badge-ok" style={{ flexShrink: 0 }}>
+                    {ACTION_TYPE_LABEL[verdict.recommendedAction.type] ?? verdict.recommendedAction.type}
+                  </span>
+                  <span style={{ fontSize: 12.5, color: '#e2e8f0', lineHeight: 1.55 }}>
+                    {verdict.recommendedAction.summary}
+                  </span>
+                </div>
+              )}
+            </section>
+          );
+        })()}
+
         {/* 醒目的人工审批卡片 */}
         {waitingActions.map((action) => {
           const operatorInputId = `${formIdPrefix}-op-${action.id}`;

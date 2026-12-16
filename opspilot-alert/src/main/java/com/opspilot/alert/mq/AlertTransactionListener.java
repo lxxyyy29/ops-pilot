@@ -52,9 +52,22 @@ public class AlertTransactionListener implements RocketMQLocalTransactionListene
             FaultDomain faultDomain,
             Severity severity,
             String alertPayloadJson,
+            Long targetProjectId,
             AtomicReference<CreateTicketResult> resultHolder,
             AtomicReference<Throwable> errorHolder
     ) {
+        public TxCreateArg(
+                String ticketNo,
+                String serviceName,
+                String alertFingerprint,
+                FaultDomain faultDomain,
+                Severity severity,
+                String alertPayloadJson,
+                AtomicReference<CreateTicketResult> resultHolder,
+                AtomicReference<Throwable> errorHolder) {
+            this(ticketNo, serviceName, alertFingerprint, faultDomain, severity,
+                    alertPayloadJson, null, resultHolder, errorHolder);
+        }
     }
 
     @Override
@@ -70,7 +83,8 @@ public class AlertTransactionListener implements RocketMQLocalTransactionListene
                     txArg.alertFingerprint(),
                     txArg.faultDomain(),
                     txArg.severity(),
-                    txArg.alertPayloadJson()
+                    txArg.alertPayloadJson(),
+                    txArg.targetProjectId()
             );
             txArg.resultHolder().set(created);
 

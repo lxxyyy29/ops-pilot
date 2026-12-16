@@ -65,6 +65,18 @@ public class AlertIngestService {
             Severity severity,
             String alertPayloadJson,
             boolean triggerInvestigateMq) {
+        return ingestAlert(serviceName, alertFingerprint, faultDomain, severity, alertPayloadJson,
+                triggerInvestigateMq, null);
+    }
+
+    public CreateTicketResult ingestAlert(
+            String serviceName,
+            String alertFingerprint,
+            FaultDomain faultDomain,
+            Severity severity,
+            String alertPayloadJson,
+            boolean triggerInvestigateMq,
+            Long targetProjectId) {
         FaultDomain effectiveDomain = faultDomain != null ? faultDomain : FaultDomain.UNKNOWN;
         Severity effectiveSeverity = severity != null ? severity : Severity.P1;
 
@@ -90,11 +102,13 @@ public class AlertIngestService {
                 try {
                     if (triggerInvestigateMq && rocketMQTemplate != null) {
                         return sendTransactionCreateTicket(
-                                serviceName, alertFingerprint, effectiveDomain, effectiveSeverity, alertPayloadJson);
+                                serviceName, alertFingerprint, effectiveDomain, effectiveSeverity,
+                                alertPayloadJson, targetProjectId);
                     }
                     return ticketService.createOrConvergeWithPresetTicketNo(
                             ticketService.generateTicketNo(),
-                            serviceName, alertFingerprint, effectiveDomain, effectiveSeverity, alertPayloadJson);
+                            serviceName, alertFingerprint, effectiveDomain, effectiveSeverity,
+                            alertPayloadJson, targetProjectId);
                 } finally {
                     stormAggregator.releaseCreateLock(alertFingerprint, decision.lockToken());
                 }
@@ -111,10 +125,12 @@ public class AlertIngestService {
         // 自旋超时兜底：直接走事务消息（仍受 MySQL uk_active_fingerprint 兜底强一致）
         if (triggerInvestigateMq && rocketMQTemplate != null) {
             return sendTransactionCreateTicket(
-                    serviceName, alertFingerprint, effectiveDomain, effectiveSeverity, alertPayloadJson);
+                    serviceName, alertFingerprint, effectiveDomain, effectiveSeverity,
+                    alertPayloadJson, targetProjectId);
         }
         return ticketService.createOrConvergeTicket(
-                serviceName, alertFingerprint, effectiveDomain, effectiveSeverity, alertPayloadJson);
+                serviceName, alertFingerprint, effectiveDomain, effectiveSeverity,
+                alertPayloadJson, targetProjectId);
     }
 
     private CreateTicketResult sendTransactionCreateTicket(
@@ -122,7 +138,8 @@ public class AlertIngestService {
             String alertFingerprint,
             FaultDomain faultDomain,
             Severity severity,
-            String alertPayloadJson) {
+            String alertPayloadJson,
+            Long targetProjectId) {
         String ticketNo = ticketService.generateTicketNo();
         String traceId = TraceContext.ensureTraceId();
 
@@ -144,7 +161,7 @@ public class AlertIngestService {
         AtomicReference<Throwable> errorHolder = new AtomicReference<>();
         TxCreateArg txArg = new TxCreateArg(
                 ticketNo, serviceName, alertFingerprint, faultDomain, severity,
-                alertPayloadJson, resultHolder, errorHolder);
+                alertPayloadJson, targetProjectId, resultHolder, errorHolder);
 
         TransactionSendResult sendResult = rocketMQTemplate.sendMessageInTransaction(
                 OpsPilotMqTopics.ALERT_INVESTIGATE_TOPIC,

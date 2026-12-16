@@ -83,6 +83,7 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
                 fault_domain = COALESCE(#{faultDomain}, fault_domain),
                 diagnosis_mode = COALESCE(#{diagnosisMode}, diagnosis_mode),
                 rca_summary = COALESCE(#{rcaSummary}, rca_summary),
+                rca_verdict_json = COALESCE(#{rcaVerdictJson}, rca_verdict_json),
                 evidence_snapshot = COALESCE(#{evidenceSnapshot}, evidence_snapshot),
                 owner_node = COALESCE(#{ownerNode}, owner_node),
                 heartbeat_time = COALESCE(#{heartbeatTime}, heartbeat_time),
@@ -99,6 +100,7 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
             @Param("faultDomain") String faultDomain,
             @Param("diagnosisMode") String diagnosisMode,
             @Param("rcaSummary") String rcaSummary,
+            @Param("rcaVerdictJson") String rcaVerdictJson,
             @Param("evidenceSnapshot") String evidenceSnapshot,
             @Param("ownerNode") String ownerNode,
             @Param("heartbeatTime") LocalDateTime heartbeatTime

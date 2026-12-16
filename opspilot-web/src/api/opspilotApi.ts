@@ -9,6 +9,7 @@ import type {
   OpsTicketAction,
   OpsTicketEvent,
   ProjectDeepStatus,
+  ProjectDiagnoseResult,
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
@@ -159,6 +160,11 @@ export const liveApi = {
     }
     return requestJson<SourceSnippetEvidence>(`/api/projects/${id}/source?${qs.toString()}`);
   },
+  diagnoseProject: (id: number, options?: { sync?: boolean; reason?: string; severity?: Severity }) =>
+    requestJson<ProjectDiagnoseResult>(`/api/projects/${id}/diagnose`, {
+      method: 'POST',
+      body: JSON.stringify(options ?? {}),
+    }),
   probeFakeTicketNo: async (fakeNo: string) => {
     const resp = await fetch(`/api/tickets/${encodeURIComponent(fakeNo)}`);
     return resp.status;
@@ -169,6 +175,7 @@ export const liveApi = {
     faultDomain: FaultDomain;
     severity: Severity;
     payload: Record<string, unknown>;
+    projectKey?: string;
   }) =>
     requestJson<{
       ticketId: number;
@@ -176,6 +183,8 @@ export const liveApi = {
       status: string;
       deduplicated: boolean;
       alertCount: number;
+      targetProjectId?: number | null;
+      projectKey?: string;
       streamUrl: string;
     }>('/api/alerts/ingest', {
       method: 'POST',

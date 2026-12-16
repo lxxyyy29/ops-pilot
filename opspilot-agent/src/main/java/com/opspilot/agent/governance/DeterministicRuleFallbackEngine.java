@@ -1,12 +1,19 @@
 package com.opspilot.agent.governance;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opspilot.agent.orchestrator.RcaVerdictSynthesizer;
+import com.opspilot.agent.orchestrator.RcaVerdictSynthesizer.DeterministicProjectDiagnosis;
 import com.opspilot.agent.toolkit.EvidenceLedger;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.service.AuditLogService;
 import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.enums.StepType;
 import com.opspilot.common.enums.TicketEventType;
+import com.opspilot.common.spi.ProjectProbePort;
+import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
+import com.opspilot.common.spi.ProjectProbePort.ProjectTopologyEvidence;
+import com.opspilot.common.spi.ProjectProbePort.RootExceptionEvidence;
+import com.opspilot.common.spi.ProjectProbePort.SourceSnippetEvidence;
 import com.opspilot.common.spi.TargetProbePort;
 import com.opspilot.common.spi.TargetProbePort.AppErrorLog;
 import com.opspilot.common.spi.TargetProbePort.MqConsumerLagInfo;
@@ -26,10 +33,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 确定性规则引擎降级兜底（对齐设计基线 §8.2）：
- * 当 LlmCircuitBreaker 处于 OPEN 态（大模型超时/限流/宕机）时，不拖垮工单主链路：
- * 直接绕过 LLM，使用只读探针采集真实现场指标并写入 EvidenceLedger，
- * 依据确定性阈值规则产出《规则引擎降级初判报告》，由编排器落终态 DEGRADED_DONE（diagnosis_mode=RULE_DEGRADED）。
+ * 确定性规则引擎降级兜底（对齐设计基线 §8.2 & 通用项目深度故障锁定 Spec）：
+ * 当 LlmCircuitBreaker 处于 OPEN 态或未配置 LLM 密钥时，不拖垮工单主链路：
+ * - 内置四域靶场：采集真实靶场指标写入 EvidenceLedger 产出《规则引擎降级初判报告》
+ * - 通用外部接入项目（targetProjectId != null）：调用 ProjectProbePort 执行拓扑归约、容器退出码/OOM、
+ *   4 语言根异常提取与脱敏源码窗口读取，产出带 [EV-x] 的结构化 RcaVerdict，由编排器落终态 DEGRADED_DONE。
  */
 @Component
 public class DeterministicRuleFallbackEngine {
@@ -40,27 +48,171 @@ public class DeterministicRuleFallbackEngine {
     private final ObjectMapper objectMapper;
     private final TicketEventPublisher eventPublisher;
     private final AuditLogService auditLogService;
+    private final ProjectProbePort projectProbePort;
+    private final RcaVerdictSynthesizer verdictSynthesizer;
 
     public DeterministicRuleFallbackEngine(
             TargetProbePort targetProbePort,
             ObjectMapper objectMapper,
+            TicketEventPublisher eventPublisher,
+            AuditLogService auditLogService) {
+        this(targetProbePort, objectMapper, eventPublisher, auditLogService, null, new RcaVerdictSynthesizer(objectMapper));
+    }
+
+    @Autowired
+    public DeterministicRuleFallbackEngine(
+            TargetProbePort targetProbePort,
+            ObjectMapper objectMapper,
             @Autowired(required = false) TicketEventPublisher eventPublisher,
-            @Autowired(required = false) AuditLogService auditLogService) {
+            @Autowired(required = false) AuditLogService auditLogService,
+            @Autowired(required = false) ProjectProbePort projectProbePort,
+            @Autowired(required = false) RcaVerdictSynthesizer verdictSynthesizer) {
         this.targetProbePort = targetProbePort;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
         this.auditLogService = auditLogService;
+        this.projectProbePort = projectProbePort;
+        this.verdictSynthesizer = verdictSynthesizer != null ? verdictSynthesizer : new RcaVerdictSynthesizer(objectMapper);
     }
 
     public record FallbackReport(
             FaultDomain resolvedDomain,
             String rcaSummary,
             String evidenceSnapshotJson,
-            int evidenceCount
+            int evidenceCount,
+            String rcaVerdictJson
     ) {
+        public FallbackReport(
+                FaultDomain resolvedDomain,
+                String rcaSummary,
+                String evidenceSnapshotJson,
+                int evidenceCount) {
+            this(resolvedDomain, rcaSummary, evidenceSnapshotJson, evidenceCount, null);
+        }
     }
 
     public FallbackReport diagnoseByRules(OpsTicket ticket, FaultDomain domain, String triggerReason) {
+        if (ticket.getTargetProjectId() != null && projectProbePort != null) {
+            return diagnoseExternalProjectByRules(ticket, domain, triggerReason);
+        }
+        return diagnoseSimulatorByRules(ticket, domain, triggerReason);
+    }
+
+    private FallbackReport diagnoseExternalProjectByRules(OpsTicket ticket, FaultDomain domain, String triggerReason) {
+        long startMs = System.currentTimeMillis();
+        Long projectId = ticket.getTargetProjectId();
+        FaultDomain effectiveDomain = (domain != null && domain != FaultDomain.UNKNOWN) ? domain : FaultDomain.APP;
+        EvidenceLedger ledger = new EvidenceLedger();
+
+        // 1. 拓扑归约
+        publishToolCall(ticket.getId(), "probeProjectTopology", Map.of("projectId", projectId));
+        ProjectTopologyEvidence topology = projectProbePort.probeProjectTopology(projectId);
+        EvidenceLedger.EvidenceEntry evTopo = ledger.record(
+                "probeProjectTopology", toJson(Map.of("projectId", projectId)), topology);
+        publishToolResult(ticket.getId(), "probeProjectTopology", evTopo.evidenceId(), topology);
+
+        // 2. 容器运行态
+        publishToolCall(ticket.getId(), "inspectProjectContainers", Map.of("projectId", projectId, "logTailLines", 15));
+        List<ContainerRuntimeInfo> containers = projectProbePort.inspectProjectContainers(projectId, 15);
+        EvidenceLedger.EvidenceEntry evContainer = ledger.record(
+                "inspectProjectContainers", toJson(Map.of("projectId", projectId, "logTailLines", 15)), containers);
+        publishToolResult(ticket.getId(), "inspectProjectContainers", evContainer.evidenceId(), containers);
+
+        // 3. 多源日志 4 语言根异常提取
+        publishToolCall(ticket.getId(), "extractProjectRootExceptions", Map.of("projectId", projectId, "maxBlocks", 6));
+        List<RootExceptionEvidence> exceptions = projectProbePort.extractProjectRootExceptions(projectId, 6);
+        EvidenceLedger.EvidenceEntry evEx = ledger.record(
+                "extractProjectRootExceptions", toJson(Map.of("projectId", projectId, "maxBlocks", 6)), exceptions);
+        publishToolResult(ticket.getId(), "extractProjectRootExceptions", evEx.evidenceId(), exceptions);
+
+        // 4. 若定位到具体业务代码文件，按需截取脱敏后的 ±25 行源码窗口
+        SourceSnippetEvidence snippet = null;
+        String snippetEvId = null;
+        RootExceptionEvidence topWithFile = exceptions.stream()
+                .filter(e -> e.sourceFile() != null && !e.sourceFile().isBlank())
+                .findFirst().orElse(null);
+        if (topWithFile != null) {
+            try {
+                Map<String, Object> snipArgs = new LinkedHashMap<>();
+                snipArgs.put("projectId", projectId);
+                snipArgs.put("relativePath", topWithFile.sourceFile());
+                if (topWithFile.lineNumber() != null) {
+                    snipArgs.put("focusLine", topWithFile.lineNumber());
+                }
+                snipArgs.put("radiusLines", 25);
+                publishToolCall(ticket.getId(), "readProjectSourceOrConfig", snipArgs);
+                snippet = projectProbePort.readProjectSourceOrConfig(
+                        projectId, topWithFile.sourceFile(), topWithFile.lineNumber(), 25);
+                EvidenceLedger.EvidenceEntry evSnip = ledger.record(
+                        "readProjectSourceOrConfig", toJson(snipArgs), snippet);
+                snippetEvId = evSnip.evidenceId();
+                publishToolResult(ticket.getId(), "readProjectSourceOrConfig", snippetEvId, snippet);
+            } catch (Exception ex) {
+                log.info("降级读取源码窗口跳过（不影响主结论）: projectId={}, file={}, err={}",
+                        projectId, topWithFile.sourceFile(), ex.getMessage());
+            }
+        }
+
+        String effectiveReason = triggerReason != null && !triggerReason.isBlank()
+                ? triggerReason
+                : "LLM 熔断或未配置密钥";
+
+        DeterministicProjectDiagnosis diag = verdictSynthesizer.buildDeterministicProjectVerdict(
+                ticket.getServiceName(),
+                topology, evTopo.evidenceId(),
+                containers, evContainer.evidenceId(),
+                exceptions, evEx.evidenceId(),
+                snippet, snippetEvId,
+                effectiveReason
+        );
+
+        String evidenceJson = toJson(ledger.snapshot());
+        long costMs = System.currentTimeMillis() - startMs;
+
+        Map<String, Object> eventPayload = new LinkedHashMap<>();
+        eventPayload.put("diagnosisMode", "RULE_DEGRADED");
+        eventPayload.put("summary", diag.summaryText());
+        eventPayload.put("evidenceCount", ledger.size());
+        eventPayload.put("triggerReason", effectiveReason);
+        eventPayload.put("verdict", diag.verdict());
+        if (eventPublisher != null) {
+            eventPublisher.publish(ticket.getId(), TicketEventType.RCA_REPORT, "RuleFallbackEngine", eventPayload);
+        }
+
+        if (auditLogService != null) {
+            Map<String, Object> auditDetail = new LinkedHashMap<>();
+            auditDetail.put("diagnosisMode", "RULE_DEGRADED");
+            auditDetail.put("targetProjectId", projectId);
+            auditDetail.put("triggerReason", effectiveReason);
+            auditDetail.put("lockLevel", diag.verdict().lockLevel());
+            auditDetail.put("confidence", diag.verdict().confidence());
+            auditDetail.put("evidenceCount", ledger.size());
+            auditLogService.record(
+                    ticket.getId(),
+                    TraceContext.getTraceId(),
+                    "RuleFallbackEngine",
+                    0,
+                    StepType.CIRCUIT,
+                    0,
+                    0,
+                    auditDetail,
+                    costMs
+            );
+        }
+
+        log.warn("通用项目规则引擎深度降级完成: ticketId={}, projectId={}, lockLevel={}, evidenceCount={}",
+                ticket.getId(), projectId, diag.verdict().lockLevel(), ledger.size());
+
+        return new FallbackReport(
+                effectiveDomain,
+                diag.summaryText(),
+                evidenceJson,
+                ledger.size(),
+                diag.verdictJson()
+        );
+    }
+
+    private FallbackReport diagnoseSimulatorByRules(OpsTicket ticket, FaultDomain domain, String triggerReason) {
         long startMs = System.currentTimeMillis();
         FaultDomain effectiveDomain = (domain != null && domain != FaultDomain.UNKNOWN) ? domain : FaultDomain.DB;
         EvidenceLedger ledger = new EvidenceLedger();
@@ -112,7 +264,26 @@ public class DeterministicRuleFallbackEngine {
 
         log.warn("规则引擎降级初判完成: ticketId={}, domain={}, evidenceCount={}",
                 ticket.getId(), effectiveDomain, ledger.size());
-        return new FallbackReport(effectiveDomain, summary, evidenceJson, ledger.size());
+        return new FallbackReport(effectiveDomain, summary, evidenceJson, ledger.size(), null);
+    }
+
+    private void publishToolCall(Long ticketId, String toolName, Map<String, Object> args) {
+        if (eventPublisher != null) {
+            eventPublisher.publish(ticketId, TicketEventType.TOOL_CALL, "RuleFallbackEngine", Map.of(
+                    "toolName", toolName,
+                    "arguments", toJson(args)
+            ));
+        }
+    }
+
+    private void publishToolResult(Long ticketId, String toolName, String evidenceId, Object result) {
+        if (eventPublisher != null) {
+            eventPublisher.publish(ticketId, TicketEventType.TOOL_RESULT, "RuleFallbackEngine", Map.of(
+                    "toolName", toolName,
+                    "evidenceId", evidenceId,
+                    "result", result != null ? result : Map.of()
+            ));
+        }
     }
 
     private void diagnoseDb(EvidenceLedger ledger, StringBuilder report) {

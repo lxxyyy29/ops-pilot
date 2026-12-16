@@ -1,5 +1,6 @@
 package com.opspilot.controller;
 
+import com.opspilot.common.enums.Severity;
 import com.opspilot.common.model.Result;
 import com.opspilot.common.spi.ProjectProbePort;
 import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
@@ -8,6 +9,8 @@ import com.opspilot.common.spi.ProjectProbePort.RootExceptionEvidence;
 import com.opspilot.common.spi.ProjectProbePort.RuntimeMetricsEvidence;
 import com.opspilot.common.spi.ProjectProbePort.SourceSnippetEvidence;
 import com.opspilot.project.ProjectAutoDiscoveryService;
+import com.opspilot.project.ProjectDiagnosisTriggerService;
+import com.opspilot.project.ProjectDiagnosisTriggerService.ProjectDiagnoseResult;
 import com.opspilot.project.TargetProjectModels.DiscoverDraftResponse;
 import com.opspilot.project.TargetProjectModels.DiscoverRequest;
 import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
@@ -39,14 +42,25 @@ public class TargetProjectController {
     private final TargetProjectService targetProjectService;
     private final ProjectAutoDiscoveryService autoDiscoveryService;
     private final ProjectProbePort projectProbePort;
+    private final ProjectDiagnosisTriggerService diagnosisTriggerService;
 
     public TargetProjectController(
             TargetProjectService targetProjectService,
             ProjectAutoDiscoveryService autoDiscoveryService,
-            ProjectProbePort projectProbePort) {
+            ProjectProbePort projectProbePort,
+            ProjectDiagnosisTriggerService diagnosisTriggerService) {
         this.targetProjectService = targetProjectService;
         this.autoDiscoveryService = autoDiscoveryService;
         this.projectProbePort = projectProbePort;
+        this.diagnosisTriggerService = diagnosisTriggerService;
+    }
+
+    public record ProjectDiagnoseRequest(
+            Severity severity,
+            String reason,
+            Boolean sync,
+            Boolean autoInvestigate
+    ) {
     }
 
     @GetMapping
@@ -105,6 +119,20 @@ public class TargetProjectController {
         payload.put("recentCommits", recentCommits);
         payload.put("runtimeMetrics", metrics);
         return Result.ok(payload);
+    }
+
+    /**
+     * 控制台一键深度诊断：创建关联 target_project_id 的真实 OpsTicket 并交由 InvestigationOrchestrator 执行深度故障锁定
+     */
+    @PostMapping("/{id}/diagnose")
+    public Result<ProjectDiagnoseResult> diagnose(
+            @PathVariable Long id,
+            @RequestBody(required = false) ProjectDiagnoseRequest request) {
+        Severity severity = request != null ? request.severity() : null;
+        String reason = request != null ? request.reason() : null;
+        boolean sync = request != null && Boolean.TRUE.equals(request.sync());
+        boolean autoInvestigate = request == null || !Boolean.FALSE.equals(request.autoInvestigate());
+        return Result.ok(diagnosisTriggerService.triggerManualDiagnosis(id, severity, reason, sync, autoInvestigate));
     }
 
     /**
