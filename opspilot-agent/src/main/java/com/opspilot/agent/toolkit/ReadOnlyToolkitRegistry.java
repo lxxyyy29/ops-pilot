@@ -1,6 +1,7 @@
 package com.opspilot.agent.toolkit;
 
 import com.opspilot.common.enums.FaultDomain;
+import com.opspilot.common.spi.ProjectProbePort;
 import com.opspilot.common.spi.TargetProbePort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -10,17 +11,26 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 四域只读取证工具注册表（DB / APP / REDIS / MQ 共 8 个探针工具 + 通用 SearchSop 工具）：
- * 严格面向 TargetProbePort SPI 编程，零耦合 opspilot-bootstrap。
+ * 四域只读取证工具注册表（DB / APP / REDIS / MQ 共 8 个探针工具 + 通用 SearchSop + 通用外部项目 6 大深度探针）：
+ * 严格面向 TargetProbePort / ProjectProbePort SPI 编程，零耦合 opspilot-bootstrap。
  */
 @Component
 public class ReadOnlyToolkitRegistry {
 
     private final List<ToolDefinition> allReadOnlyTools;
+    private final List<ToolDefinition> projectReadOnlyTools;
 
     public ReadOnlyToolkitRegistry(
             TargetProbePort probePort,
             @Autowired(required = false) SearchSopTool searchSopTool) {
+        this(probePort, searchSopTool, null);
+    }
+
+    @Autowired
+    public ReadOnlyToolkitRegistry(
+            TargetProbePort probePort,
+            @Autowired(required = false) SearchSopTool searchSopTool,
+            @Autowired(required = false) ProjectProbePort projectProbePort) {
         List<ToolDefinition> tools = new ArrayList<>();
         if (searchSopTool != null) {
             tools.add(searchSopTool.definition());
@@ -199,6 +209,129 @@ public class ReadOnlyToolkitRegistry {
         ));
 
         this.allReadOnlyTools = List.copyOf(tools);
+        this.projectReadOnlyTools = List.copyOf(buildProjectTools(searchSopTool, projectProbePort));
+    }
+
+    private List<ToolDefinition> buildProjectTools(SearchSopTool searchSopTool, ProjectProbePort projectProbePort) {
+        List<ToolDefinition> pTools = new ArrayList<>();
+        if (searchSopTool != null) {
+            pTools.add(searchSopTool.definition());
+        }
+        if (projectProbePort == null) {
+            return pTools;
+        }
+
+        pTools.add(new ToolDefinition(
+                "probeProjectTopology",
+                "并发探测接入项目的全部服务拓扑连通性，并按 dependsOn 依赖图归约出「一级根因候选」与「连带受影响节点」",
+                FaultDomain.UNKNOWN,
+                false,
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID")
+                        ),
+                        "required", List.of("projectId")
+                ),
+                args -> projectProbePort.probeProjectTopology(args.path("projectId").asLong())
+        ));
+
+        pTools.add(new ToolDefinition(
+                "inspectProjectContainers",
+                "只读探查项目白名单内 Docker 容器的真实运行态（Status / ExitCode / OOMKilled / 重启次数与尾部日志）",
+                FaultDomain.UNKNOWN,
+                false,
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID"),
+                                "logTailLines", Map.of("type", "integer", "description", "离线容器尾部日志行数，默认 20")
+                        ),
+                        "required", List.of("projectId")
+                ),
+                args -> projectProbePort.inspectProjectContainers(
+                        args.path("projectId").asLong(),
+                        args.path("logTailLines").asInt(20)
+                )
+        ));
+
+        pTools.add(new ToolDefinition(
+                "extractProjectRootExceptions",
+                "拉取项目配置的多源日志（本地文件 / Docker 容器 / 远端 HTTP），经 4 语言堆栈解析器去噪后提取最底层根异常与业务代码 文件:行号",
+                FaultDomain.UNKNOWN,
+                false,
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID"),
+                                "maxBlocks", Map.of("type", "integer", "description", "最多返回的去重根异常块数，默认 6")
+                        ),
+                        "required", List.of("projectId")
+                ),
+                args -> projectProbePort.extractProjectRootExceptions(
+                        args.path("projectId").asLong(),
+                        args.path("maxBlocks").asInt(6)
+                )
+        ));
+
+        pTools.add(new ToolDefinition(
+                "readProjectSourceOrConfig",
+                "只读截取目标项目源码或配置最小上下文窗口（目标行前后 25 行），强制校验路径白名单、敏感文件黑名单并统一脱敏密钥",
+                FaultDomain.UNKNOWN,
+                false,
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID"),
+                                "relativePath", Map.of("type", "string", "description", "项目内相对文件路径（如 com/acme/OrderService.java 或 application.yml）"),
+                                "focusLine", Map.of("type", "integer", "description", "报错定位行号（1-based）"),
+                                "radiusLines", Map.of("type", "integer", "description", "上下文半径行数（上限 25）")
+                        ),
+                        "required", List.of("projectId", "relativePath")
+                ),
+                args -> projectProbePort.readProjectSourceOrConfig(
+                        args.path("projectId").asLong(),
+                        args.path("relativePath").asText(""),
+                        args.hasNonNull("focusLine") ? args.path("focusLine").asInt() : null,
+                        args.path("radiusLines").asInt(25)
+                )
+        ));
+
+        pTools.add(new ToolDefinition(
+                "inspectProjectRecentGitChanges",
+                "查询目标项目 Git 仓库近期提交记录与变更文件列表，辅助排查最近一次回归改动",
+                FaultDomain.UNKNOWN,
+                false,
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID"),
+                                "limit", Map.of("type", "integer", "description", "返回最近提交条数，默认 5")
+                        ),
+                        "required", List.of("projectId")
+                ),
+                args -> projectProbePort.inspectProjectRecentGitChanges(
+                        args.path("projectId").asLong(),
+                        args.path("limit").asInt(5)
+                )
+        ));
+
+        pTools.add(new ToolDefinition(
+                "probeProjectRuntimeMetrics",
+                "可选探查目标项目配置的 Spring Actuator 健康端点与 Prometheus 关键运行态指标",
+                FaultDomain.UNKNOWN,
+                false,
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID")
+                        ),
+                        "required", List.of("projectId")
+                ),
+                args -> projectProbePort.probeProjectRuntimeMetrics(args.path("projectId").asLong())
+        ));
+
+        return pTools;
     }
 
     /**
@@ -212,6 +345,13 @@ public class ReadOnlyToolkitRegistry {
                 .filter(tool -> tool.domain() == domain || tool.domain() == FaultDomain.UNKNOWN)
                 .toList();
         return filtered.isEmpty() ? allReadOnlyTools : filtered;
+    }
+
+    /**
+     * 通用外部项目深度只读取证工具集（包含 6 大通用深度探针 + SearchSop）
+     */
+    public List<ToolDefinition> projectTools() {
+        return projectReadOnlyTools;
     }
 
     public List<ToolDefinition> allTools() {

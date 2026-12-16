@@ -360,3 +360,68 @@ export interface ProjectStatusSnapshot {
   rootCauseCandidates: ComponentHealthStatus[];
   cascadingNodes: ComponentHealthStatus[];
 }
+
+export interface ContainerRuntimeInfo {
+  containerName: string;
+  found: boolean;
+  status: string;
+  running: boolean;
+  exitCode: number;
+  oomKilled: boolean;
+  restartCount: number;
+  startedAt: string;
+  finishedAt: string;
+  diagnosisTag: string;
+  tailLogs: string[];
+}
+
+export interface RootExceptionEvidence {
+  sourceName: string;
+  sourceType: string;
+  language: string;
+  exceptionType: string;
+  rootMessage: string;
+  businessClassOrFunc: string | null;
+  sourceFile: string | null;
+  lineNumber: number | null;
+  keyFrames: string[];
+  rawExcerpt: string;
+}
+
+export interface SourceSnippetEvidence {
+  projectKey: string;
+  relativePath: string;
+  startLine: number;
+  endLine: number;
+  focusLine: number;
+  totalLines: number;
+  redacted: boolean;
+  content: string;
+}
+
+export interface GitCommitSummary {
+  commitHash: string;
+  author: string;
+  date: string;
+  subject: string;
+  changedFiles: string[];
+}
+
+export interface RuntimeMetricsEvidence {
+  configured: boolean;
+  actuatorHealthUrl: string | null;
+  actuatorReachable: boolean;
+  actuatorStatus: string;
+  actuatorSummary: string;
+  metricsUrl: string | null;
+  metricsReachable: boolean;
+  keyMetrics: Record<string, string>;
+}
+
+export interface ProjectDeepStatus {
+  topology: ProjectStatusSnapshot;
+  containers: ContainerRuntimeInfo[];
+  rootExceptions: RootExceptionEvidence[];
+  recentCommits: GitCommitSummary[];
+  runtimeMetrics: RuntimeMetricsEvidence;
+}

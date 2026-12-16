@@ -8,6 +8,7 @@ import type {
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  ProjectDeepStatus,
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
@@ -16,6 +17,7 @@ import type {
   Severity,
   SimFaultDomain,
   SimulatorStatus,
+  SourceSnippetEvidence,
 } from '../types/opspilot';
 
 interface ApiResult<T> {
@@ -148,6 +150,15 @@ export const liveApi = {
     }),
   getProjectStatus: (id: number) =>
     requestJson<ProjectStatusSnapshot>(`/api/projects/${id}/status`),
+  getProjectDeepStatus: (id: number) =>
+    requestJson<ProjectDeepStatus>(`/api/projects/${id}/deep-status`),
+  readProjectSourceSnippet: (id: number, relativePath: string, line?: number | null) => {
+    const qs = new URLSearchParams({ path: relativePath });
+    if (line && line > 0) {
+      qs.set('line', String(line));
+    }
+    return requestJson<SourceSnippetEvidence>(`/api/projects/${id}/source?${qs.toString()}`);
+  },
   probeFakeTicketNo: async (fakeNo: string) => {
     const resp = await fetch(`/api/tickets/${encodeURIComponent(fakeNo)}`);
     return resp.status;

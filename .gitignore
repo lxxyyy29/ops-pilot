@@ -35,5 +35,6 @@ application-secret.yml
 logs/
 *.log
 docker-data/
+.git-sandbox/
 .DS_Store
 Thumbs.db

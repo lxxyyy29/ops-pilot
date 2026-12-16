@@ -1,6 +1,12 @@
 package com.opspilot.controller;
 
 import com.opspilot.common.model.Result;
+import com.opspilot.common.spi.ProjectProbePort;
+import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
+import com.opspilot.common.spi.ProjectProbePort.GitCommitSummary;
+import com.opspilot.common.spi.ProjectProbePort.RootExceptionEvidence;
+import com.opspilot.common.spi.ProjectProbePort.RuntimeMetricsEvidence;
+import com.opspilot.common.spi.ProjectProbePort.SourceSnippetEvidence;
 import com.opspilot.project.ProjectAutoDiscoveryService;
 import com.opspilot.project.TargetProjectModels.DiscoverDraftResponse;
 import com.opspilot.project.TargetProjectModels.DiscoverRequest;
@@ -16,13 +22,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 通用接入项目档案管理、目录自动发现与依赖拓扑探活 REST 接口
+ * 通用接入项目档案管理、目录自动发现、依赖拓扑探活与深度只读下钻 REST 接口
  */
 @RestController
 @RequestMapping("/api/projects")
@@ -30,12 +38,15 @@ public class TargetProjectController {
 
     private final TargetProjectService targetProjectService;
     private final ProjectAutoDiscoveryService autoDiscoveryService;
+    private final ProjectProbePort projectProbePort;
 
     public TargetProjectController(
             TargetProjectService targetProjectService,
-            ProjectAutoDiscoveryService autoDiscoveryService) {
+            ProjectAutoDiscoveryService autoDiscoveryService,
+            ProjectProbePort projectProbePort) {
         this.targetProjectService = targetProjectService;
         this.autoDiscoveryService = autoDiscoveryService;
+        this.projectProbePort = projectProbePort;
     }
 
     @GetMapping
@@ -74,5 +85,37 @@ public class TargetProjectController {
     @GetMapping("/{id}/status")
     public Result<ProjectStatusSnapshot> status(@PathVariable Long id) {
         return Result.ok(targetProjectService.inspectProjectStatus(id));
+    }
+
+    /**
+     * 深度只读下钻视图：一次性返回拓扑归约 + Docker 容器退出码/OOM 状态 + 去噪后的多语言根异常 + 近期 Git 提交 + 运行态指标
+     */
+    @GetMapping("/{id}/deep-status")
+    public Result<Map<String, Object>> deepStatus(@PathVariable Long id) {
+        ProjectStatusSnapshot topology = targetProjectService.inspectProjectStatus(id);
+        List<ContainerRuntimeInfo> containers = projectProbePort.inspectProjectContainers(id, 15);
+        List<RootExceptionEvidence> rootExceptions = projectProbePort.extractProjectRootExceptions(id, 8);
+        List<GitCommitSummary> recentCommits = projectProbePort.inspectProjectRecentGitChanges(id, 5);
+        RuntimeMetricsEvidence metrics = projectProbePort.probeProjectRuntimeMetrics(id);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("topology", topology);
+        payload.put("containers", containers);
+        payload.put("rootExceptions", rootExceptions);
+        payload.put("recentCommits", recentCommits);
+        payload.put("runtimeMetrics", metrics);
+        return Result.ok(payload);
+    }
+
+    /**
+     * 按需只读查看脱敏后的源码/配置最小窗口（目标行前后 25 行）
+     */
+    @GetMapping("/{id}/source")
+    public Result<SourceSnippetEvidence> readSourceSnippet(
+            @PathVariable Long id,
+            @RequestParam("path") String relativePath,
+            @RequestParam(value = "line", required = false) Integer focusLine,
+            @RequestParam(value = "radius", defaultValue = "25") int radiusLines) {
+        return Result.ok(projectProbePort.readProjectSourceOrConfig(id, relativePath, focusLine, radiusLines));
     }
 }

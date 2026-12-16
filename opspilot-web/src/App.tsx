@@ -28,12 +28,14 @@ import type {
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  ProjectDeepStatus,
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
   RagentDiagnosisResult,
   SimFaultDomain,
   SimulatorStatus,
+  SourceSnippetEvidence,
 } from './types/opspilot';
 
 type NavView = 'command' | 'chaos' | 'resilience' | 'projects';
@@ -307,6 +309,7 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectProfile[]>(DEMO_PROJECTS);
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(DEMO_PROJECTS[0].id);
   const [projectStatus, setProjectStatus] = useState<ProjectStatusSnapshot | null>(DEMO_PROJECT_STATUS);
+  const [projectDeepStatus, setProjectDeepStatus] = useState<ProjectDeepStatus | null>(null);
   const [ragentDiagnosis, setRagentDiagnosis] = useState<RagentDiagnosisResult | null>(null);
   const [replaying, setReplaying] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -1127,10 +1130,67 @@ export default function App() {
       setProjectBusy(true);
       try {
         if (mode === 'live') {
-          const snap = await liveApi.getProjectStatus(projectId);
-          setProjectStatus(snap);
+          const deep = await liveApi.getProjectDeepStatus(projectId);
+          setProjectDeepStatus(deep);
+          setProjectStatus(deep.topology);
         } else {
           setProjectStatus(DEMO_PROJECT_STATUS);
+          setProjectDeepStatus({
+            topology: DEMO_PROJECT_STATUS,
+            containers: [
+              {
+                containerName: 'ragent-postgres',
+                found: true,
+                status: 'exited',
+                running: false,
+                exitCode: 0,
+                oomKilled: false,
+                restartCount: 0,
+                startedAt: '',
+                finishedAt: '',
+                diagnosisTag: 'STOPPED_NORMALLY (ExitCode 0)',
+                tailLogs: ['LOG: database system is shut down'],
+              },
+              {
+                containerName: 'neo4j',
+                found: true,
+                status: 'exited',
+                running: false,
+                exitCode: 137,
+                oomKilled: true,
+                restartCount: 1,
+                startedAt: '',
+                finishedAt: '',
+                diagnosisTag: 'OOM_OR_SIGKILL (ExitCode 137)',
+                tailLogs: ['Killed by signal 9 (OOM)'],
+              },
+            ],
+            rootExceptions: [
+              {
+                sourceName: 'backend.log',
+                sourceType: 'LOCAL_FILE',
+                language: 'JAVA',
+                exceptionType: 'org.postgresql.util.PSQLException',
+                rootMessage: 'Connection to 127.0.0.1:5432 refused.',
+                businessClassOrFunc: 'com.nageoffer.ai.ragent.RagentApplication.main',
+                sourceFile: 'com/nageoffer/ai/ragent/RagentApplication.java',
+                lineNumber: 24,
+                keyFrames: ['com.nageoffer.ai.ragent.RagentApplication.main(RagentApplication.java:24)'],
+                rawExcerpt: 'Caused by: org.postgresql.util.PSQLException: Connection to 127.0.0.1:5432 refused.',
+              },
+            ],
+            recentCommits: [],
+            runtimeMetrics: {
+              configured: false,
+              actuatorHealthUrl: null,
+              actuatorReachable: false,
+              actuatorStatus: 'NOT_CONFIGURED',
+              actuatorSummary: '',
+              metricsUrl: null,
+              metricsReachable: false,
+              keyMetrics: {},
+            },
+          });
         }
       } catch (err) {
         showToast(`探测项目失败：${err instanceof Error ? err.message : String(err)}`);
@@ -1145,7 +1205,7 @@ export default function App() {
     if (mode !== 'live') {
       setProjects(DEMO_PROJECTS);
       setSelectedProjectId((prev) => prev ?? DEMO_PROJECTS[0].id);
-      setProjectStatus(DEMO_PROJECT_STATUS);
+      await refreshProjectStatus(DEMO_PROJECTS[0].id);
       return;
     }
     setProjectBusy(true);
@@ -1155,18 +1215,40 @@ export default function App() {
       if (list.length > 0) {
         const nextId = selectedProjectId && list.some((p) => p.id === selectedProjectId) ? selectedProjectId : list[0].id;
         setSelectedProjectId(nextId);
-        const snap = await liveApi.getProjectStatus(nextId);
-        setProjectStatus(snap);
+        const deep = await liveApi.getProjectDeepStatus(nextId);
+        setProjectDeepStatus(deep);
+        setProjectStatus(deep.topology);
       } else {
         setSelectedProjectId(null);
         setProjectStatus(null);
+        setProjectDeepStatus(null);
       }
     } catch (err) {
       showToast(`加载接入项目失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setProjectBusy(false);
     }
-  }, [mode, selectedProjectId, showToast]);
+  }, [mode, selectedProjectId, showToast, refreshProjectStatus]);
+
+  const handleReadProjectSource = async (
+    projectId: number,
+    relativePath: string,
+    line?: number | null,
+  ): Promise<SourceSnippetEvidence> => {
+    if (mode === 'live') {
+      return liveApi.readProjectSourceSnippet(projectId, relativePath, line);
+    }
+    return {
+      projectKey: 'ragent-local',
+      relativePath,
+      startLine: 1,
+      endLine: 30,
+      focusLine: line ?? 24,
+      totalLines: 30,
+      redacted: true,
+      content: '>>   24 | SpringApplication.run(RagentApplication.class, args);\n     25 | // demo redacted password=***REDACTED***',
+    };
+  };
 
   const handleDiscoverProject = async (repoRoot: string): Promise<DiscoverDraftResponse> => {
     if (mode === 'live') {
@@ -1193,8 +1275,9 @@ export default function App() {
       const list = await liveApi.listProjects();
       setProjects(list);
       setSelectedProjectId(saved.id);
-      const snap = await liveApi.getProjectStatus(saved.id);
-      setProjectStatus(snap);
+      const deep = await liveApi.getProjectDeepStatus(saved.id);
+      setProjectDeepStatus(deep);
+      setProjectStatus(deep.topology);
       showToast(editingId ? `已更新项目档案：${saved.displayName}` : `已成功接入新项目：${saved.displayName}`);
       return;
     }
@@ -1532,6 +1615,7 @@ export default function App() {
             projects={projects}
             selectedProjectId={selectedProjectId}
             statusSnapshot={projectStatus}
+            deepStatus={projectDeepStatus}
             busy={projectBusy}
             ragentDiagnosis={ragentDiagnosis}
             onSelectProject={(id) => {
@@ -1542,6 +1626,7 @@ export default function App() {
             onDiscover={handleDiscoverProject}
             onSaveProject={handleSaveProject}
             onDeleteProject={handleDeleteProject}
+            onReadSourceSnippet={handleReadProjectSource}
             onDiagnoseRagentLegacy={handleDiagnoseRagent}
             onOpenTicket={(tid) => {
               setSelectedTicketId(tid);

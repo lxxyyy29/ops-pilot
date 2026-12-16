@@ -1,9 +1,13 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Box,
+  Bug,
   CheckCircle2,
+  Code2,
   FolderSearch,
   GitBranch,
+  GitCommitHorizontal,
   Globe,
   Link2,
   Pencil,
@@ -16,15 +20,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
+  ContainerRuntimeInfo,
   DiscoverDraftResponse,
   LogSourceConfig,
+  ProjectDeepStatus,
   ProjectProfile,
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
   RagentDiagnosisResult,
   RemediationWebhookConfig,
+  SourceSnippetEvidence,
   TopologyNode,
 } from '../types/opspilot';
 
@@ -33,6 +40,7 @@ interface ProjectAccessViewProps {
   projects: ProjectProfile[];
   selectedProjectId: number | null;
   statusSnapshot: ProjectStatusSnapshot | null;
+  deepStatus: ProjectDeepStatus | null;
   busy: boolean;
   ragentDiagnosis: RagentDiagnosisResult | null;
   onSelectProject: (id: number) => void;
@@ -40,6 +48,7 @@ interface ProjectAccessViewProps {
   onDiscover: (repoRoot: string) => Promise<DiscoverDraftResponse>;
   onSaveProject: (editingId: number | null, payload: ProjectUpsertRequest) => Promise<void>;
   onDeleteProject: (id: number) => Promise<void>;
+  onReadSourceSnippet: (projectId: number, relativePath: string, line?: number | null) => Promise<SourceSnippetEvidence>;
   onDiagnoseRagentLegacy?: () => void;
   onOpenTicket: (ticketId: number) => void;
 }
@@ -90,6 +99,7 @@ export function ProjectAccessView({
   projects,
   selectedProjectId,
   statusSnapshot,
+  deepStatus,
   busy,
   ragentDiagnosis,
   onSelectProject,
@@ -97,6 +107,7 @@ export function ProjectAccessView({
   onDiscover,
   onSaveProject,
   onDeleteProject,
+  onReadSourceSnippet,
   onDiagnoseRagentLegacy,
   onOpenTicket,
 }: ProjectAccessViewProps) {
@@ -111,8 +122,38 @@ export function ProjectAccessView({
   const [discoveredFiles, setDiscoveredFiles] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [activeSnippet, setActiveSnippet] = useState<SourceSnippetEvidence | null>(null);
+  const [snippetLoadingKey, setSnippetLoadingKey] = useState<string | null>(null);
+  const [snippetError, setSnippetError] = useState<string | null>(null);
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
+
+  const containerMap = useMemo(() => {
+    const map = new Map<string, ContainerRuntimeInfo>();
+    for (const c of deepStatus?.containers ?? []) {
+      map.set(c.containerName, c);
+    }
+    return map;
+  }, [deepStatus]);
+
+  useEffect(() => {
+    setActiveSnippet(null);
+    setSnippetError(null);
+  }, [selectedProjectId]);
+
+  const handleLoadSnippet = async (key: string, relativePath: string, line?: number | null) => {
+    if (!selectedProject) return;
+    setSnippetLoadingKey(key);
+    setSnippetError(null);
+    try {
+      const res = await onReadSourceSnippet(selectedProject.id, relativePath, line);
+      setActiveSnippet(res);
+    } catch (err) {
+      setSnippetError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSnippetLoadingKey(null);
+    }
+  };
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -520,8 +561,40 @@ export function ProjectAccessView({
                   </div>
 
                   {comp.containerName && (
-                    <div className="ticket-sub mono" style={{ fontSize: 11.5 }}>
-                      容器：{comp.containerName}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="ticket-sub mono" style={{ fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Box size={11} aria-hidden="true" /> 容器：{comp.containerName}
+                        </span>
+                        {(() => {
+                          const cInfo = containerMap.get(comp.containerName);
+                          if (!cInfo) return null;
+                          const cls = cInfo.running
+                            ? 'badge-ok'
+                            : cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0)
+                              ? 'badge-danger'
+                              : 'badge-warn';
+                          return (
+                            <span className={`badge ${cls}`} style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                              {cInfo.diagnosisTag}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                      {(() => {
+                        const cInfo = containerMap.get(comp.containerName);
+                        if (!cInfo || cInfo.tailLogs.length === 0) return null;
+                        return (
+                          <details className="disclosure" style={{ marginTop: 2 }}>
+                            <summary style={{ fontSize: 11 }}>容器退出前日志（{cInfo.tailLogs.length} 行）</summary>
+                            <div className="disclosure-body">
+                              <pre className="code-block" style={{ fontSize: 11, maxHeight: 140 }}>
+                                {cInfo.tailLogs.join('\n')}
+                              </pre>
+                            </div>
+                          </details>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -556,6 +629,128 @@ export function ProjectAccessView({
           </div>
         )}
       </section>
+
+      {/* 多语言根异常深度提取 & 脱敏源码上下文预览 */}
+      {deepStatus && (
+        <section className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Bug size={15} color="#f43f5e" aria-hidden="true" />
+              <strong style={{ fontSize: 14 }}>
+                多语言根异常深度提取（{deepStatus.rootExceptions.length} 条去噪根因块）
+              </strong>
+            </div>
+            <span className="ticket-sub">支持 Java / Python / Node / Go · 已自动过滤构建噪音并完成密钥脱敏</span>
+          </div>
+
+          {deepStatus.rootExceptions.length === 0 ? (
+            <div className="ticket-sub">当前已配置日志源中未检测到结构化异常栈或报错块。</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {deepStatus.rootExceptions.map((ex, idx) => {
+                const key = `${ex.sourceName}-${ex.exceptionType}-${idx}`;
+                return (
+                  <article
+                    key={key}
+                    style={{
+                      border: '1px solid var(--border-default)',
+                      borderLeft: '3px solid #f43f5e',
+                      borderRadius: 10,
+                      padding: 12,
+                      background: 'rgba(9, 13, 20, 0.55)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <span className="badge badge-info">{ex.language}</span>
+                        <span className="badge badge-neutral">{ex.sourceName} ({ex.sourceType})</span>
+                        <strong className="mono" style={{ fontSize: 12.5, color: '#fda4af' }}>
+                          {ex.exceptionType}
+                        </strong>
+                      </div>
+                      {ex.sourceFile && (
+                        <button
+                          type="button"
+                          className="btn btn-cyan btn-sm"
+                          disabled={snippetLoadingKey === key}
+                          onClick={() => handleLoadSnippet(key, ex.sourceFile!, ex.lineNumber)}
+                        >
+                          <Code2 size={12} aria-hidden="true" />
+                          {snippetLoadingKey === key ? '读取中...' : '查看脱敏源码 (±25 行)'}
+                        </button>
+                      )}
+                    </div>
+
+                    {ex.rootMessage && (
+                      <div style={{ fontSize: 12.5, color: '#e2e8f0' }}>{ex.rootMessage}</div>
+                    )}
+
+                    {ex.sourceFile && (
+                      <div className="ticket-sub mono" style={{ fontSize: 11.5, color: '#67e8f9' }}>
+                        业务定位：{ex.sourceFile}
+                        {ex.lineNumber ? `:${ex.lineNumber}` : ''}
+                        {ex.businessClassOrFunc ? ` （${ex.businessClassOrFunc}）` : ''}
+                      </div>
+                    )}
+
+                    {ex.keyFrames.length > 0 && (
+                      <details className="disclosure">
+                        <summary style={{ fontSize: 11.5 }}>展开关键业务堆栈帧（{ex.keyFrames.length} 帧）</summary>
+                        <div className="disclosure-body">
+                          <pre className="code-block" style={{ fontSize: 11 }}>
+                            {ex.keyFrames.join('\n')}
+                          </pre>
+                        </div>
+                      </details>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {snippetError && (
+            <div style={{ fontSize: 12.5, color: '#fda4af' }}>读取源码失败：{snippetError}</div>
+          )}
+
+          {activeSnippet && (
+            <div style={{ border: '1px solid rgba(34, 211, 238, 0.45)', borderRadius: 10, padding: 12, background: 'var(--bg-code)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                <span className="mono" style={{ fontSize: 12, color: '#22d3ee' }}>
+                  只读源码窗口：{activeSnippet.relativePath}（L{activeSnippet.startLine}–L{activeSnippet.endLine} / 共 {activeSnippet.totalLines} 行）
+                </span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {activeSnippet.redacted && <span className="badge badge-warn">已自动脱敏密钥</span>}
+                  <button type="button" className="btn btn-sm" onClick={() => setActiveSnippet(null)}>
+                    收起
+                  </button>
+                </div>
+              </div>
+              <pre className="code-block" style={{ maxHeight: 320 }}>{activeSnippet.content}</pre>
+            </div>
+          )}
+
+          {deepStatus.recentCommits.length > 0 && (
+            <details className="disclosure">
+              <summary>
+                <GitCommitHorizontal size={13} aria-hidden="true" />
+                近期 Git 提交变更（{deepStatus.recentCommits.length} 条 · 排查最近回归）
+              </summary>
+              <div className="disclosure-body" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {deepStatus.recentCommits.map((c) => (
+                  <div key={c.commitHash} className="code-block" style={{ padding: '7px 10px' }}>
+                    <span style={{ color: '#22d3ee' }}>{c.commitHash}</span> · {c.date} · {c.author} — {c.subject}
+                    {c.changedFiles.length > 0 ? `\n  变更文件: ${c.changedFiles.join(', ')}` : ''}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </section>
+      )}
 
       {/* 原生 <dialog> 新建/编辑项目档案弹窗 */}
       <dialog
