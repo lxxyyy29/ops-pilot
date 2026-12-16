@@ -10,6 +10,7 @@ import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.enums.Severity;
 import com.opspilot.common.enums.TicketEventType;
 import com.opspilot.common.enums.TicketStatus;
+import com.opspilot.common.exception.BizException;
 import com.opspilot.common.spi.TicketEventPublisher;
 import com.opspilot.rag.ingest.SopIngestService;
 import com.opspilot.rag.ingest.SopIngestService.IngestResult;
@@ -29,6 +30,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -217,7 +222,7 @@ public class RagentMonitorService {
             return List.of();
         }
         List<IngestResult> results = new ArrayList<>();
-        results.add(sopIngestService.ingestMarkdown(
+        ingestIdempotent(results,
                 "SOP-RAGENT-01: Ragent 主服务 :9090 不可达与 Spring Boot 4 启动报错排查",
                 FaultDomain.APP,
                 """
@@ -229,9 +234,8 @@ public class RagentMonitorService {
                 1. 检查 backend.log 尾部异常栈，确认是否因旧 spring.factories 冲突或依赖容器（PG 5432 / Redis 6379）未就绪导致启动失败。
                 2. 确认 MCP 服务 (:9099) 连通状态，若仅缺鉴权 token（[auth] not-login）说明主服务本身已存活。
                 3. 依次拉起基础容器后重新启动 bootstrap 模块并复查 9090 端口。
-                """
-        ));
-        results.add(sopIngestService.ingestMarkdown(
+                """);
+        ingestIdempotent(results,
                 "SOP-RAGENT-02: LightRAG (:9621) 与 Neo4j (:7474) 图谱离线及抽取卡死排查",
                 FaultDomain.DB,
                 """
@@ -243,9 +247,8 @@ public class RagentMonitorService {
                 1. 执行 docker start neo4j lightrag，等待 7474 与 9621/health 返回 200。
                 2. 核对 LightRAG 配置的向量维度与 Ragent embedding-model 一致。
                 3. 排查抽取模型是否开启思考标签导致 JSON 解析超时，必要时关闭思考模式或切换快速模型。
-                """
-        ));
-        results.add(sopIngestService.ingestMarkdown(
+                """);
+        ingestIdempotent(results,
                 "SOP-RAGENT-03: RocketMQ (:9876) brokerIP1 断连与文档异步切片积压排查",
                 FaultDomain.MQ,
                 """
@@ -257,9 +260,8 @@ public class RagentMonitorService {
                 1. 检查 9876 NameSrv 与 10911 Broker 端口监听状态，注意避免与 OpsPilot RocketMQ 端口冲突（可共享 9876）。
                 2. 核对 broker.conf 中 brokerIP1 是否正确绑定宿主机可达地址（127.0.0.1）。
                 3. 若新建消费组跳过历史消息，重置文档分片任务状态后重发验证。
-                """
-        ));
-        results.add(sopIngestService.ingestMarkdown(
+                """);
+        ingestIdempotent(results,
                 "SOP-RAGENT-04: Ragent PostgreSQL (:5432) / Redis (:6379) / RustFS (:9000) 依赖离线排查",
                 FaultDomain.DB,
                 """
@@ -271,9 +273,20 @@ public class RagentMonitorService {
                 1. 执行 docker start ragent-postgres ragent-rustfs 拉起持久化与对象存储容器。
                 2. 确认本地 6379 端口由 ragent-redis 或本机 Redis 提供服务，并核对密码配置（123456）。
                 3. 所有基础容器恢复后点击「重新巡检」确认状态切绿。
-                """
-        ));
+                """);
         return results;
+    }
+
+    private void ingestIdempotent(List<IngestResult> results, String title, FaultDomain domain, String markdown) {
+        try {
+            results.add(sopIngestService.ingestMarkdown(title, domain, markdown));
+        } catch (BizException ex) {
+            if (ex.getMessage() != null && ex.getMessage().contains("已入库")) {
+                log.debug("Ragent SOP 已在知识库中，幂等跳过: {}", title);
+            } else {
+                throw ex;
+            }
+        }
     }
 
     public RagentDiagnosisResult diagnoseNow() {
@@ -495,11 +508,18 @@ public class RagentMonitorService {
             return List.of();
         }
         try {
-            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-            int start = Math.max(0, lines.size() - 250);
+            byte[] allBytes = Files.readAllBytes(file);
+            // 仅截取尾部 128KB，既避免超大日志文件 OOM，又保证覆盖最新异常栈
+            int sliceLen = Math.min(allBytes.length, 131072);
+            byte[] tailBytes = new byte[sliceLen];
+            System.arraycopy(allBytes, allBytes.length - sliceLen, tailBytes, 0, sliceLen);
+
+            String content = decodeLogText(tailBytes);
+            String[] lines = content.split("\\R");
+            int start = Math.max(0, lines.length - 300);
             List<LogIssue> found = new ArrayList<>();
-            for (int i = lines.size() - 1; i >= start && found.size() < maxIssues; i--) {
-                String line = lines.get(i).trim();
+            for (int i = lines.length - 1; i >= start && found.size() < maxIssues; i--) {
+                String line = lines[i].trim();
                 if (line.isEmpty()) {
                     continue;
                 }
@@ -519,6 +539,28 @@ public class RagentMonitorService {
             return found;
         } catch (IOException ex) {
             return List.of(new LogIssue(sourceName, "WARN", "读取日志失败: " + ex.getMessage()));
+        }
+    }
+
+    /**
+     * 兼容 Windows PowerShell / Maven 输出的 UTF-16LE、UTF-8 与 GB18030 日志编码，避免 MalformedInputException
+     */
+    private String decodeLogText(byte[] bytes) {
+        if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
+        }
+        if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16BE);
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException ignored) {
+            Charset gb = Charset.isSupported("GB18030") ? Charset.forName("GB18030") : Charset.defaultCharset();
+            return new String(bytes, gb);
         }
     }
 
