@@ -52,6 +52,8 @@ const TOOL_DESC: Record<string, string> = {
   toggleDegradeSwitch: '开启接口降级开关快速止血',
   deleteOrExpireKey: '异步清理靶场大 Key',
   resumeMqConsumer: '恢复 RocketMQ 消费组并追平积压',
+  probeRagentTopology: '并发探测本地 Ragent 全链路 9 个组件端口',
+  tailRagentBackendLogs: '扫描本地 Ragent backend.log 与 mcp-server.log 异常日志',
 };
 
 function parseJsonSafe(raw: string): Record<string, unknown> {

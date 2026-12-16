@@ -51,6 +51,21 @@ opspilot:
       max-pool-size: 5
     probe:
       max-pool-size: 3
+  targets:
+    ragent:
+      root-dir: ${OPSPILOT_RAGENT_DIR:C:\workspace\ragent-main}
+      backend-url: http://127.0.0.1:9090/api/ragent/
+      lightrag-url: http://127.0.0.1:9621/health
+      neo4j-url: http://127.0.0.1:7474
+      rustfs-url: http://127.0.0.1:9000
+      ollama-url: http://127.0.0.1:11434/api/tags
+      mcp-url: http://127.0.0.1:9099
+      pg-host: 127.0.0.1
+      pg-port: 5432
+      redis-host: 127.0.0.1
+      redis-port: 6379
+      rmq-host: 127.0.0.1
+      rmq-port: 9876
 
 logging:
   pattern:

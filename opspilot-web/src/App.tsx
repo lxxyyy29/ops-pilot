@@ -3,6 +3,7 @@ import {
   Database,
   Flame,
   Layers,
+  Link2,
   Radar,
   RotateCcw,
   Shield,
@@ -14,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkBackendHealth, liveApi } from './api/opspilotApi';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
+import { RagentMonitorView } from './components/RagentMonitorView';
 import { ResilienceView } from './components/ResilienceView';
 import { TicketQueuePanel } from './components/TicketQueuePanel';
 import { TopBar } from './components/TopBar';
@@ -25,11 +27,13 @@ import type {
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  RagentDiagnosisResult,
+  RagentStatusSnapshot,
   SimFaultDomain,
   SimulatorStatus,
 } from './types/opspilot';
 
-type NavView = 'command' | 'chaos' | 'resilience';
+type NavView = 'command' | 'chaos' | 'resilience' | 'ragent';
 
 export default function App() {
   const initialDemo = useRef(createInitialDemoSnapshot()).current;
@@ -53,6 +57,9 @@ export default function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [hitlBusy, setHitlBusy] = useState(false);
   const [govBusy, setGovBusy] = useState(false);
+  const [ragentBusy, setRagentBusy] = useState(false);
+  const [ragentSnapshot, setRagentSnapshot] = useState<RagentStatusSnapshot | null>(null);
+  const [ragentDiagnosis, setRagentDiagnosis] = useState<RagentDiagnosisResult | null>(null);
   const [replaying, setReplaying] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [lastScanSummary, setLastScanSummary] = useState<string | null>(null);
@@ -831,6 +838,53 @@ export default function App() {
     showToast('已触发熔断（OPEN）！现在回到「排障演练台」发起排障，会看到系统自动切到本地规则降级');
   };
 
+  const refreshRagentStatus = useCallback(async () => {
+    setRagentBusy(true);
+    try {
+      const snap = await liveApi.getRagentStatus();
+      setRagentSnapshot(snap);
+    } catch (err) {
+      showToast(`探测 Ragent 失败（请确认后端 :8080 已启动）：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRagentBusy(false);
+    }
+  }, [showToast]);
+
+  const handleSeedRagentSops = async () => {
+    setRagentBusy(true);
+    try {
+      const res = await liveApi.seedRagentSops();
+      showToast(`已将 ${res.length} 篇 Ragent 专属排查手册同步至 PG16 知识库`);
+    } catch (err) {
+      showToast(`导入手册失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRagentBusy(false);
+    }
+  };
+
+  const handleDiagnoseRagent = async () => {
+    setRagentBusy(true);
+    try {
+      const res = await liveApi.diagnoseRagent();
+      setRagentDiagnosis(res);
+      setRagentSnapshot(res.snapshot);
+      if (mode === 'live') {
+        await refreshLiveData();
+      }
+      showToast(`Ragent 实机巡检完成！已生成诊断工单 ${res.ticketNo}`);
+    } catch (err) {
+      showToast(`巡检失败（请先切到直连后端模式）：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRagentBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeView === 'ragent' && mode === 'live' && !ragentSnapshot) {
+      refreshRagentStatus();
+    }
+  }, [activeView, mode, ragentSnapshot, refreshRagentStatus]);
+
   const handleRunBloomScan = async () => {
     setScanning(true);
     try {
@@ -928,6 +982,25 @@ export default function App() {
               )}
             </div>
             <span className="nav-item-desc">测试熔断降级、限流与防穿透</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'ragent' ? 'active' : ''}`}
+            aria-current={activeView === 'ragent' ? 'page' : undefined}
+            onClick={() => setActiveView('ragent')}
+          >
+            <div className="nav-item-top">
+              <span className="nav-item-label">
+                <Link2 size={16} aria-hidden="true" /> 接入项目：Ragent
+              </span>
+              {ragentSnapshot && (
+                <span className={`badge ${ragentSnapshot.overallStatus === 'HEALTHY' ? 'badge-ok' : 'badge-warn'}`}>
+                  {ragentSnapshot.upCount}/{ragentSnapshot.totalCount}
+                </span>
+              )}
+            </div>
+            <span className="nav-item-desc">真实监控本地 Ragent 服务与日志</span>
           </button>
         </nav>
 
@@ -1078,6 +1151,22 @@ export default function App() {
             onRefreshGovernance={handleRefreshGovernance}
             onResetCircuit={handleResetCircuit}
             onSimulateCircuitTrip={handleSimulateCircuitTrip}
+          />
+        )}
+
+        {activeView === 'ragent' && (
+          <RagentMonitorView
+            mode={mode}
+            snapshot={ragentSnapshot}
+            diagnosis={ragentDiagnosis}
+            busy={ragentBusy}
+            onRefresh={refreshRagentStatus}
+            onSeedSops={handleSeedRagentSops}
+            onDiagnose={handleDiagnoseRagent}
+            onOpenTicket={(tid) => {
+              setSelectedTicketId(tid);
+              setActiveView('command');
+            }}
           />
         )}
       </main>

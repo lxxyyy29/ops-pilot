@@ -7,6 +7,8 @@ import type {
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  RagentDiagnosisResult,
+  RagentStatusSnapshot,
   Severity,
   SimFaultDomain,
   SimulatorStatus,
@@ -117,6 +119,9 @@ export const liveApi = {
   getGovernanceStatus: () => requestJson<GovernanceStatus>('/api/governance/status'),
   resetCircuitBreaker: () =>
     requestJson<CircuitBreakerSnapshot>('/api/governance/circuit/reset', { method: 'POST' }),
+  getRagentStatus: () => requestJson<RagentStatusSnapshot>('/api/targets/ragent/status'),
+  seedRagentSops: () => requestJson<Array<Record<string, unknown>>>('/api/targets/ragent/sops/seed', { method: 'POST' }),
+  diagnoseRagent: () => requestJson<RagentDiagnosisResult>('/api/targets/ragent/diagnose', { method: 'POST' }),
   probeFakeTicketNo: async (fakeNo: string) => {
     const resp = await fetch(`/api/tickets/${encodeURIComponent(fakeNo)}`);
     return resp.status;
