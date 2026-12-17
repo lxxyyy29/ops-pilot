@@ -1,0 +1,5 @@
+# Tauri desktop dependencies & build artifacts
+node_modules/
+src-tauri/gen/
+src-tauri/target/
+dist/

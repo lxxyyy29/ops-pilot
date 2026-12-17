@@ -1,0 +1,63 @@
+name: Release Desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            opspilot-web/package-lock.json
+            opspilot-desktop/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: opspilot-web
+        run: npm ci --no-audit --no-fund
+
+      - name: Install desktop CLI dependencies
+        working-directory: opspilot-desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: opspilot-desktop/src-tauri
+
+      - name: Build and publish Tauri app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: opspilot-desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "OpsPilot ${{ github.ref_name }}"
+          releaseBody: |
+            ## OpsPilot ${{ github.ref_name }} 桌面端（Windows）
+
+            下载并运行 `OpsPilot_*_x64-setup.exe`（NSIS 安装包）或 `.msi` 即可安装。
+
+            - 首次打开可在「演示模式」直接体验完整排障流，无需启动后端。
+            - 直连后端：点击右上角「登录」或「后端连接设置」，填入 `http://127.0.0.1:8080` 或云端 HTTPS 地址；默认账号见仓库 `.env.example`，部署前请务必修改。
+            - 后端与中间件可用 Docker 一键启动：`docker compose up -d --build`。
+
+            系统要求：Windows 10/11 x64；WebView2（Windows 11 自带，Windows 10 安装时自动处理）。
+          releaseDraft: false
+          prerelease: false
