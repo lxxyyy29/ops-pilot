@@ -1,6 +1,6 @@
 # OpsPilot 验证报告（2026-12-17，本机实测）
 
-本报告只记录本次在真实仓库 `C:\workspace\ops-pilot` 上实际执行过的验证命令与结果；未能实跑的项目单独列出原因，不再使用“静态括号计数式”离线校验充数。
+本报告只记录本次在本地真实仓库上实际执行过的验证命令与结果；未能实跑的项目单独列出原因，不再使用“静态括号计数式”离线校验充数。
 
 ## 一、本机环境
 
@@ -18,7 +18,7 @@
 | 前端依赖安装 | `cd opspilot-web; npm install --no-audit --no-fund` | 成功（新增 280 包，`package-lock.json` 已更新，支持 `npm ci`） |
 | 前端生产构建 | `npm run build` | **成功**：主包 `index` 183.84 kB (gzip 56.06)，`vendor-antd` 787.27 kB (gzip 245.66)，`vendor-react` 143.42 kB，`vendor-misc` 38.59 kB，`vendor-icons` 20.69 kB；PWA generateSW 预缓存 23 项 1468 KiB，生成 `dist/sw.js` |
 | 配置文件语法 | SnakeYAML 解析 `docker-compose.yml`、`application*.yml`；`ConvertFrom-Json` 校验 `tauri.conf.json`、`capabilities/default.json`、两份 `package.json` | 全部通过 |
-| 个人路径/隐私扫描 | 全仓库（排除 `node_modules/target/dist/.git`）检索 `<user>`、`<workspace>`、`<docs>`、`C:\Users\` | **0 命中** |
+| 个人路径/隐私扫描 | 全仓库（排除 `node_modules/target/dist/.git`）检索本机用户名、个人目录名、`C:\Users\` 等特征串 | **0 命中** |
 
 ### 关键单测覆盖点
 
