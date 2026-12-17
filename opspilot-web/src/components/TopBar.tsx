@@ -1,73 +1,200 @@
-import { Activity, Radio, RefreshCw } from 'lucide-react';
+import { Activity, LogIn, LogOut, RefreshCw, Settings, UserCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { AuthUser } from '../api/opspilotApi';
 
 interface TopBarProps {
   activeView: 'command' | 'chaos' | 'resilience' | 'projects';
   mode: 'live' | 'demo';
   backendOnline: boolean;
+  refreshing?: boolean;
+  motionOn: boolean;
+  authUser?: AuthUser | null;
+  onOpenLogin?: () => void;
+  onLogout?: () => void;
+  onOpenSettings?: () => void;
+  onToggleMotion: () => void;
   onChangeMode: (mode: 'live' | 'demo') => void;
   onRefresh: () => void;
 }
 
-const VIEW_LABELS = {
-  command: {
-    title: '智能排障台',
-    sub: '出故障后，看 AI 一步步找出真正原因（RCA 根因定位），重要修复先经你同意再执行（HITL 人工审批）',
-  },
-  chaos: {
-    title: '故障模拟实验室 (Chaos Lab)',
-    sub: '独立隔离靶场（四域故障沙箱）：放心制造 DB / APP / Redis / MQ 故障，绝不影响平台自身',
-  },
-  resilience: {
-    title: '系统安全防护 (高可用治理)',
-    sub: '三大防崩保护：AI 超时切备用方案（三态熔断降级）、高并发排队防卡死（老化防饥饿限流）、拦恶意乱查（布隆防穿透）',
-  },
-  projects: {
-    title: '我的项目监控 (通用项目接入)',
-    sub: '零侵入接入本机或云服务器项目：自动区分真正源头与被连累服务（依赖拓扑归约）并锁定报错代码行',
-  },
+const VIEW_BREADCRUMBS: Record<TopBarProps['activeView'], string> = {
+  command: '智能排障台',
+  chaos: '故障模拟实验室',
+  resilience: '系统安全防护',
+  projects: '我的项目监控',
 };
 
-export function TopBar({ activeView, mode, backendOnline, onChangeMode, onRefresh }: TopBarProps) {
-  const heading = VIEW_LABELS[activeView];
+function formatClock(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function TopBar({
+  activeView,
+  mode,
+  backendOnline,
+  refreshing = false,
+  motionOn,
+  authUser = null,
+  onOpenLogin,
+  onLogout,
+  onOpenSettings,
+  onToggleMotion,
+  onChangeMode,
+  onRefresh,
+}: TopBarProps) {
+  const [clockText, setClockText] = useState(() => formatClock(new Date()));
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setClockText(formatClock(new Date()));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   return (
-    <header className="topbar">
-      <div className="topbar-left">
-        <h1 className="topbar-title">{heading.title}</h1>
-        <span className="topbar-subtitle">{heading.sub}</span>
+    <header className="ops-topbar">
+      {/* Desktop breadcrumb */}
+      <nav className="ops-breadcrumb" aria-label="当前位置">
+        <span className="text-ink-3 uppercase">OPSPILOT</span>
+        <span className="text-ink-4" aria-hidden="true">/</span>
+        <span className="text-ink-1 font-medium truncate">{VIEW_BREADCRUMBS[activeView]}</span>
+      </nav>
+
+      {/* Mobile/Tablet (<=1024px) compact wordmark */}
+      <div className="ops-topbar-mobile-brand">
+        <span className="ops-brand-mark !w-7 !h-7 !rounded-[8px]" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.45" />
+            <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+            <path d="M8 2V4.5M14 8H11.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </svg>
+        </span>
+        <span className="ops-display text-[15px] font-semibold tracking-[0.05em] text-ink-1">
+          OPSPILOT
+        </span>
       </div>
 
-      <div className="topbar-right">
-        <div className="mode-toggle" role="group" aria-label="运行模式切换">
+      {/* Right telemetry controls: mode status lamp + auth chip + square ghost refresh + local clock */}
+      <div className="ops-topbar-actions flex items-center gap-2.5 shrink-0">
+        <div className="ops-mode-capsule" role="group" aria-label="运行模式切换">
           <button
             type="button"
-            className={`mode-btn ${mode === 'demo' ? 'active-demo' : ''}`}
+            className={`ops-mode-opt ${mode === 'demo' ? 'active-demo' : ''}`}
             aria-pressed={mode === 'demo'}
             onClick={() => onChangeMode('demo')}
           >
-            <Activity size={13} aria-hidden="true" /> 演示模式
+            <span className="ops-lamp-hollow" aria-hidden="true" />
+            <span>演示模式</span>
           </button>
           <button
             type="button"
-            className={`mode-btn ${mode === 'live' ? 'active-live' : ''}`}
+            className={`ops-mode-opt ${mode === 'live' ? 'active-live' : ''}`}
             aria-pressed={mode === 'live'}
             onClick={() => onChangeMode('live')}
             title={backendOnline ? '本地后端 :8080 已连通' : '启动 Spring Boot :8080 后可切到实时直连'}
           >
-            <Radio size={13} aria-hidden="true" /> 直连后端
-            <span className={`dot ${backendOnline ? 'dot-green' : 'dot-amber'}`} aria-hidden="true" />
+            <span
+              className={`ops-lamp-live ${backendOnline || mode === 'live' ? '' : 'offline'}`}
+              aria-hidden="true"
+            />
+            <span>直连后端</span>
           </button>
         </div>
 
+        {/* Auth status pill */}
+        {authUser ? (
+          <div
+            className="hidden sm:flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[12px] text-ink-2"
+            title={`已认证身份：${authUser.username}（${authUser.role}）`}
+          >
+            <UserCheck size={12} className="text-volt shrink-0" aria-hidden="true" />
+            <span className="max-w-[96px] truncate">{authUser.username}</span>
+            <span className="text-ink-4">·</span>
+            <span className="text-ink-3 text-[11px]">{authUser.role}</span>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="ml-1 text-ink-3 hover:text-ink-1 transition-colors"
+                aria-label="退出登录"
+                title="退出登录"
+              >
+                <LogOut size={12} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ) : (
+          onOpenLogin && (
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="hidden sm:flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[12px] text-ink-2 hover:text-ink-1 hover:border-white/20 transition-colors"
+              title="登录直连后端"
+            >
+              <LogIn size={12} aria-hidden="true" />
+              <span>登录</span>
+            </button>
+          )
+        )}
+
         <button
           type="button"
-          className="btn btn-sm"
+          className={`ops-motion-toggle ${motionOn ? 'is-on' : ''}`}
+          aria-pressed={motionOn}
+          onClick={onToggleMotion}
+          title={
+            motionOn
+              ? '界面动效已开启（点击关闭）· 系统「减少动态效果」开启时也可在此单独控制'
+              : '界面动效已关闭（点击开启）'
+          }
+        >
+          <Activity size={12} aria-hidden="true" />
+          <span className="ops-motion-toggle-label">动效</span>
+          <span className="ops-motion-dot" aria-hidden="true" />
+        </button>
+
+        <span
+          className={`ops-eq ${mode === 'live' ? 'is-live' : 'is-idle'}`}
+          aria-hidden="true"
+          title="遥测信号"
+        >
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+
+        {onOpenSettings && (
+          <button
+            type="button"
+            className="ops-icon-btn"
+            onClick={onOpenSettings}
+            aria-label="后端连接设置"
+            title="后端连接设置（Base URL）"
+          >
+            <Settings size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="ops-icon-btn"
+          disabled={refreshing}
           onClick={onRefresh}
           aria-label="刷新页面数据"
           title="刷新数据"
         >
-          <RefreshCw size={13} aria-hidden="true" /> 刷新
+          <RefreshCw
+            size={14}
+            className={refreshing ? 'motion-safe:animate-spin text-volt' : ''}
+            aria-hidden="true"
+          />
         </button>
+
+        <time className="ops-clock" aria-label="本地实时时间">
+          {clockText}
+        </time>
       </div>
     </header>
   );

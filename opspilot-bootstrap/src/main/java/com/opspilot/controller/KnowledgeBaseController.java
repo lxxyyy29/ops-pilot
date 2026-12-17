@@ -9,6 +9,7 @@ import com.opspilot.rag.retrieval.HybridSearchService;
 import com.opspilot.rag.retrieval.HybridSearchService.SearchResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,6 +44,7 @@ public class KnowledgeBaseController {
     }
 
     @PostMapping("/docs")
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
     public Result<IngestResult> uploadDoc(@Valid @RequestBody UploadSopRequest request) {
         return Result.ok(ingestService.ingestMarkdown(
                 request.docTitle(),

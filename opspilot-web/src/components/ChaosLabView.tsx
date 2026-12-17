@@ -1,14 +1,7 @@
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Cpu,
-  Database,
-  HardDrive,
-  MailWarning,
-  Play,
-  RotateCcw,
-} from 'lucide-react';
+import { ArrowRight, RotateCcw } from 'lucide-react';
 import type { FaultDomain, SimFaultDomain, SimulatorStatus } from '../types/opspilot';
+import { AnimatedNumber } from './AnimatedNumber';
+import { PageHeader } from './PageHeader';
 
 interface ChaosLabViewProps {
   simStatus: SimulatorStatus;
@@ -47,200 +40,209 @@ export function ChaosLabView({
   const mqHot = mqPaused || mqLag > 0;
   const mqPct = mqHot ? Math.min(100, Math.max(30, Math.round((mqLag / 5000) * 100))) : 0;
 
+  const modules = [
+    {
+      index: '01',
+      domain: 'DB' as SimFaultDomain,
+      title: '数据库连接被占满',
+      subtitle: 'DB 慢 SQL / HikariCP',
+      desc: '向模拟业务库灌入 5 条长耗时慢 SQL，瞬间占满全部连接，模拟线上数据库连接耗尽与请求超时。',
+      hot: dbHot,
+      statusText: dbHot ? '故障注入中' : '运行正常',
+      readoutValue: simStatus.dbPool.activeConnections,
+      readoutMax: simStatus.dbPool.maxPoolSize,
+      unitLabel: '连接池占用',
+      pct: dbPct,
+      metaLeft: `活跃慢 SQL ${simStatus.activeSlowSqlCount} 条`,
+      metaRight: `等待线程 ${simStatus.dbPool.threadsAwaitingConnection}`,
+      triggerLabel: '制造慢 SQL 故障',
+      investigateLabel: '让 AI 排查 DB',
+    },
+    {
+      index: '02',
+      domain: 'APP' as SimFaultDomain,
+      title: '网站接口报错 + 请求堵车',
+      subtitle: 'APP 空指针 NPE / 线程池饱和',
+      desc: '模拟订单接口代码报错，同时把后台处理队列塞满（20/20），验证业务请求大面积拒绝时的定位能力。',
+      hot: appHot,
+      statusText: appHot ? '故障注入中' : '运行正常',
+      readoutValue: simStatus.appThreadPool.queueSize,
+      readoutMax: simStatus.appThreadPool.queueCapacity,
+      unitLabel: '线程池队列',
+      pct: appPct,
+      metaLeft: `累计拒绝 ${simStatus.appThreadPool.rejectedCount} 次`,
+      metaRight: `活跃线程 ${simStatus.appThreadPool.activeCount}/${simStatus.appThreadPool.maxPoolSize}`,
+      triggerLabel: '制造 APP 报错故障',
+      investigateLabel: '让 AI 排查 APP',
+    },
+    {
+      index: '03',
+      domain: 'REDIS' as SimFaultDomain,
+      title: '缓存写入超大数据导致变慢',
+      subtitle: 'Redis 大 Key / 慢查询',
+      desc: '向隔离测试缓存写入多个 512KB 超大 Key 拖慢响应，验证自动扫描定位与白名单安全清理。',
+      hot: redisHot,
+      statusText: redisHot ? `故障注入中 · ${Math.max(1, redisBigKeyCount)} 个` : '运行正常',
+      readoutValue: redisBigKeyCount,
+      readoutMax: undefined as number | undefined,
+      unitLabel: '大 Key',
+      pct: redisPct,
+      metaLeft: `扫描命中 ${redisBigKeyCount} 个`,
+      metaRight: '安全边界 sim:biz:*',
+      triggerLabel: '制造 Redis 大 Key',
+      investigateLabel: '让 AI 排查 Redis',
+    },
+    {
+      index: '04',
+      domain: 'MQ' as SimFaultDomain,
+      title: '消息队列暂停导致大量积压',
+      subtitle: 'RocketMQ 消费积压 / 死信 DLQ',
+      desc: '暂停模拟订单消费组并灌入 5000 条消息，模拟下游通知阻塞、消息积压与死信激增。',
+      hot: mqHot,
+      statusText: mqHot ? '故障注入中' : '运行正常',
+      readoutValue: mqLag,
+      readoutMax: undefined as number | undefined,
+      unitLabel: '积压条数',
+      pct: mqPct,
+      metaLeft: `死信样本 ${mqDlq} 条`,
+      metaRight: mqPaused ? '消费组已暂停' : '消费组正常',
+      triggerLabel: '制造 MQ 积压故障',
+      investigateLabel: '让 AI 排查 MQ',
+    },
+  ];
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <section className="card" style={{ padding: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 15 }}>安全模拟测试区（放心把目标弄崩，绝不影响平台和真实项目）</h2>
-            <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-              下面 4 个模块都是独立的模拟故障实验。点「制造故障」再点「让 AI 排查」，就能去智能排障台围观自动定位和修复。
-            </p>
-          </div>
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        eyebrow="02 / CHAOS SANDBOX"
+        title="故障模拟实验室"
+        lead="四域物理隔离靶场：放心制造 DB / APP / Redis / MQ 故障，绝不影响平台控制面与真实业务。"
+        action={
           <button
             type="button"
-            className="btn btn-emerald"
-            disabled={busyAction !== null}
+            className="ops-btn-ghost"
+            disabled={busyAction !== null && busyAction !== 'RECOVER'}
             onClick={() => onRecoverFault('ALL')}
           >
-            <RotateCcw size={14} aria-hidden="true" /> 一键全部恢复正常
+            <RotateCcw size={14} aria-hidden="true" />
+            <span>{busyAction === 'RECOVER' ? '恢复中...' : '一键全部恢复正常'}</span>
           </button>
-        </div>
+        }
+      />
+
+      {/* 四域故障仪表面板 2x2 栅格 */}
+      <section className="ops-stagger grid grid-cols-1 lg:grid-cols-2 gap-4" aria-label="四域故障靶场">
+        {modules.map((mod) => (
+          <article key={mod.domain} className={`ops-chaos-card ${mod.hot ? 'hot' : ''}`}>
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <span className="ops-outline-num" aria-hidden="true">
+                  {mod.index}
+                </span>
+                <div className="flex flex-col gap-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="m-0 ops-display text-[16px] font-semibold text-ink-1 leading-snug">
+                      {mod.title}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`ops-badge ${mod.hot ? 'ops-badge-danger' : 'ops-badge-ok'}`}>
+                      <span
+                        className={`ops-dot ${
+                          mod.hot ? 'ops-dot-flame ops-dot-pulse-flame' : 'ops-dot-mint'
+                        } !w-1.5 !h-1.5`}
+                        aria-hidden="true"
+                      />
+                      <span>{mod.statusText}</span>
+                    </span>
+                    <span className="ops-mono text-[11px] text-ink-4">{mod.subtitle}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-right shrink-0">
+                <div className={`ops-chaos-readout ${mod.hot ? 'text-flame' : 'text-ink-1'}`}>
+                  <AnimatedNumber value={mod.readoutValue} />
+                  {mod.readoutMax !== undefined && <>/{mod.readoutMax}</>}
+                </div>
+                <div className="ops-mono text-[11px] text-ink-3 mt-1">{mod.unitLabel}</div>
+              </div>
+            </div>
+
+            <p className="m-0 text-[13px] text-ink-3 leading-relaxed">{mod.desc}</p>
+
+            <div className="flex flex-col gap-2">
+              <div className="ops-gauge-track">
+                <div
+                  className={`ops-gauge-fill ${mod.hot ? 'is-hot' : ''}`}
+                  style={{
+                    inlineSize: `${mod.pct}%`,
+                    backgroundColor: mod.hot ? 'var(--accent-flame)' : 'var(--accent-volt)',
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 ops-mono text-[11px] text-ink-3">
+                <span>{mod.metaLeft}</span>
+                <span>{mod.metaRight}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-3 mt-auto border-t border-line-1 flex-wrap">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="ops-btn-flame !min-h-[32px]"
+                  disabled={busyAction !== null && busyAction !== mod.domain}
+                  onClick={() => onTriggerFault(mod.domain)}
+                >
+                  {busyAction === mod.domain ? '注入中...' : mod.triggerLabel}
+                </button>
+                <button
+                  type="button"
+                  className="ops-btn-text !min-h-[32px]"
+                  disabled={busyAction !== null}
+                  onClick={() => onRecoverFault(mod.domain)}
+                >
+                  恢复正常
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="ops-btn-volt-link !min-h-[32px]"
+                disabled={busyAction !== null}
+                onClick={() => onJumpToInvestigate(mod.domain)}
+              >
+                <span>{mod.investigateLabel}</span>
+                <ArrowRight size={14} className="ops-arrow-shift" aria-hidden="true" />
+              </button>
+            </div>
+          </article>
+        ))}
       </section>
 
-      <section className="grid-2">
-        {/* DB */}
-        <article className={`card ${dbHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="timeline-head">
-            <h3 className="panel-title">
-              <Database size={16} color="#f43f5e" aria-hidden="true" /> 1. 数据库连接被占满 (DB 慢 SQL / HikariCP)
-            </h3>
-            <span className={`badge ${dbHot ? 'badge-danger' : 'badge-ok'}`}>
-              {dbHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-              {dbHot ? '故障演练中' : '运行正常'}
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            向模拟业务库灌入 5 条长耗时慢 SQL，瞬间占满全部连接，模拟线上数据库连接耗尽、请求大面积超时。
-          </p>
-          <div className="meter-track">
-            <div className="meter-fill" style={{ width: `${dbPct}%`, background: dbHot ? '#f43f5e' : '#10b981' }} />
-          </div>
-          <div className="ticket-row ticket-sub">
-            <span>
-              连接池占用：<strong className="mono">{simStatus.dbPool.activeConnections}/{simStatus.dbPool.maxPoolSize}</strong>
-            </span>
-            <span>
-              活跃慢 SQL：<strong className="mono">{simStatus.activeSlowSqlCount} 条</strong>
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-            <button type="button" className="btn btn-danger btn-sm" disabled={busyAction !== null} onClick={() => onTriggerFault('DB')}>
-              制造慢 SQL 故障
-            </button>
-            <button type="button" className="btn btn-sm" disabled={busyAction !== null} onClick={() => onRecoverFault('DB')}>
-              恢复正常
-            </button>
-            <button type="button" className="btn btn-cyan btn-sm" disabled={busyAction !== null} onClick={() => onJumpToInvestigate('DB')}>
-              <Play size={12} aria-hidden="true" /> 让 AI 排查 DB
-            </button>
-          </div>
-        </article>
-
-        {/* APP */}
-        <article className={`card ${appHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="timeline-head">
-            <h3 className="panel-title">
-              <Cpu size={16} color="#f59e0b" aria-hidden="true" /> 2. 网站接口报错 + 请求堵车 (APP 空指针 NPE / 线程池饱和)
-            </h3>
-            <span className={`badge ${appHot ? 'badge-warn' : 'badge-ok'}`}>
-              {appHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-              {appHot ? '故障模拟中' : '运行正常'}
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            模拟订单接口代码报错，同时把后台处理队列塞满（20/20），让用户请求大量失败。
-          </p>
-          <div className="meter-track">
-            <div className="meter-fill" style={{ width: `${appPct}%`, background: appHot ? '#f59e0b' : '#10b981' }} />
-          </div>
-          <div className="ticket-row ticket-sub">
-            <span>
-              线程池队列：<strong className="mono">{simStatus.appThreadPool.queueSize}/{simStatus.appThreadPool.queueCapacity}</strong>
-            </span>
-            <span>
-              累计拒绝任务：<strong className="mono">{simStatus.appThreadPool.rejectedCount} 次</strong>
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-            <button type="button" className="btn btn-amber btn-sm" disabled={busyAction !== null} onClick={() => onTriggerFault('APP')}>
-              制造 APP 报错故障
-            </button>
-            <button type="button" className="btn btn-sm" disabled={busyAction !== null} onClick={() => onRecoverFault('APP')}>
-              恢复正常
-            </button>
-            <button type="button" className="btn btn-cyan btn-sm" disabled={busyAction !== null} onClick={() => onJumpToInvestigate('APP')}>
-              <Play size={12} aria-hidden="true" /> 让 AI 排查 APP
-            </button>
-          </div>
-        </article>
-
-        {/* REDIS */}
-        <article className={`card ${redisHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="timeline-head">
-            <h3 className="panel-title">
-              <HardDrive size={16} color="#a78bfa" aria-hidden="true" /> 3. 缓存塞入超大数据导致变慢 (Redis 大 Key / 慢查询)
-            </h3>
-            <span className={`badge ${redisHot ? 'badge-danger' : 'badge-ok'}`}>
-              {redisHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-              {redisHot ? `超大数据 ${Math.max(1, redisBigKeyCount)} 个` : '运行正常'}
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            往测试缓存里塞入多个超大文件数据，拖慢整个缓存响应速度，测试平台能否自动揪出来并安全清理。
-          </p>
-          <div className="meter-track">
-            <div className="meter-fill" style={{ width: `${redisPct}%`, background: redisHot ? '#a78bfa' : '#10b981' }} />
-          </div>
-          <div className="ticket-row ticket-sub">
-            <span>
-              当前扫描到大 Key：<strong className="mono">{redisBigKeyCount} 个</strong>
-            </span>
-            <span>安全边界：仅允许清理 sim:biz:*</span>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-            <button type="button" className="btn btn-danger btn-sm" disabled={busyAction !== null} onClick={() => onTriggerFault('REDIS')}>
-              制造 Redis 大 Key
-            </button>
-            <button type="button" className="btn btn-sm" disabled={busyAction !== null} onClick={() => onRecoverFault('REDIS')}>
-              恢复正常
-            </button>
-            <button type="button" className="btn btn-cyan btn-sm" disabled={busyAction !== null} onClick={() => onJumpToInvestigate('REDIS')}>
-              <Play size={12} aria-hidden="true" /> 让 AI 排查 Redis
-            </button>
-          </div>
-        </article>
-
-        {/* MQ */}
-        <article className={`card ${mqHot ? 'card-hot' : ''}`} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="timeline-head">
-            <h3 className="panel-title">
-              <MailWarning size={16} color="#3b82f6" aria-hidden="true" /> 4. 消息队列暂停导致大量积压 (RocketMQ 消费积压 / 死信 DLQ)
-            </h3>
-            <span className={`badge ${mqHot ? 'badge-danger' : 'badge-ok'}`}>
-              {mqHot ? <AlertTriangle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />}
-              {mqHot ? `积压 ${mqLag} 条` : '运行正常'}
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1' }}>
-            暂停模拟业务的消息接收程序并塞入 5000 条待处理消息，模拟订单通知发不出去、消息大面积堆积。
-          </p>
-          <div className="meter-track">
-            <div className="meter-fill" style={{ width: `${mqPct}%`, background: mqHot ? '#3b82f6' : '#10b981' }} />
-          </div>
-          <div className="ticket-row ticket-sub">
-            <span>
-              当前消息积压：<strong className="mono">{mqLag} 条</strong>
-            </span>
-            <span>
-              死信样本：<strong className="mono">{mqDlq} 条</strong>
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-            <button type="button" className="btn btn-danger btn-sm" disabled={busyAction !== null} onClick={() => onTriggerFault('MQ')}>
-              制造 MQ 积压故障
-            </button>
-            <button type="button" className="btn btn-sm" disabled={busyAction !== null} onClick={() => onRecoverFault('MQ')}>
-              恢复正常
-            </button>
-            <button type="button" className="btn btn-cyan btn-sm" disabled={busyAction !== null} onClick={() => onJumpToInvestigate('MQ')}>
-              <Play size={12} aria-hidden="true" /> 让 AI 排查 MQ
-            </button>
-          </div>
-        </article>
-      </section>
-
-      <details className="disclosure">
+      {/* 渐进披露：三面物理隔离参数 */}
+      <details className="ops-disclosure">
         <summary>查看技术原理：为什么靶场打满时，OpsPilot 自身不会跟着崩溃？（三面物理隔离参数）</summary>
-        <div className="disclosure-body">
-          <div className="grid-3">
-            <div className="stat-tile">
-              <span className="stat-label">控制面（平台工单主库）</span>
-              <div className="mono" style={{ fontSize: 12, color: '#6ee7b7', marginTop: 4 }}>
+        <div className="ops-disclosure-body">
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line-1">
+            <div className="py-2 md:py-0 md:pr-4 flex flex-col gap-1">
+              <span className="ops-eyebrow text-ink-3">CONTROL PLANE · 控制面</span>
+              <span className="ops-mono text-xs text-mint">
                 opspilot-control-pool (max=15) · 靶场打满时读写 RT 稳守 &lt; 20ms
-              </div>
+              </span>
             </div>
-            <div className="stat-tile">
-              <span className="stat-label">探针面（AI 只读采集专用）</span>
-              <div className="mono" style={{ fontSize: 12, color: '#67e8f9', marginTop: 4 }}>
+            <div className="py-2 md:py-0 md:px-4 flex flex-col gap-1">
+              <span className="ops-eyebrow text-ink-3">PROBE PLANE · 探针面</span>
+              <span className="ops-mono text-xs text-volt">
                 opspilot-probe-pool (readOnly=true, max=3) · 六边形 SPI 解耦
-              </div>
+              </span>
             </div>
-            <div className="stat-tile">
-              <span className="stat-label">数据面（故障靶场沙箱）</span>
-              <div className="mono" style={{ fontSize: 12, color: '#fda4af', marginTop: 4 }}>
+            <div className="py-2 md:py-0 md:pl-4 flex flex-col gap-1">
+              <span className="ops-eyebrow text-ink-3">DATA PLANE · 数据面</span>
+              <span className="ops-mono text-xs text-flame">
                 sim-target-pool (max=5) + sim-biz- 线程池 + sim:biz:* / SIM_* 隔离前缀
-              </div>
+              </span>
             </div>
           </div>
         </div>

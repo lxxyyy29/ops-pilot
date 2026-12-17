@@ -1,118 +1,229 @@
-import { ClipboardList } from 'lucide-react';
-import { useState } from 'react';
-import type { OpsTicket, SimFaultDomain } from '../types/opspilot';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { OpsTicket } from '../types/opspilot';
+import { AnimatedNumber } from './AnimatedNumber';
+import { DashboardEmptyState, TicketListSkeleton } from './UiStates';
 
 interface TicketQueuePanelProps {
   tickets: OpsTicket[];
+  totalCount?: number;
   selectedTicketId: number | null;
+  loading?: boolean;
+  hasActiveFilter?: boolean;
   onSelectTicket: (id: number) => void;
+  onResetFilters?: () => void;
 }
 
-const DOMAIN_NAMES: Record<string, string> = {
-  ALL: '全部',
-  DB: '数据库',
-  APP: '网站/接口',
+export const DOMAIN_NAMES: Record<string, string> = {
+  ALL: '全部故障域',
+  DB: '数据库 (DB)',
+  APP: '网站 / 接口 (APP)',
   REDIS: '缓存 (Redis)',
-  MQ: '消息队列',
+  MQ: '消息队列 (MQ)',
   UNKNOWN: '多项并发故障',
+};
+
+const DOMAIN_SHORT: Record<string, string> = {
+  DB: 'DB',
+  APP: 'APP',
+  REDIS: 'REDIS',
+  MQ: 'MQ',
+  UNKNOWN: 'MULTI',
 };
 
 export function formatStatusLabel(status: string): { text: string; badgeClass: string } {
   switch (status) {
     case 'PENDING':
-      return { text: '已收到故障', badgeClass: 'badge-info' };
+      return { text: '已收到故障', badgeClass: 'ops-badge-volt' };
     case 'INVESTIGATING':
-      return { text: 'AI 排查中', badgeClass: 'badge-info' };
+      return { text: 'AI 排查中', badgeClass: 'ops-badge-volt' };
     case 'PENDING_APPROVAL':
-      return { text: '等你点同意 (HITL)', badgeClass: 'badge-warn' };
+      return { text: '等你确认 (HITL)', badgeClass: 'ops-badge-warn' };
     case 'EXECUTING':
-      return { text: '正在修复 (EXECUTING)', badgeClass: 'badge-info' };
+      return { text: '正在修复', badgeClass: 'ops-badge-volt' };
     case 'VERIFYING':
-      return { text: '正在复查 (VERIFYING)', badgeClass: 'badge-info' };
+      return { text: '正在复查', badgeClass: 'ops-badge-volt' };
     case 'RESOLVED':
-      return { text: '已修好 (RESOLVED)', badgeClass: 'badge-ok' };
+      return { text: '已修好', badgeClass: 'ops-badge-ok' };
     case 'DEGRADED_DONE':
-      return { text: '自动诊断完成 (规则降级)', badgeClass: 'badge-ok' };
+      return { text: '规则降级完成', badgeClass: 'ops-badge-ok' };
     case 'REJECTED':
-      return { text: '已取消修复', badgeClass: 'badge-danger' };
+      return { text: '已取消修复', badgeClass: 'ops-badge-danger' };
     case 'TIMEOUT_CLOSED':
-      return { text: '超时已关闭', badgeClass: 'badge-neutral' };
+      return { text: '超时已关闭', badgeClass: 'ops-badge-neutral' };
     case 'FAILED':
     case 'EXEC_FAILED':
     case 'MANUAL_REQUIRED':
-      return { text: '需人工处理', badgeClass: 'badge-danger' };
+      return { text: '需人工处理', badgeClass: 'ops-badge-danger' };
     default:
-      return { text: status, badgeClass: 'badge-neutral' };
+      return { text: status, badgeClass: 'ops-badge-neutral' };
   }
 }
 
-export function TicketQueuePanel({ tickets, selectedTicketId, onSelectTicket }: TicketQueuePanelProps) {
-  const [domainFilter, setDomainFilter] = useState<'ALL' | SimFaultDomain>('ALL');
+export function getStatusVisual(status: string): {
+  dotClass: string;
+  glowClass: string;
+  textClass: string;
+} {
+  switch (status) {
+    case 'PENDING':
+    case 'INVESTIGATING':
+    case 'EXECUTING':
+    case 'VERIFYING':
+      return { dotClass: 'ops-dot-volt', glowClass: 'ops-dot-glow-volt', textClass: 'text-volt' };
+    case 'PENDING_APPROVAL':
+      return { dotClass: 'ops-dot-amber', glowClass: 'ops-dot-glow-amber', textClass: 'text-amber' };
+    case 'RESOLVED':
+    case 'DEGRADED_DONE':
+      return { dotClass: 'ops-dot-mint', glowClass: 'ops-dot-glow-mint', textClass: 'text-mint' };
+    case 'REJECTED':
+    case 'FAILED':
+    case 'EXEC_FAILED':
+    case 'MANUAL_REQUIRED':
+      return { dotClass: 'ops-dot-flame', glowClass: 'ops-dot-glow-flame', textClass: 'text-flame' };
+    default:
+      return { dotClass: 'ops-dot-muted', glowClass: '', textClass: 'text-ink-3' };
+  }
+}
 
-  const filtered = tickets.filter((t) => domainFilter === 'ALL' || t.faultDomain === domainFilter);
+export function TicketQueuePanel({
+  tickets,
+  totalCount,
+  selectedTicketId,
+  loading = false,
+  hasActiveFilter = false,
+  onSelectTicket,
+  onResetFilters,
+}: TicketQueuePanelProps) {
+  const total = totalCount ?? tickets.length;
+
+  // 新到达的工单在列表里做一次青柠扫光提示（首次加载不算）。
+  const seenIdsRef = useRef<Set<number> | null>(null);
+  const [freshIds, setFreshIds] = useState<Set<number>>(() => new Set());
+
+  useEffect(() => {
+    const ids = tickets.map((t) => t.id);
+    if (seenIdsRef.current === null) {
+      seenIdsRef.current = new Set(ids);
+      return;
+    }
+    const fresh = ids.filter((id) => !seenIdsRef.current!.has(id));
+    ids.forEach((id) => seenIdsRef.current!.add(id));
+    if (fresh.length === 0) return;
+    setFreshIds((prev) => {
+      const next = new Set(prev);
+      fresh.forEach((id) => next.add(id));
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      setFreshIds((prev) => {
+        const next = new Set(prev);
+        fresh.forEach((id) => next.delete(id));
+        return next;
+      });
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [tickets]);
 
   return (
-    <aside className="card panel" aria-label="故障工单列表">
-      <div className="panel-header">
-        <h2 className="panel-title">
-          <ClipboardList size={16} color="#22d3ee" aria-hidden="true" />
-          故障记录 ({tickets.length})
+    <aside className="ops-panel" aria-label="故障工单列表">
+      <div className="ops-panel-header">
+        <h2 className="m-0 ops-eyebrow text-ink-3 flex items-center gap-1.5">
+          <span>FAULT QUEUE</span>
+          <span className="text-ink-4" aria-hidden="true">·</span>
+          <span className="text-ink-1 ops-tabular">
+            {hasActiveFilter ? (
+              <>
+                <AnimatedNumber value={tickets.length} />
+                /{total}
+              </>
+            ) : (
+              <AnimatedNumber value={total} />
+            )}
+          </span>
         </h2>
-        <span className="ticket-sub">点一条记录看排查结果</span>
+        <span className="text-[11px] text-ink-4">点击切换现场</span>
       </div>
 
-      <div className="filter-row" role="group" aria-label="按故障类型筛选">
-        {(['ALL', 'DB', 'APP', 'REDIS', 'MQ'] as const).map((d) => (
-          <button
-            key={d}
-            type="button"
-            className={`btn btn-sm ${domainFilter === d ? 'btn-cyan' : ''}`}
-            aria-pressed={domainFilter === d}
-            onClick={() => setDomainFilter(d)}
-          >
-            {DOMAIN_NAMES[d]}
-          </button>
-        ))}
-      </div>
-
-      <div className="ticket-list scroller">
-        {filtered.length === 0 ? (
-          <div style={{ padding: 28, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
-            当前分类暂无工单，点击上方任意「一键体验场景」即可生成。
-          </div>
-        ) : (
-          filtered.map((ticket) => {
+      {loading ? (
+        <TicketListSkeleton count={4} />
+      ) : tickets.length === 0 ? (
+        <DashboardEmptyState
+          title={hasActiveFilter ? '没有匹配的故障工单' : '暂无故障工单记录'}
+          description={
+            hasActiveFilter
+              ? '当前条件下暂无匹配工单，可调整筛选或一键重置。'
+              : '点击右上角「注入演示故障」即可生成一条实时排障工单。'
+          }
+          actionLabel={hasActiveFilter && onResetFilters ? '重置筛选条件' : undefined}
+          onAction={hasActiveFilter ? onResetFilters : undefined}
+        />
+      ) : (
+        <div className="ops-ticket-list scroller">
+          {tickets.map((ticket, idx) => {
             let summary = ticket.alertFingerprint;
             try {
-              const parsed = JSON.parse(ticket.alertPayload || '{}') as { summary?: string; alertName?: string };
+              const parsed = JSON.parse(ticket.alertPayload || '{}') as {
+                summary?: string;
+                alertName?: string;
+              };
               summary = parsed.summary || parsed.alertName || ticket.alertFingerprint;
             } catch {
               // ignore malformed json
             }
             const statusInfo = formatStatusLabel(ticket.status);
+            const visual = getStatusVisual(ticket.status);
+            const isSelected = ticket.id === selectedTicketId;
+            const isFresh = freshIds.has(ticket.id);
+            const isPendingApproval = ticket.status === 'PENDING_APPROVAL';
+            const isLiveCycle =
+              ticket.status === 'INVESTIGATING' ||
+              ticket.status === 'EXECUTING' ||
+              ticket.status === 'VERIFYING';
 
             return (
               <button
                 key={ticket.id}
                 type="button"
-                className={`ticket-item ${ticket.id === selectedTicketId ? 'selected' : ''}`}
-                aria-pressed={ticket.id === selectedTicketId}
+                className={`ops-ticket-row ${isSelected ? 'selected' : ''} ${isFresh ? 'fresh' : ''}`}
+                style={{ '--row-i': Math.min(idx, 8) } as CSSProperties}
+                aria-pressed={isSelected}
                 onClick={() => onSelectTicket(ticket.id)}
               >
-                <div className="ticket-row">
-                  <span className="badge badge-neutral">{DOMAIN_NAMES[ticket.faultDomain] ?? ticket.faultDomain}</span>
-                  <span className={`badge ${statusInfo.badgeClass}`}>{statusInfo.text}</span>
+                <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="ops-domain-code">
+                      {DOMAIN_SHORT[ticket.faultDomain] ?? ticket.faultDomain}
+                    </span>
+                    <span className="ops-mono text-[11px] text-ink-4 truncate">
+                      {ticket.ticketNo}
+                    </span>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11.5px] font-medium shrink-0 ${visual.textClass}`}
+                  >
+                    <span
+                      className={`ops-dot ${visual.dotClass} ${isSelected ? visual.glowClass : ''} ${
+                        isPendingApproval ? 'ops-dot-wait-ring' : ''
+                      } ${isLiveCycle && isSelected ? 'ops-dot-live-pulse' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{statusInfo.text}</span>
+                  </span>
                 </div>
-                <div className="ticket-title">{summary}</div>
-                <div className="ticket-row ticket-sub">
-                  <span className="mono">{ticket.ticketNo}</span>
-                  <span>合并 {ticket.alertCount} 条告警</span>
+
+                <div className="text-[13px] font-medium text-ink-1 leading-[1.45] ops-line-clamp-2 w-full shrink-0">
+                  {summary}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 w-full ops-mono text-[11px] text-ink-3">
+                  <span>合并 {ticket.alertCount} 条</span>
+                  <span className="text-ink-4 truncate">{ticket.serviceName}</span>
                 </div>
               </button>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </aside>
   );
 }

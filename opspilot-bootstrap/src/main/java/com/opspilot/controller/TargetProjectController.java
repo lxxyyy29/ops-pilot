@@ -18,6 +18,7 @@ import com.opspilot.project.TargetProjectModels.ProjectStatusSnapshot;
 import com.opspilot.project.TargetProjectModels.ProjectUpsertRequest;
 import com.opspilot.project.TargetProjectService;
 import jakarta.validation.Valid;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -74,16 +75,19 @@ public class TargetProjectController {
     }
 
     @PostMapping("/discover")
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
     public Result<DiscoverDraftResponse> discover(@Valid @RequestBody DiscoverRequest request) {
         return Result.ok(autoDiscoveryService.discover(request.repoRoot()));
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
     public Result<ProjectProfileDto> create(@Valid @RequestBody ProjectUpsertRequest request) {
         return Result.ok(targetProjectService.createProject(request));
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
     public Result<ProjectProfileDto> update(
             @PathVariable Long id,
             @Valid @RequestBody ProjectUpsertRequest request) {
@@ -91,6 +95,7 @@ public class TargetProjectController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<Map<String, Object>> delete(@PathVariable Long id) {
         targetProjectService.deleteProject(id);
         return Result.ok(Map.of("deleted", true, "id", id));
@@ -125,6 +130,7 @@ public class TargetProjectController {
      * 控制台一键深度诊断：创建关联 target_project_id 的真实 OpsTicket 并交由 InvestigationOrchestrator 执行深度故障锁定
      */
     @PostMapping("/{id}/diagnose")
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
     public Result<ProjectDiagnoseResult> diagnose(
             @PathVariable Long id,
             @RequestBody(required = false) ProjectDiagnoseRequest request) {

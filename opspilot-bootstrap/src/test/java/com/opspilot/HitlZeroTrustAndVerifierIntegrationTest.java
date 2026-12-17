@@ -23,6 +23,7 @@ import com.opspilot.common.enums.TicketStatus;
 import com.opspilot.common.exception.BizException;
 import com.opspilot.common.exception.ErrorCode;
 import com.opspilot.common.spi.TargetRemediationPort.RemediationResult;
+import com.opspilot.security.JwtTokenService;
 import com.opspilot.simulator.FaultSimulator;
 import com.opspilot.sse.SseTicketEventPublisher;
 import org.junit.jupiter.api.AfterEach;
@@ -102,6 +103,9 @@ class HitlZeroTrustAndVerifierIntegrationTest {
     private SseTicketEventPublisher ssePublisher;
 
     @Autowired
+    private JwtTokenService jwtTokenService;
+
+    @Autowired
     @Qualifier("opspilotJdbcTemplate")
     private JdbcTemplate opspilotJdbcTemplate;
 
@@ -155,14 +159,19 @@ class HitlZeroTrustAndVerifierIntegrationTest {
         // 待审批期间必须保留 active_fingerprint，防止告警风暴重复建单
         assertThat(suspended.getActiveFingerprint()).isEqualTo(fp);
 
-        // 查询固化审批单接口 GET /api/tickets/{id}/actions
-        MvcResult actionsResp = mockMvc.perform(get("/api/tickets/{id}/actions", ticket.getId()))
+        String viewerToken = jwtTokenService.issueToken("viewer-1", "VIEWER");
+        String sreToken = jwtTokenService.issueToken("sre-alice", "ONCALL_SRE");
+
+        // 查询固化审批单接口 GET /api/tickets/{id}/actions（VIEWER 只读可查）
+        MvcResult actionsResp = mockMvc.perform(get("/api/tickets/{id}/actions", ticket.getId())
+                        .header("Authorization", "Bearer " + viewerToken))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode actionsData = objectMapper.readTree(actionsResp.getResponse().getContentAsString()).path("data");
         assertThat(actionsData.isArray()).isTrue();
         assertThat(actionsData.size()).isEqualTo(1);
-        long actionId = actionsData.get(0).path("id").asLong();
+        // 雪花 actionId 超出 JS 安全整数范围，必须序列化为字符串；这里同时兼容数字/字符串两种表示
+        long actionId = Long.parseLong(actionsData.get(0).path("id").asText());
         assertThat(actionsData.get(0).path("approvalStatus").asText()).isEqualTo("WAITING");
         assertThat(actionsData.get(0).path("toolName").asText()).isEqualTo("toggleDegradeSwitch");
 
@@ -174,8 +183,23 @@ class HitlZeroTrustAndVerifierIntegrationTest {
                 "toolParams", Map.of("key", "opspilot:alert:active:hacked")
         ));
 
+        // 3.1 伪造 X-Operator 但不带 JWT：必须 401 拦截
+        mockMvc.perform(post("/api/tickets/{id}/actions/{actionId}/decision", ticket.getId(), actionId)
+                        .header("X-Operator", "sre-admin-spoof")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tamperedBody))
+                .andExpect(status().isUnauthorized());
+
+        // 3.2 已登录但角色为只读 VIEWER：必须 403 拦截
+        mockMvc.perform(post("/api/tickets/{id}/actions/{actionId}/decision", ticket.getId(), actionId)
+                        .header("Authorization", "Bearer " + viewerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tamperedBody))
+                .andExpect(status().isForbidden());
+
+        // 3.3 ONCALL_SRE 合法登录态发起审批：审批人身份取自 JWT（sre-alice），请求体篡改字段全部忽略
         MvcResult decisionResp = mockMvc.perform(post("/api/tickets/{id}/actions/{actionId}/decision", ticket.getId(), actionId)
-                        .header("X-Operator", "sre-alice")
+                        .header("Authorization", "Bearer " + sreToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(tamperedBody))
                 .andExpect(status().isOk())

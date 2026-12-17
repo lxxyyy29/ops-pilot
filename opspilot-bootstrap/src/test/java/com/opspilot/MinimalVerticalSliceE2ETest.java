@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -23,7 +24,11 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -48,6 +53,9 @@ class MinimalVerticalSliceE2ETest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Value("${opspilot.security.webhook.secret:dev-only-webhook-secret}")
+    private String webhookSecret;
 
     @Autowired
     private LlmProperties llmProperties;
@@ -107,6 +115,7 @@ class MinimalVerticalSliceE2ETest {
         ));
 
         MvcResult mvcResult = mockMvc.perform(post("/api/alerts/ingest")
+                        .header("X-OpsPilot-Signature", hmacSha256Hex(webhookSecret, body))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -155,6 +164,7 @@ class MinimalVerticalSliceE2ETest {
         ));
 
         MvcResult mvcResult = mockMvc.perform(post("/api/alerts/ingest")
+                        .header("X-OpsPilot-Signature", hmacSha256Hex(webhookSecret, body))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -178,6 +188,16 @@ class MinimalVerticalSliceE2ETest {
         log.info("APP 切片 AI 根因报告:\n{}", finalTicket.getRcaSummary());
 
         assertThat(eventTypes).contains("state_change", "tool_call", "tool_result", "rca_report", "done");
+    }
+
+    private static String hmacSha256Hex(String secret, String body) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return HexFormat.of().formatHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new IllegalStateException("计算 Webhook HMAC 签名失败", ex);
+        }
     }
 
     private OpsTicket awaitTerminal(Long ticketId, long timeoutMs) throws InterruptedException {

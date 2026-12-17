@@ -82,7 +82,7 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             StackTraceParserRegistry stackParserRegistry,
             SafeCommandRunner commandRunner,
             ObjectMapper objectMapper,
-            @Value("${opspilot.workspace.git-sandbox-dir:C:\\workspace\\opspilot\\.git-sandbox}") String gitSandboxDirRaw) {
+            @Value("${opspilot.workspace.git-sandbox-dir:./.git-sandbox}") String gitSandboxDirRaw) {
         this.projectService = projectService;
         this.securityValidator = securityValidator;
         this.redactor = redactor;

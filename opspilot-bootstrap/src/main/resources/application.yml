@@ -27,6 +27,22 @@ rocketmq:
     send-message-timeout: 5000
 
 opspilot:
+  security:
+    jwt:
+      secret: ${OPSPILOT_JWT_SECRET:dev-only-change-me-to-at-least-32-bytes-secret}
+      expire-seconds: ${OPSPILOT_JWT_EXPIRE_SECONDS:43200}
+    cors:
+      allowed-origins: ${OPSPILOT_CORS_ALLOWED_ORIGINS:http://127.0.0.1:5173,http://localhost:5173,http://tauri.localhost,tauri://localhost}
+    webhook:
+      signature-enabled: ${OPSPILOT_WEBHOOK_SIGNATURE_ENABLED:true}
+      secret: ${OPSPILOT_WEBHOOK_SECRET:dev-only-webhook-secret}
+    users:
+      admin-username: ${OPSPILOT_ADMIN_USERNAME:admin}
+      admin-password: ${OPSPILOT_ADMIN_PASSWORD:admin123}
+      sre-username: ${OPSPILOT_SRE_USERNAME:oncall-sre}
+      sre-password: ${OPSPILOT_SRE_PASSWORD:sre123}
+      viewer-username: ${OPSPILOT_VIEWER_USERNAME:viewer}
+      viewer-password: ${OPSPILOT_VIEWER_PASSWORD:viewer123}
   llm:
     base-url: ${OPSPILOT_LLM_BASE_URL:https://api.deepseek.com/v1}
     api-key: ${OPSPILOT_LLM_API_KEY:}
@@ -44,6 +60,7 @@ opspilot:
       model: ${OPSPILOT_EMBEDDING_MODEL:text-embedding-v3}
       dimensions: 1024
   simulator:
+    enabled: ${OPSPILOT_SIMULATOR_ENABLED:true}
     db:
       url: jdbc:mysql://${OPSPILOT_MYSQL_HOST:127.0.0.1}:${OPSPILOT_MYSQL_PORT:13306}/opspilot_sim?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       username: ${OPSPILOT_MYSQL_USER:root}
@@ -52,11 +69,11 @@ opspilot:
     probe:
       max-pool-size: 3
   workspace:
-    allowed-roots: ${OPSPILOT_ALLOWED_ROOTS:C:\workspace\targets,C:\workspace}
-    git-sandbox-dir: ${OPSPILOT_GIT_SANDBOX_DIR:C:\workspace\opspilot\.git-sandbox}
+    allowed-roots: ${OPSPILOT_ALLOWED_ROOTS:}
+    git-sandbox-dir: ${OPSPILOT_GIT_SANDBOX_DIR:./.git-sandbox}
   targets:
     ragent:
-      root-dir: ${OPSPILOT_RAGENT_DIR:C:\workspace\ragent-main}
+      root-dir: ${OPSPILOT_RAGENT_DIR:}
       backend-url: http://127.0.0.1:9090/api/ragent/
       lightrag-url: http://127.0.0.1:9621/health
       neo4j-url: http://127.0.0.1:7474

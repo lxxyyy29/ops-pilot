@@ -1,27 +1,32 @@
+import { Button, Dropdown, Input, InputNumber, Popconfirm, Select, Switch, Table } from 'antd';
+import type { MenuProps } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import {
-  AlertTriangle,
   ArrowRight,
   Box,
   Bug,
-  CheckCircle2,
   Code2,
+  Copy,
+  FileText,
   FolderSearch,
   GitBranch,
   GitCommitHorizontal,
   Globe,
-  Link2,
+  LayoutGrid,
+  MoreHorizontal,
   Pencil,
   Plus,
   Radar,
   RefreshCw,
-  Server,
-  ShieldAlert,
+  Search,
   Stethoscope,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
+  ComponentHealthStatus,
   ContainerRuntimeInfo,
   DiscoverDraftResponse,
   LogSourceConfig,
@@ -34,6 +39,10 @@ import type {
   SourceSnippetEvidence,
   TopologyNode,
 } from '../types/opspilot';
+import { AnimatedNumber } from './AnimatedNumber';
+import { PageHeader } from './PageHeader';
+import { TopologyReductionSvg } from './TopologyReductionSvg';
+import { DashboardEmptyState, TopologyTableSkeleton } from './UiStates';
 
 interface ProjectAccessViewProps {
   mode: 'live' | 'demo';
@@ -146,6 +155,13 @@ export function ProjectAccessView({
   const [snippetLoadingKey, setSnippetLoadingKey] = useState<string | null>(null);
   const [snippetError, setSnippetError] = useState<string | null>(null);
 
+  const [domainFilter, setDomainFilter] = useState<string>('ALL');
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [compKeyword, setCompKeyword] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [inspectContainer, setInspectContainer] = useState<ContainerRuntimeInfo | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+
   const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
 
   const containerMap = useMemo(() => {
@@ -159,6 +175,7 @@ export function ProjectAccessView({
   useEffect(() => {
     setActiveSnippet(null);
     setSnippetError(null);
+    setInspectContainer(null);
   }, [selectedProjectId]);
 
   const handleLoadSnippet = async (key: string, relativePath: string, line?: number | null) => {
@@ -410,385 +427,764 @@ export function ProjectAccessView({
     }));
   };
 
+  const handleCopyCommand = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyFeedback(`已复制：${text}`);
+      window.setTimeout(() => setCopyFeedback(null), 2400);
+    } catch {
+      setCopyFeedback('复制失败，请手动选中命令');
+      window.setTimeout(() => setCopyFeedback(null), 2400);
+    }
+  };
+
   const rootCauses = statusSnapshot?.rootCauseCandidates ?? [];
   const cascadingNodes = statusSnapshot?.cascadingNodes ?? [];
   const overall = statusSnapshot?.overallStatus ?? 'DEGRADED';
+  const upCount = statusSnapshot?.upCount ?? 0;
+  const totalNodes = statusSnapshot?.totalCount ?? selectedProject?.topology.length ?? 0;
+
+  const filteredComponents = useMemo(() => {
+    const list = statusSnapshot?.components ?? [];
+    const kw = compKeyword.trim().toLowerCase();
+    return list.filter((c) => {
+      if (domainFilter !== 'ALL' && c.domain !== domainFilter) return false;
+      if (roleFilter === 'ROOT' && !(!c.up && c.role === 'ROOT_CAUSE_CANDIDATE')) return false;
+      if (roleFilter === 'CASCADING' && !(!c.up && c.role === 'CASCADING_IMPACT')) return false;
+      if (roleFilter === 'HEALTHY' && !c.up) return false;
+      if (kw) {
+        const hay = `${c.name} ${c.id} ${c.endpoint} ${c.containerName ?? ''} ${c.detail}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+  }, [statusSnapshot, domainFilter, roleFilter, compKeyword]);
+
+  const hasCompFilter = domainFilter !== 'ALL' || roleFilter !== 'ALL' || compKeyword.trim() !== '';
+  const resetCompFilters = () => {
+    setDomainFilter('ALL');
+    setRoleFilter('ALL');
+    setCompKeyword('');
+  };
+
+  const topologyColumns: ColumnsType<ComponentHealthStatus> = [
+    {
+      title: '服务组件',
+      dataIndex: 'name',
+      key: 'name',
+      width: 240,
+      render: (_val, comp) => {
+        const isCascading = !comp.up && comp.role === 'CASCADING_IMPACT';
+        return (
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="text-[13.5px] font-semibold text-ink-1 truncate">{comp.name}</div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="ops-domain-code">
+                {comp.domain} · {comp.protocol}
+              </span>
+              {comp.dependsOn.length > 0 && (
+                <span className="ops-mono text-[11px] text-ink-4 truncate">
+                  依赖: {comp.dependsOn.join(', ')}
+                </span>
+              )}
+            </div>
+            {isCascading && comp.blockedBy.length > 0 && (
+              <div className="text-[11px] text-amber">
+                受上游阻塞：{comp.blockedBy.join('、')}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: '健康与归因角色',
+      dataIndex: 'role',
+      key: 'role',
+      width: 175,
+      render: (_val, comp) => {
+        const isRoot = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                comp.up ? 'text-mint' : isRoot ? 'text-flame' : 'text-amber'
+              }`}
+            >
+              <span
+                className={`ops-dot ${
+                  comp.up ? 'ops-dot-mint' : isRoot ? 'ops-dot-flame' : 'ops-dot-amber'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{comp.up ? '正常在线' : isRoot ? '真正源头 (一级根因)' : '被连累 (连带受损)'}</span>
+            </span>
+            <span className="ops-mono text-[11px] text-ink-4">耗时 {comp.latencyMs}ms</span>
+          </div>
+        );
+      },
+    },
+    {
+      title: '探测地址 / 诊断摘要',
+      dataIndex: 'endpoint',
+      key: 'endpoint',
+      render: (_val, comp) => {
+        const isRoot = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
+        return (
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="ops-mono text-xs text-ink-2 truncate" title={comp.endpoint}>
+              {comp.endpoint}
+            </span>
+            <span
+              className={`text-xs ${
+                comp.up ? 'text-mint' : isRoot ? 'text-flame' : 'text-amber'
+              }`}
+            >
+              {comp.detail}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      title: '容器运行态',
+      dataIndex: 'containerName',
+      key: 'containerName',
+      width: 210,
+      render: (_val, comp) => {
+        if (!comp.containerName) {
+          return <span className="ops-mono text-xs text-ink-4">—</span>;
+        }
+        const cInfo = containerMap.get(comp.containerName);
+        const cls = !cInfo
+          ? 'ops-badge-neutral'
+          : cInfo.running
+            ? 'ops-badge-ok'
+            : cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0)
+              ? 'ops-badge-danger'
+              : 'ops-badge-warn';
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <span className="ops-mono text-xs text-ink-2 inline-flex items-center gap-1">
+              <Box size={11} aria-hidden="true" /> {comp.containerName}
+            </span>
+            {cInfo && (
+              <span className={`ops-badge ${cls}`} title={cInfo.diagnosisTag}>
+                {formatContainerTag(cInfo.diagnosisTag)}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 148,
+      fixed: 'right',
+      render: (_val, comp) => {
+        const isRoot = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
+        const cInfo = comp.containerName ? containerMap.get(comp.containerName) : undefined;
+        const hasLogs = Boolean(cInfo && cInfo.tailLogs.length > 0);
+
+        const moreItems: MenuProps['items'] = [];
+        if (comp.dockerHint) {
+          moreItems.push({
+            key: 'copy',
+            icon: <Copy size={13} aria-hidden="true" />,
+            label: '复制恢复命令',
+            onClick: () => handleCopyCommand(comp.dockerHint),
+          });
+        }
+        if (hasLogs && cInfo) {
+          moreItems.push({
+            key: 'logs',
+            icon: <FileText size={13} aria-hidden="true" />,
+            label: `查看退出前日志 (${cInfo.tailLogs.length} 行)`,
+            onClick: () => setInspectContainer(cInfo),
+          });
+        }
+        if (selectedProject) {
+          moreItems.push({
+            key: 'edit',
+            icon: <Pencil size={13} aria-hidden="true" />,
+            label: '编辑项目拓扑配置',
+            onClick: () => openEditModal(selectedProject),
+          });
+        }
+
+        return (
+          <div className="ops-row-actions flex items-center gap-1">
+            {isRoot && selectedProject ? (
+              <button
+                type="button"
+                className="ops-btn-volt-link !min-h-[30px] !px-2 !text-xs"
+                disabled={busy}
+                onClick={() => onDiagnoseProject(selectedProject.id)}
+              >
+                深度排查
+              </button>
+            ) : hasLogs && cInfo ? (
+              <button
+                type="button"
+                className="ops-btn-text !min-h-[30px] !px-2 !text-xs"
+                onClick={() => setInspectContainer(cInfo)}
+              >
+                看日志
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ops-btn-text !min-h-[30px] !px-2 !text-xs"
+                disabled={!selectedProject || busy}
+                onClick={() => selectedProject && onRefreshStatus(selectedProject.id)}
+              >
+                复探
+              </button>
+            )}
+
+            {moreItems.length > 0 && (
+              <Dropdown menu={{ items: moreItems }} trigger={['click']} placement="bottomRight">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="更多操作"
+                  icon={<MoreHorizontal size={14} aria-hidden="true" />}
+                />
+              </Dropdown>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
+
+  const DOMAIN_FILTER_CHIPS = [
+    { value: 'ALL', label: '全部' },
+    { value: 'APP', label: 'APP' },
+    { value: 'DB', label: 'DB' },
+    { value: 'REDIS', label: 'Redis' },
+    { value: 'MQ', label: 'MQ' },
+  ] as const;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* 顶部多项目切换与操作栏 */}
-      <section className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-          <div className="project-pill-bar" role="tablist" aria-label="已接入项目切换">
-            {projects.map((p) => {
-              const active = selectedProject?.id === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className={`project-pill ${active ? 'active' : ''}`}
-                  onClick={() => onSelectProject(p.id)}
-                >
-                  <Link2 size={13} aria-hidden="true" />
-                  <span>{p.displayName}</span>
-                  <span className="badge badge-neutral" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                    {PROJECT_TYPE_LABELS[p.projectType] ?? p.projectType}
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        eyebrow="04 / SERVICE TOPOLOGY"
+        title="我的项目监控"
+        lead="零侵入接入本机或云服务器项目：自动归约依赖拓扑根因，并穿透容器日志锁定报错代码行。"
+        action={
+          <button
+            type="button"
+            className="ops-btn-ghost"
+            onClick={() => openCreateModal('local')}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>接入新项目</span>
+          </button>
+        }
+      />
+
+      {/* 顶部项目条：项目名 + 20px 状态读数 + 操作组（唯一实心青柠「立即体检」） */}
+      <section className="ops-panel p-4 flex flex-col gap-3" aria-label="当前监控项目概览">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-center gap-4 flex-wrap min-w-0">
+            {selectedProject ? (
+              <>
+                <div className="flex flex-col gap-1 min-w-0">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="m-0 ops-display text-[16px] font-semibold text-ink-1">
+                      {selectedProject.displayName}
+                    </h2>
+                    <span className="ops-mono-chip">
+                      {selectedProject.sourceMode === 'REMOTE_GIT' ? (
+                        <span className="inline-flex items-center gap-1">
+                          <GitBranch size={11} aria-hidden="true" /> 远端 Git
+                        </span>
+                      ) : selectedProject.sourceMode === 'LOCAL_PATH' ? (
+                        <span className="inline-flex items-center gap-1">
+                          <FolderSearch size={11} aria-hidden="true" /> 本机项目
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1">
+                          <Globe size={11} aria-hidden="true" /> 远端监控
+                        </span>
+                      )}
+                    </span>
+                    {mode === 'demo' && <span className="ops-mono-chip">演示模式</span>}
+                  </div>
+                  <div className="ops-mono text-[11.5px] text-ink-3 flex items-center gap-2 flex-wrap">
+                    <span>{PROJECT_TYPE_LABELS[selectedProject.projectType] ?? selectedProject.projectType}</span>
+                    <span className="text-ink-4" aria-hidden="true">·</span>
+                    <span>日志源 {selectedProject.logSources.length} 个</span>
+                    <span className="text-ink-4" aria-hidden="true">·</span>
+                    <span>
+                      自动巡检 {selectedProject.patrolEnabled ? `每 ${selectedProject.patrolIntervalSec}s` : '未开启'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pl-4 border-l border-line-1 flex items-baseline gap-2">
+                  <span className="text-xs text-ink-3">正常在线</span>
+                  <span className="ops-mono text-[20px] font-semibold ops-tabular">
+                    <span className={overall === 'HEALTHY' ? 'text-mint' : 'text-flame'}>
+                      <AnimatedNumber value={upCount} />
+                    </span>
+                    <span className="text-ink-4 mx-1">/</span>
+                    <span className="text-ink-1">
+                      <AnimatedNumber value={totalNodes} />
+                    </span>
                   </span>
-                </button>
-              );
-            })}
+                </div>
+              </>
+            ) : (
+              <span className="ops-display text-[16px] font-semibold text-ink-1">我的项目监控中心</span>
+            )}
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-cyan btn-sm" onClick={() => openCreateModal('local')}>
-              <Plus size={14} aria-hidden="true" /> 接入新项目
-            </button>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {selectedProject && (
               <>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="ops-btn-volt"
+                  disabled={busy}
+                  title="一键体检找故障 (深度 RCA)"
+                  onClick={() => onDiagnoseProject(selectedProject.id)}
+                >
+                  <Stethoscope size={14} aria-hidden="true" />
+                  <span>{busy ? '体检中...' : '立即体检'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ops-btn-ghost"
                   disabled={busy}
                   onClick={() => onRefreshStatus(selectedProject.id)}
                 >
-                  <RefreshCw size={13} aria-hidden="true" /> {busy ? '检查中...' : '重新检查'}
+                  <RefreshCw size={13} className={busy ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
+                  <span>重新检查</span>
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="ops-btn-ghost"
                   onClick={() => openEditModal(selectedProject)}
                 >
-                  <Pencil size={13} aria-hidden="true" /> 修改配置
+                  <Pencil size={13} aria-hidden="true" />
+                  <span>修改配置</span>
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ color: '#fda4af' }}
-                  onClick={() => {
-                    if (window.confirm(`确认删除项目「${selectedProject.displayName}」的监控配置吗？`)) {
-                      onDeleteProject(selectedProject.id);
-                    }
-                  }}
+                <Popconfirm
+                  title="确认删除项目监控配置？"
+                  description={`删除后将移除「${selectedProject.displayName}」的拓扑与巡检档案。`}
+                  okText="确认删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => onDeleteProject(selectedProject.id)}
                 >
-                  <Trash2 size={13} aria-hidden="true" /> 删除
-                </button>
+                  <button
+                    type="button"
+                    className="ops-btn-text text-flame hover:!bg-[rgba(255,91,51,0.10)]"
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>删除</span>
+                  </button>
+                </Popconfirm>
               </>
             )}
           </div>
         </div>
 
-        {/* 当前项目档案摘要 */}
         {selectedProject && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5, color: '#cbd5e1' }}>
-              <span className={`badge ${overall === 'HEALTHY' ? 'badge-ok' : overall === 'DOWN' ? 'badge-danger' : 'badge-warn'}`}>
-                {overall === 'HEALTHY' ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
-                正常在线 {statusSnapshot?.upCount ?? 0} / {statusSnapshot?.totalCount ?? selectedProject.topology.length} 个服务
-              </span>
-              <span className="badge badge-info">
-                {selectedProject.sourceMode === 'REMOTE_GIT' ? (
-                  <>
-                    <GitBranch size={11} aria-hidden="true" /> 关联远端代码库
-                  </>
-                ) : selectedProject.sourceMode === 'LOCAL_PATH' ? (
-                  <>
-                    <FolderSearch size={11} aria-hidden="true" /> 本机项目
-                  </>
-                ) : (
-                  <>
-                    <Globe size={11} aria-hidden="true" /> 服务器远端监控
-                  </>
-                )}
-              </span>
-              <span className="ticket-sub">
-                监控日志：{selectedProject.logSources.length} 个 · 定时自动巡检：
-                {selectedProject.patrolEnabled ? `已开启（每 ${selectedProject.patrolIntervalSec} 秒）` : '未开启'}
-              </span>
-              {mode === 'demo' && <span className="badge badge-neutral">演示模式（切到直连后端即可真实检查）</span>}
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-cyan btn-sm"
-              disabled={busy}
-              onClick={() => onDiagnoseProject(selectedProject.id)}
-            >
-              <Stethoscope size={13} aria-hidden="true" /> {busy ? '体检排查中...' : '一键体检找故障 (深度 RCA)'}
-            </button>
-          </div>
-        )}
-
-        {selectedProject && (
-          <details className="disclosure">
-            <summary style={{ fontSize: 12 }}>
-              进阶用法：让外部服务器出故障时自动通知本平台（告警 Webhook · <code className="mono">projectKey: &quot;{selectedProject.projectKey}&quot;</code>）
+          <details className="ops-disclosure">
+            <summary>
+              告警 Webhook 接入指南 ·{' '}
+              <code className="ops-mono text-ink-2">projectKey: &quot;{selectedProject.projectKey}&quot;</code>
             </summary>
-            <div className="disclosure-body">
-              <div className="ticket-sub" style={{ marginBottom: 6 }}>
-                往 <code className="mono">POST /api/alerts/ingest</code> 发送下面这段 JSON，平台就会自动给该项目建单并排查原因：
+            <div className="ops-disclosure-body flex flex-col gap-2">
+              <div className="text-xs text-ink-3">
+                往 <code className="ops-mono text-volt">POST /api/alerts/ingest</code> 发送以下 JSON，平台自动为该项目建单并排查：
               </div>
-              <pre className="code-block" style={{ fontSize: 11.5 }}>{JSON.stringify(
-                {
-                  serviceName: selectedProject.displayName,
-                  alertFingerprint: `webhook:${selectedProject.projectKey}:health-down`,
-                  projectKey: selectedProject.projectKey,
-                  severity: 'P1',
-                  payload: { summary: `${selectedProject.displayName} 服务器接口告警` },
-                },
-                null,
-                2,
-              )}</pre>
+              <pre className="ops-code-block">
+                {JSON.stringify(
+                  {
+                    serviceName: selectedProject.displayName,
+                    alertFingerprint: `webhook:${selectedProject.projectKey}:health-down`,
+                    projectKey: selectedProject.projectKey,
+                    severity: 'P1',
+                    payload: { summary: `${selectedProject.displayName} 服务器接口告警` },
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
             </div>
           </details>
         )}
       </section>
 
-      {/* 依赖拓扑根因归约高亮区 */}
-      {statusSnapshot && (rootCauses.length > 0 || cascadingNodes.length > 0) && (
-        <section className="card" style={{ padding: 16, borderColor: 'rgba(244, 63, 94, 0.45)', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <ShieldAlert size={16} color="#f43f5e" aria-hidden="true" />
-            <strong style={{ fontSize: 14 }}>已帮你理清因果关系（依赖拓扑根因归约）：先修左边「真正源头」，右边「被连累的服务」就会跟着恢复</strong>
-          </div>
+      {/* 紧凑查询条（与排障台同款） */}
+      <section className="ops-query-bar" aria-label="项目与服务节点筛选">
+        {projects.length > 0 && (
+          <Select
+            id="proj-filter-select"
+            aria-label="切换监控项目"
+            className="w-full sm:w-[210px]"
+            placeholder="选择已接入项目"
+            value={selectedProject?.id}
+            onChange={onSelectProject}
+            options={projects.map((p) => ({
+              value: p.id,
+              label: `${p.displayName}`,
+            }))}
+          />
+        )}
 
-          <div className="grid-2">
-            <div className="stat-tile" style={{ borderColor: 'rgba(244, 63, 94, 0.45)', gap: 6 }}>
-              <span className="stat-label" style={{ color: '#fda4af', fontWeight: 600 }}>
-                真正源头 (一级根因 · {rootCauses.length} 个 · 必须先修它们)
-              </span>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {rootCauses.map((n) => (
-                  <span key={n.id} className="badge badge-danger">
-                    {n.name}
-                  </span>
-                ))}
-              </div>
-            </div>
+        <div className="ops-chip-group" role="group" aria-label="组件域筛选">
+          {DOMAIN_FILTER_CHIPS.map((chip) => {
+            const active = domainFilter === chip.value;
+            return (
+              <button
+                key={chip.value}
+                type="button"
+                className={`ops-chip ${active ? 'active' : ''}`}
+                aria-pressed={active}
+                onClick={() => setDomainFilter(chip.value)}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
 
-            <div className="stat-tile" style={{ borderColor: 'rgba(245, 158, 11, 0.4)', gap: 6 }}>
-              <span className="stat-label" style={{ color: '#fcd34d', fontWeight: 600 }}>
-                被连累的服务 (连带受影响 · {cascadingNodes.length} 个 · 源头挂了才连不上)
-              </span>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {cascadingNodes.length === 0 ? (
-                  <span className="ticket-sub">目前没有被连累的其他服务</span>
-                ) : (
-                  cascadingNodes.map((n) => (
-                    <span key={n.id} className="badge badge-warn">
-                      {n.name}
-                    </span>
-                  ))
-                )}
-              </div>
-            </div>
+        <Select
+          id="proj-filter-role"
+          aria-label="健康与归因状态筛选"
+          className="w-full sm:w-[162px]"
+          value={roleFilter}
+          onChange={setRoleFilter}
+          options={[
+            { value: 'ALL', label: '全部状态' },
+            { value: 'ROOT', label: '真正源头 (根因)' },
+            { value: 'CASCADING', label: '被连累服务' },
+            { value: 'HEALTHY', label: '正常在线' },
+          ]}
+        />
+
+        <Input
+          id="proj-filter-keyword"
+          aria-label="节点关键词搜索"
+          allowClear
+          className="flex-1 min-w-[150px]"
+          prefix={<Search size={13} className="text-ink-3" aria-hidden="true" />}
+          placeholder="搜索组件名或端口"
+          value={compKeyword}
+          onChange={(e) => setCompKeyword(e.target.value)}
+        />
+
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <button
+            type="button"
+            className="ops-btn-text !min-h-[32px]"
+            disabled={!hasCompFilter}
+            onClick={resetCompFilters}
+          >
+            重置
+          </button>
+
+          <div
+            className="inline-flex rounded-[8px] border border-line-1 bg-code p-0.5 shrink-0"
+            role="group"
+            aria-label="组件视图切换"
+          >
+            <button
+              type="button"
+              className={`px-2.5 py-1 rounded-[6px] cursor-pointer border-0 inline-flex items-center gap-1 text-xs transition-colors ${
+                viewMode === 'table'
+                  ? 'bg-[rgba(200,247,81,0.10)] text-volt font-medium'
+                  : 'bg-transparent text-ink-3 hover:text-ink-1'
+              }`}
+              aria-pressed={viewMode === 'table'}
+              title="表格视图"
+              onClick={() => setViewMode('table')}
+            >
+              <Table2 size={13} aria-hidden="true" />
+              <span>表格</span>
+            </button>
+            <button
+              type="button"
+              className={`px-2.5 py-1 rounded-[6px] cursor-pointer border-0 inline-flex items-center gap-1 text-xs transition-colors ${
+                viewMode === 'cards'
+                  ? 'bg-[rgba(200,247,81,0.10)] text-volt font-medium'
+                  : 'bg-transparent text-ink-3 hover:text-ink-1'
+              }`}
+              aria-pressed={viewMode === 'cards'}
+              title="卡片视图"
+              onClick={() => setViewMode('cards')}
+            >
+              <LayoutGrid size={13} aria-hidden="true" />
+              <span>卡片</span>
+            </button>
           </div>
-        </section>
+        </div>
+      </section>
+
+      {copyFeedback && (
+        <div className="rounded-[10px] bg-[rgba(200,247,81,0.10)] border border-[rgba(200,247,81,0.28)] px-3.5 py-2 text-xs text-volt ops-mono">
+          {copyFeedback}
+        </div>
       )}
 
-      {/* 最新一次通用项目深度锁定工单快捷入口 */}
+      {/* 视觉核心：手绘 SVG 依赖拓扑归约图 */}
+      {statusSnapshot && (rootCauses.length > 0 || cascadingNodes.length > 0) && (
+        <TopologyReductionSvg rootCauses={rootCauses} cascadingNodes={cascadingNodes} busy={busy} />
+      )}
+
+      {/* 最新一次深度锁定工单快捷入口 */}
       {selectedProject && latestDiagnosis && latestDiagnosis.projectKey === selectedProject.projectKey && (
-        <section className="card" style={{ padding: 16, borderColor: 'rgba(34, 211, 238, 0.42)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Radar size={15} color="#22d3ee" aria-hidden="true" />
-              <strong style={{ fontSize: 13.5 }}>最新体检单：{latestDiagnosis.ticketNo}</strong>
-              <span className="badge badge-info">{latestDiagnosis.status}</span>
+        <section className="ops-panel p-4 border-[rgba(200,247,81,0.32)] flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Radar size={15} className="text-volt" aria-hidden="true" />
+              <strong className="text-[13.5px] text-ink-1">
+                最新体检单：<span className="ops-mono">{latestDiagnosis.ticketNo}</span>
+              </strong>
+              <span className="ops-badge ops-badge-volt">{latestDiagnosis.status}</span>
               {latestDiagnosis.deduplicated && (
-                <span className="badge badge-warn">已合并到同一条记录（共 {latestDiagnosis.alertCount} 次）</span>
+                <span className="ops-badge ops-badge-warn">
+                  已合并同一记录（共 {latestDiagnosis.alertCount} 次）
+                </span>
               )}
             </div>
-            <button type="button" className="btn btn-cyan btn-sm" onClick={() => onOpenTicket(latestDiagnosis.ticketId)}>
-              去智能排障台看详细诊断卡 <ArrowRight size={13} aria-hidden="true" />
+            <button
+              type="button"
+              className="ops-btn-volt-link !min-h-[32px]"
+              onClick={() => onOpenTicket(latestDiagnosis.ticketId)}
+            >
+              <span>去智能排障台看诊断卡</span>
+              <ArrowRight size={13} className="ops-arrow-shift" aria-hidden="true" />
             </button>
           </div>
           {latestDiagnosis.rcaSummary && (
-            <div className="timeline-body" style={{ background: 'rgba(9, 13, 20, 0.55)', padding: 11, borderRadius: 10 }}>
-              {latestDiagnosis.rcaSummary}
-            </div>
+            <div className="ops-code-block text-[13px]">{latestDiagnosis.rcaSummary}</div>
           )}
         </section>
       )}
 
-      {/* 拓扑组件实时健康卡片网格 */}
-      <section aria-label="项目拓扑组件健康状态">
+      {/* 服务表格 / 卡片区 */}
+      <section aria-label="项目拓扑组件健康状态" className="flex flex-col gap-3">
         {!selectedProject ? (
-          <div className="card" style={{ padding: 28, textAlign: 'center', color: '#94a3b8' }}>
-            暂无已接入项目，请点击右上角「接入新项目」一键自动发现或手工录入。
+          <div className="ops-panel">
+            <DashboardEmptyState
+              title="暂无已接入项目"
+              description="支持一键扫描本机项目目录自动识别服务与日志，或直接填写云服务器端点。"
+              actionLabel="接入第一个项目"
+              onAction={() => openCreateModal('local')}
+            />
           </div>
         ) : !statusSnapshot ? (
-          <div className="card" style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
-            正在并发探测「{selectedProject.displayName}」的拓扑节点...
+          <TopologyTableSkeleton rows={4} />
+        ) : filteredComponents.length === 0 ? (
+          <div className="ops-panel">
+            <DashboardEmptyState
+              title="当前筛选条件下没有匹配的服务节点"
+              description="请尝试放宽组件域、健康角色或关键词筛选条件。"
+              actionLabel="重置筛选"
+              onAction={resetCompFilters}
+            />
+          </div>
+        ) : viewMode === 'table' ? (
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="项目拓扑组件健康状态表"
+            className="ops-table-wrap scroller"
+          >
+            <Table<ComponentHealthStatus>
+              className="ops-antd-table"
+              rowKey="id"
+              size="middle"
+              loading={busy}
+              pagination={false}
+              columns={topologyColumns}
+              dataSource={filteredComponents}
+              scroll={{ x: 960 }}
+            />
           </div>
         ) : (
-          <div className="grid-3">
-            {statusSnapshot.components.map((comp) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredComponents.map((comp) => {
               const isRootCause = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
               const isCascading = !comp.up && comp.role === 'CASCADING_IMPACT';
-              const cardClass = isRootCause ? 'card-root-cause' : isCascading ? 'card-cascading' : '';
+              const cInfo = comp.containerName ? containerMap.get(comp.containerName) : undefined;
               return (
                 <article
                   key={comp.id}
-                  className={`card ${cardClass}`}
-                  style={{ padding: 15, display: 'flex', flexDirection: 'column', gap: 8 }}
+                  className={`ops-panel p-4 flex flex-col gap-2.5 ${
+                    isRootCause
+                      ? 'border-[rgba(255,91,51,0.42)]'
+                      : isCascading
+                        ? 'border-[rgba(255,178,36,0.36)]'
+                        : ''
+                  }`}
                 >
-                  <div className="timeline-head">
-                    <span className="timeline-label" style={{ fontSize: 13 }}>
-                      <Server
-                        size={14}
-                        color={comp.up ? '#10b981' : isRootCause ? '#f43f5e' : '#f59e0b'}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold text-ink-1 truncate">{comp.name}</span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
+                        comp.up ? 'text-mint' : isRootCause ? 'text-flame' : 'text-amber'
+                      }`}
+                    >
+                      <span
+                        className={`ops-dot ${
+                          comp.up ? 'ops-dot-mint' : isRootCause ? 'ops-dot-flame' : 'ops-dot-amber'
+                        }`}
                         aria-hidden="true"
                       />
-                      <span>{comp.name}</span>
+                      <span>{comp.up ? '正常在线' : isRootCause ? '真正源头' : '被连累'}</span>
                     </span>
-                    {comp.up ? (
-                      <span className="badge badge-ok">正常在线</span>
-                    ) : isRootCause ? (
-                      <span className="badge badge-danger">真正源头 (一级根因)</span>
-                    ) : (
-                      <span className="badge badge-warn">被连累 (连带受损)</span>
-                    )}
                   </div>
 
-                  <div style={{ fontSize: 12.5, color: comp.up ? '#6ee7b7' : isRootCause ? '#fda4af' : '#fcd34d' }}>
+                  <div className={`text-xs ${comp.up ? 'text-mint' : isRootCause ? 'text-flame' : 'text-amber'}`}>
                     {comp.detail}
                   </div>
 
-                  <div className="ticket-sub mono" style={{ fontSize: 11.5 }}>
+                  <div className="ops-mono text-xs text-ink-3 truncate" title={comp.endpoint}>
                     [{comp.domain} · {comp.protocol}] {comp.endpoint}
                   </div>
 
                   {comp.containerName && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span className="ticket-sub mono" style={{ fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <Box size={11} aria-hidden="true" /> 容器：{comp.containerName}
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      <span className="ops-mono text-xs text-ink-2 inline-flex items-center gap-1">
+                        <Box size={11} aria-hidden="true" /> {comp.containerName}
+                      </span>
+                      {cInfo && (
+                        <span
+                          className={`ops-badge ${
+                            cInfo.running
+                              ? 'ops-badge-ok'
+                              : cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0)
+                                ? 'ops-badge-danger'
+                                : 'ops-badge-warn'
+                          }`}
+                        >
+                          {formatContainerTag(cInfo.diagnosisTag)}
                         </span>
-                        {(() => {
-                          const cInfo = containerMap.get(comp.containerName);
-                          if (!cInfo) return null;
-                          const cls = cInfo.running
-                            ? 'badge-ok'
-                            : cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0)
-                              ? 'badge-danger'
-                              : 'badge-warn';
-                          return (
-                            <span className={`badge ${cls}`} style={{ fontSize: 10.5, padding: '1px 6px' }} title={cInfo.diagnosisTag}>
-                              {formatContainerTag(cInfo.diagnosisTag)}
-                            </span>
-                          );
-                        })()}
-                      </div>
-                      {(() => {
-                        const cInfo = containerMap.get(comp.containerName);
-                        if (!cInfo || cInfo.tailLogs.length === 0) return null;
-                        return (
-                          <details className="disclosure" style={{ marginTop: 2 }}>
-                            <summary style={{ fontSize: 11 }}>容器退出前日志（{cInfo.tailLogs.length} 行）</summary>
-                            <div className="disclosure-body">
-                              <pre className="code-block" style={{ fontSize: 11, maxHeight: 140 }}>
-                                {cInfo.tailLogs.join('\n')}
-                              </pre>
-                            </div>
-                          </details>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {comp.dependsOn.length > 0 && (
-                    <div className="ticket-sub" style={{ fontSize: 11.5 }}>
-                      依赖节点：<code className="mono">{comp.dependsOn.join(', ')}</code>
+                      )}
                     </div>
                   )}
 
                   {isCascading && comp.blockedBy.length > 0 && (
-                    <div
-                      style={{
-                        fontSize: 11.5,
-                        color: '#fde68a',
-                        background: 'rgba(245, 158, 11, 0.12)',
-                        padding: '5px 8px',
-                        borderRadius: 6,
-                      }}
-                    >
+                    <div className="text-xs text-amber">
                       受上游离线依赖阻塞：{comp.blockedBy.join('、')}
                     </div>
                   )}
 
                   {isRootCause && comp.dockerHint && (
-                    <div className="ticket-sub" style={{ fontSize: 11.5, color: '#e2e8f0' }}>
-                      优先恢复：<code className="mono">{comp.dockerHint}</code>
+                    <div className="text-xs text-ink-2">
+                      优先恢复：<code className="ops-mono text-volt">{comp.dockerHint}</code>
                     </div>
                   )}
+
+                  <div className="flex items-center justify-end gap-1.5 pt-2.5 mt-auto border-t border-line-1">
+                    {cInfo && cInfo.tailLogs.length > 0 && (
+                      <button
+                        type="button"
+                        className="ops-btn-text !min-h-[30px] !text-xs"
+                        onClick={() => setInspectContainer(cInfo)}
+                      >
+                        退出日志 ({cInfo.tailLogs.length})
+                      </button>
+                    )}
+                    {comp.dockerHint && (
+                      <button
+                        type="button"
+                        className="ops-btn-text !min-h-[30px] !text-xs"
+                        onClick={() => handleCopyCommand(comp.dockerHint)}
+                      >
+                        复制命令
+                      </button>
+                    )}
+                  </div>
                 </article>
               );
             })}
+          </div>
+        )}
+
+        {/* 容器退出前日志展开面板 */}
+        {inspectContainer && (
+          <div className="ops-panel p-4 border-[rgba(200,247,81,0.30)] flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="ops-mono text-xs text-volt font-semibold">
+                容器退出前日志：{inspectContainer.containerName} · {formatContainerTag(inspectContainer.diagnosisTag)}
+              </span>
+              <button
+                type="button"
+                className="ops-btn-text !min-h-[30px] !text-xs"
+                onClick={() => setInspectContainer(null)}
+              >
+                关闭日志
+              </button>
+            </div>
+            <pre className="ops-code-block max-h-[220px]">
+              {inspectContainer.tailLogs.join('\n') || '暂无日志内容'}
+            </pre>
           </div>
         )}
       </section>
 
       {/* 多语言根异常深度提取 & 脱敏源码上下文预览 */}
       {deepStatus && (
-        <section className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bug size={15} color="#f43f5e" aria-hidden="true" />
-              <strong style={{ fontSize: 14 }}>
+        <section className="ops-panel p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Bug size={15} className="text-flame shrink-0" aria-hidden="true" />
+              <strong className="text-sm text-ink-1">
                 日志里的真实报错（4 语言堆栈去噪 · 已揪出 {deepStatus.rootExceptions.length} 条根异常）
               </strong>
             </div>
-            <span className="ticket-sub">支持 Java / Python / Node / Go · 已自动过滤构建/框架杂音并完成密钥脱敏</span>
+            <span className="ops-mono text-[11px] text-ink-3">
+              Java / Python / Node / Go · 自动过滤杂音并密钥脱敏
+            </span>
           </div>
 
           {deepStatus.rootExceptions.length === 0 ? (
-            <div className="ticket-sub">目前日志里没有发现报错记录。</div>
+            <DashboardEmptyState
+              title="日志中暂未发现报错异常"
+              description="已扫描全部已配置日志源，目前未检出根异常堆栈。"
+            />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="flex flex-col divide-y divide-line-1">
               {deepStatus.rootExceptions.map((ex, idx) => {
                 const key = `${ex.sourceName}-${ex.exceptionType}-${idx}`;
                 return (
-                  <article
-                    key={key}
-                    style={{
-                      border: '1px solid var(--border-default)',
-                      borderLeft: '3px solid #f43f5e',
-                      borderRadius: 10,
-                      padding: 12,
-                      background: 'rgba(9, 13, 20, 0.55)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 7,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                        <span className="badge badge-info">{ex.language}</span>
-                        <span className="badge badge-neutral">{ex.sourceName} ({ex.sourceType})</span>
-                        <strong className="mono" style={{ fontSize: 12.5, color: '#fda4af' }}>
-                          {ex.exceptionType}
-                        </strong>
+                  <article key={key} className="py-3 first:pt-1 last:pb-0 flex flex-col gap-2 pl-3 border-l-2 border-flame">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="ops-domain-code">{ex.language}</span>
+                        <span className="ops-mono text-[11px] text-ink-3">
+                          {ex.sourceName} ({ex.sourceType})
+                        </span>
+                        <strong className="ops-mono text-xs text-flame">{ex.exceptionType}</strong>
                       </div>
                       {ex.sourceFile && (
                         <button
                           type="button"
-                          className="btn btn-cyan btn-sm"
+                          className="ops-btn-volt-link !min-h-[30px] !text-xs"
                           disabled={snippetLoadingKey === key}
                           onClick={() => handleLoadSnippet(key, ex.sourceFile!, ex.lineNumber)}
                         >
-                          <Code2 size={12} aria-hidden="true" />
-                          {snippetLoadingKey === key ? '读取中...' : '看报错的那段代码 (脱敏 ±25 行)'}
+                          <Code2 size={13} aria-hidden="true" />
+                          <span>{snippetLoadingKey === key ? '读取中...' : '看报错代码 (脱敏 ±25 行)'}</span>
                         </button>
                       )}
                     </div>
 
                     {ex.rootMessage && (
-                      <div style={{ fontSize: 12.5, color: '#e2e8f0' }}>{ex.rootMessage}</div>
+                      <div className="text-[13px] text-ink-1 leading-relaxed">{ex.rootMessage}</div>
                     )}
 
                     {ex.sourceFile && (
-                      <div className="ticket-sub mono" style={{ fontSize: 11.5, color: '#67e8f9' }}>
+                      <div className="ops-mono text-xs text-volt">
                         业务定位：{ex.sourceFile}
                         {ex.lineNumber ? `:${ex.lineNumber}` : ''}
                         {ex.businessClassOrFunc ? ` （${ex.businessClassOrFunc}）` : ''}
@@ -796,12 +1192,10 @@ export function ProjectAccessView({
                     )}
 
                     {ex.keyFrames.length > 0 && (
-                      <details className="disclosure">
-                        <summary style={{ fontSize: 11.5 }}>展开关键业务堆栈帧（{ex.keyFrames.length} 帧）</summary>
-                        <div className="disclosure-body">
-                          <pre className="code-block" style={{ fontSize: 11 }}>
-                            {ex.keyFrames.join('\n')}
-                          </pre>
+                      <details className="ops-log-disclosure">
+                        <summary>展开关键业务堆栈帧（{ex.keyFrames.length} 帧）</summary>
+                        <div className="mt-2">
+                          <pre className="ops-code-block">{ex.keyFrames.join('\n')}</pre>
                         </div>
                       </details>
                     )}
@@ -811,37 +1205,42 @@ export function ProjectAccessView({
             </div>
           )}
 
-          {snippetError && (
-            <div style={{ fontSize: 12.5, color: '#fda4af' }}>读取源码失败：{snippetError}</div>
-          )}
+          {snippetError && <div className="text-xs text-flame">读取源码失败：{snippetError}</div>}
 
           {activeSnippet && (
-            <div style={{ border: '1px solid rgba(34, 211, 238, 0.45)', borderRadius: 10, padding: 12, background: 'var(--bg-code)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-                <span className="mono" style={{ fontSize: 12, color: '#22d3ee' }}>
-                  只读源码窗口：{activeSnippet.relativePath}（L{activeSnippet.startLine}–L{activeSnippet.endLine} / 共 {activeSnippet.totalLines} 行）
+            <div className="rounded-[10px] border border-[rgba(200,247,81,0.32)] bg-code p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="ops-mono text-xs text-volt">
+                  只读源码窗口：{activeSnippet.relativePath}（L{activeSnippet.startLine}–L
+                  {activeSnippet.endLine} / 共 {activeSnippet.totalLines} 行）
                 </span>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  {activeSnippet.redacted && <span className="badge badge-warn">已自动脱敏密钥</span>}
-                  <button type="button" className="btn btn-sm" onClick={() => setActiveSnippet(null)}>
+                <div className="flex items-center gap-2">
+                  {activeSnippet.redacted && (
+                    <span className="ops-badge ops-badge-warn">已自动脱敏密钥</span>
+                  )}
+                  <button
+                    type="button"
+                    className="ops-btn-text !min-h-[28px] !text-xs"
+                    onClick={() => setActiveSnippet(null)}
+                  >
                     收起
                   </button>
                 </div>
               </div>
-              <pre className="code-block" style={{ maxHeight: 320 }}>{activeSnippet.content}</pre>
+              <pre className="ops-code-block max-h-[320px] border-0 p-0">{activeSnippet.content}</pre>
             </div>
           )}
 
           {deepStatus.recentCommits.length > 0 && (
-            <details className="disclosure">
+            <details className="ops-disclosure">
               <summary>
                 <GitCommitHorizontal size={13} aria-hidden="true" />
                 近期 Git 提交变更（{deepStatus.recentCommits.length} 条 · 排查最近回归）
               </summary>
-              <div className="disclosure-body" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="ops-disclosure-body flex flex-col gap-2">
                 {deepStatus.recentCommits.map((c) => (
-                  <div key={c.commitHash} className="code-block" style={{ padding: '7px 10px' }}>
-                    <span style={{ color: '#22d3ee' }}>{c.commitHash}</span> · {c.date} · {c.author} — {c.subject}
+                  <div key={c.commitHash} className="ops-code-block py-2 px-3">
+                    <span className="text-volt">{c.commitHash}</span> · {c.date} · {c.author} — {c.subject}
                     {c.changedFiles.length > 0 ? `\n  变更文件: ${c.changedFiles.join(', ')}` : ''}
                   </div>
                 ))}
@@ -866,131 +1265,125 @@ export function ProjectAccessView({
           }
         }}
       >
-        <form className="dialog-shell" onSubmit={handleSubmit}>
-          <div className="dialog-header">
-            <h2 id={titleId} style={{ margin: 0, fontSize: 15.5 }}>
+        <form className="ops-dialog-shell" onSubmit={handleSubmit}>
+          <div className="ops-dialog-header">
+            <h2 id={titleId} className="m-0 ops-display text-[15px] font-semibold text-ink-1">
               {editingId ? '修改项目监控配置' : '接入新项目（本机项目 & 云服务器项目都支持）'}
             </h2>
-            <button type="button" className="btn btn-sm" onClick={closeModal} aria-label="关闭弹窗">
-              <X size={14} aria-hidden="true" />
+            <button
+              type="button"
+              className="ops-icon-btn !w-8 !h-8"
+              onClick={closeModal}
+              aria-label="关闭弹窗"
+            >
+              <X size={15} aria-hidden="true" />
             </button>
           </div>
 
-          <div className="dialog-body scroller">
+          <div className="ops-dialog-body scroller">
             {formError && (
               <div
                 role="alert"
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(244, 63, 94, 0.14)',
-                  border: '1px solid rgba(244, 63, 94, 0.45)',
-                  color: '#fecdd3',
-                  fontSize: 12.5,
-                }}
+                className="rounded-[10px] px-3 py-2 bg-[rgba(255,91,51,0.12)] border border-[rgba(255,91,51,0.40)] text-flame text-xs"
               >
                 {formError}
               </div>
             )}
 
             {/* 顶部二选一：本机项目 vs 云服务器项目 */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                className={`card ${deployEnv === 'local' ? 'project-pill active' : ''}`}
-                style={{
-                  padding: '11px 14px',
-                  borderRadius: 10,
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 3,
-                  border: deployEnv === 'local' ? '1px solid rgba(34, 211, 238, 0.6)' : '1px solid var(--border-default)',
-                  background: deployEnv === 'local' ? 'rgba(34, 211, 238, 0.12)' : 'var(--bg-surface-2)',
-                }}
+                className={`rounded-[10px] p-3 text-left cursor-pointer flex flex-col gap-1 border transition-colors ${
+                  deployEnv === 'local'
+                    ? 'border-[rgba(200,247,81,0.45)] bg-[rgba(200,247,81,0.08)]'
+                    : 'border-line-2 bg-surface-2 hover:border-line-3'
+                }`}
                 onClick={() => handleSwitchDeployEnv('local')}
               >
-                <span style={{ fontSize: 13.5, fontWeight: 700, color: deployEnv === 'local' ? '#67e8f9' : '#e2e8f0', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  className={`text-[13px] font-semibold inline-flex items-center gap-2 ${
+                    deployEnv === 'local' ? 'text-volt' : 'text-ink-1'
+                  }`}
+                >
                   <FolderSearch size={14} aria-hidden="true" /> 1. 本机电脑上的项目
                 </span>
-                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                <span className="text-xs text-ink-3">
                   贴入电脑文件夹路径，自动帮你填好所有服务和日志
                 </span>
               </button>
 
               <button
                 type="button"
-                className={`card ${deployEnv === 'remote' ? 'project-pill active' : ''}`}
-                style={{
-                  padding: '11px 14px',
-                  borderRadius: 10,
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 3,
-                  border: deployEnv === 'remote' ? '1px solid rgba(34, 211, 238, 0.6)' : '1px solid var(--border-default)',
-                  background: deployEnv === 'remote' ? 'rgba(34, 211, 238, 0.12)' : 'var(--bg-surface-2)',
-                }}
+                className={`rounded-[10px] p-3 text-left cursor-pointer flex flex-col gap-1 border transition-colors ${
+                  deployEnv === 'remote'
+                    ? 'border-[rgba(200,247,81,0.45)] bg-[rgba(200,247,81,0.08)]'
+                    : 'border-line-2 bg-surface-2 hover:border-line-3'
+                }`}
                 onClick={() => handleSwitchDeployEnv('remote')}
               >
-                <span style={{ fontSize: 13.5, fontWeight: 700, color: deployEnv === 'remote' ? '#67e8f9' : '#e2e8f0', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  className={`text-[13px] font-semibold inline-flex items-center gap-2 ${
+                    deployEnv === 'remote' ? 'text-volt' : 'text-ink-1'
+                  }`}
+                >
                   <Globe size={14} aria-hidden="true" /> 2. 云服务器 / 远端项目
                 </span>
-                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                <span className="text-xs text-ink-3">
                   直接填服务器网址或 IP:端口，还可选挂 Git 仓库看报错代码
                 </span>
               </button>
             </div>
 
             {deployEnv === 'local' ? (
-              <div className="card" style={{ padding: 13, background: 'rgba(34, 211, 238, 0.05)', borderColor: 'rgba(34, 211, 238, 0.28)' }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: '#67e8f9' }}>
+              <div className="rounded-[10px] p-3 bg-code border border-line-1 flex flex-col gap-2">
+                <div className="text-xs font-semibold text-volt">
                   省事一步：贴入项目在本机电脑里的文件夹路径，自动扫描填充
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="text"
-                    className="field-input mono"
-                    placeholder="例如：C:\workspace\12306-main"
+                <div className="flex items-center gap-2">
+                  <Input
+                    className="ops-mono"
+                    placeholder="例如：D:\workspace\my-project"
                     value={discoverPath}
                     onChange={(e) => setDiscoverPath(e.target.value)}
                   />
                   <button
                     type="button"
-                    className="btn btn-cyan btn-sm"
+                    className="ops-btn-volt !min-h-[32px] shrink-0"
                     disabled={discovering}
                     onClick={handleRunDiscover}
-                    style={{ flexShrink: 0 }}
                   >
-                    <FolderSearch size={13} aria-hidden="true" /> {discovering ? '扫描中...' : '自动扫描填充'}
+                    <FolderSearch size={13} aria-hidden="true" />
+                    <span>{discovering ? '扫描中...' : '自动扫描填充'}</span>
                   </button>
                 </div>
                 {discoveredFiles.length > 0 && (
-                  <div className="ticket-sub" style={{ marginTop: 8 }}>
-                    已自动找到这些配置文件：<code className="mono">{discoveredFiles.slice(0, 6).join(', ')}</code>
+                  <div className="text-xs text-ink-3">
+                    已自动找到配置文件：
+                    <code className="ops-mono text-ink-2">{discoveredFiles.slice(0, 6).join(', ')}</code>
                   </div>
                 )}
               </div>
             ) : (
-              <div className="card" style={{ padding: 13, background: 'rgba(16, 185, 129, 0.06)', borderColor: 'rgba(16, 185, 129, 0.3)' }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4, color: '#6ee7b7' }}>
-                  接入云服务器项目只需 3 步：
-                </div>
-                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.6 }}>
-                  ① 下面填个项目名称和代号；② 在「服务列表」填入你的服务器网址（如 <code className="mono">https://你的域名/health</code>）或端口（如 <code className="mono">1.2.3.4:3306</code>）；③ 想看报错代码就选「关联 Git 代码库」，想拉日志或一键恢复就展开底部「高级配置」。
+              <div className="rounded-[10px] p-3 bg-code border border-line-1 flex flex-col gap-1">
+                <div className="text-xs font-semibold text-mint">接入云服务器项目只需 3 步：</div>
+                <div className="text-xs text-ink-2 leading-relaxed">
+                  ① 下面填个项目名称和代号；② 在「服务列表」填入服务器网址（如{' '}
+                  <code className="ops-mono">https://你的域名/health</code>）或端口（如{' '}
+                  <code className="ops-mono">1.2.3.4:3306</code>）；③ 想看报错代码就选「关联 Git 代码库」，想拉日志或一键恢复就展开底部「高级配置」。
                 </div>
               </div>
             )}
 
             {/* Step 2: 项目基础与源码模式 */}
-            <div className="grid-2">
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-key">项目英文代号 (projectKey) *</label>
-                <input
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="proj-key">
+                  项目英文代号 (projectKey) *
+                </label>
+                <Input
                   id="proj-key"
-                  className="field-input mono"
+                  className="ops-mono"
                   required
                   placeholder="英文/数字/短横线，如 my-blog-server"
                   value={form.projectKey}
@@ -998,11 +1391,12 @@ export function ProjectAccessView({
                 />
               </div>
 
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-name">项目中文名称 *</label>
-                <input
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="proj-name">
+                  项目中文名称 *
+                </label>
+                <Input
                   id="proj-name"
-                  className="field-input"
                   required
                   placeholder="方便自己认的名字，如 我的云端博客"
                   value={form.displayName}
@@ -1010,43 +1404,53 @@ export function ProjectAccessView({
                 />
               </div>
 
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-type">项目开发语言 (技术栈)</label>
-                <select
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="proj-type">
+                  项目开发语言 (技术栈)
+                </label>
+                <Select
                   id="proj-type"
-                  className="field-select"
+                  className="w-full"
+                  getPopupContainer={(node) => node.parentElement ?? document.body}
                   value={form.projectType}
-                  onChange={(e) => setForm((p) => ({ ...p, projectType: e.target.value }))}
-                >
-                  <option value="JAVA_SPRING">Java (Spring Boot)</option>
-                  <option value="PYTHON">Python</option>
-                  <option value="NODE">Node.js / 前端服务</option>
-                  <option value="GO">Go</option>
-                  <option value="DOCKER_COMPOSE">Docker 多服务组合</option>
-                  <option value="GENERIC">其他 / 不确定</option>
-                </select>
+                  onChange={(val) => setForm((p) => ({ ...p, projectType: val }))}
+                  options={[
+                    { value: 'JAVA_SPRING', label: 'Java (Spring Boot)' },
+                    { value: 'PYTHON', label: 'Python' },
+                    { value: 'NODE', label: 'Node.js / 前端服务' },
+                    { value: 'GO', label: 'Go' },
+                    { value: 'DOCKER_COMPOSE', label: 'Docker 多服务组合' },
+                    { value: 'GENERIC', label: '其他 / 不确定' },
+                  ]}
+                />
               </div>
 
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-source-mode">要不要关联代码 (源码定位方式)</label>
-                <select
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="proj-source-mode">
+                  要不要关联代码 (源码定位方式)
+                </label>
+                <Select
                   id="proj-source-mode"
-                  className="field-select"
+                  className="w-full"
+                  getPopupContainer={(node) => node.parentElement ?? document.body}
                   value={form.sourceMode}
-                  onChange={(e) => setForm((p) => ({ ...p, sourceMode: e.target.value }))}
-                >
-                  <option value="NONE">不关联代码 (NONE · 纯远端黑盒探测)</option>
-                  <option value="REMOTE_GIT">关联远端 Git 仓库 (REMOTE_GIT · 只读浅克隆沙箱)</option>
-                  <option value="LOCAL_PATH">关联本机文件夹 (LOCAL_PATH · 本地白名单目录)</option>
-                </select>
+                  onChange={(val) => setForm((p) => ({ ...p, sourceMode: val }))}
+                  options={[
+                    { value: 'NONE', label: '不关联代码 (NONE · 纯远端黑盒探测)' },
+                    { value: 'REMOTE_GIT', label: '关联远端 Git 仓库 (REMOTE_GIT · 只读浅克隆)' },
+                    { value: 'LOCAL_PATH', label: '关联本机文件夹 (LOCAL_PATH · 白名单目录)' },
+                  ]}
+                />
               </div>
 
               {form.sourceMode === 'LOCAL_PATH' && (
-                <div className="field-group">
-                  <label className="field-label" htmlFor="proj-repo-root">本机代码文件夹路径 (repoRoot)</label>
-                  <input
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-repo-root">
+                    本机代码文件夹路径 (repoRoot)
+                  </label>
+                  <Input
                     id="proj-repo-root"
-                    className="field-input mono"
+                    className="ops-mono"
                     value={form.repoRoot ?? ''}
                     onChange={(e) => setForm((p) => ({ ...p, repoRoot: e.target.value }))}
                   />
@@ -1055,21 +1459,25 @@ export function ProjectAccessView({
 
               {form.sourceMode === 'REMOTE_GIT' && (
                 <>
-                  <div className="field-group">
-                    <label className="field-label" htmlFor="proj-git-url">Git 仓库网址 (HTTPS)</label>
-                    <input
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-git-url">
+                      Git 仓库网址 (HTTPS)
+                    </label>
+                    <Input
                       id="proj-git-url"
-                      className="field-input mono"
+                      className="ops-mono"
                       placeholder="https://github.com/你的用户名/仓库名.git"
                       value={form.gitRepoUrl ?? ''}
                       onChange={(e) => setForm((p) => ({ ...p, gitRepoUrl: e.target.value }))}
                     />
                   </div>
-                  <div className="field-group">
-                    <label className="field-label" htmlFor="proj-git-branch">代码分支 (gitBranch)</label>
-                    <input
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-git-branch">
+                      代码分支 (gitBranch)
+                    </label>
+                    <Input
                       id="proj-git-branch"
-                      className="field-input mono"
+                      className="ops-mono"
                       value={form.gitBranch ?? 'main'}
                       onChange={(e) => setForm((p) => ({ ...p, gitBranch: e.target.value }))}
                     />
@@ -1077,11 +1485,13 @@ export function ProjectAccessView({
                 </>
               )}
 
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-base-pkg">你的代码包名或目录前缀 (basePackage · 选填，过滤框架堆栈)</label>
-                <input
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="proj-base-pkg">
+                  代码包名或目录前缀 (basePackage · 选填)
+                </label>
+                <Input
                   id="proj-base-pkg"
-                  className="field-input mono"
+                  className="ops-mono"
                   placeholder="不确定可以留空，如 com.mycompany.shop"
                   value={form.basePackage ?? ''}
                   onChange={(e) => setForm((p) => ({ ...p, basePackage: e.target.value }))}
@@ -1090,227 +1500,270 @@ export function ProjectAccessView({
             </div>
 
             {/* 定时巡检开关 */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, background: 'var(--bg-code)', border: '1px solid var(--border-subtle)' }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
+            <div className="flex items-center justify-between gap-4 flex-wrap p-3 rounded-[10px] bg-code border border-line-1">
+              <div className="flex items-center gap-3">
+                <Switch
+                  size="small"
                   checked={form.patrolEnabled}
-                  onChange={(e) => setForm((p) => ({ ...p, patrolEnabled: e.target.checked }))}
+                  onChange={(checked) => setForm((p) => ({ ...p, patrolEnabled: checked }))}
                 />
-                开启后台自动巡检（异常自动建单 · 活跃指纹去重防刷屏）
-              </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#94a3b8' }}>
-                每隔多少秒查一次：
-                <input
-                  type="number"
+                <span className="text-[13px] text-ink-1">
+                  开启后台自动巡检（异常自动建单 · 活跃指纹去重防刷屏）
+                </span>
+              </div>
+              <div className="inline-flex items-center gap-2 text-xs text-ink-3">
+                <span>巡检间隔（秒）：</span>
+                <InputNumber
                   min={15}
                   max={3600}
-                  className="field-input mono"
-                  style={{ width: 88, padding: '4px 8px' }}
+                  size="small"
+                  className="ops-mono w-24"
                   value={form.patrolIntervalSec}
-                  onChange={(e) => setForm((p) => ({ ...p, patrolIntervalSec: Number(e.target.value) || 60 }))}
+                  onChange={(val) => setForm((p) => ({ ...p, patrolIntervalSec: Number(val) || 60 }))}
                 />
-              </label>
+              </div>
             </div>
 
-            {/* 服务列表编辑器（带清晰中文列标题） */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="field-label">这个项目包含哪些服务（填网址或 服务器IP:端口，共 {form.topology.length} 个）</span>
-                <button type="button" className="btn btn-sm" onClick={addTopologyNode}>
-                  <Plus size={12} aria-hidden="true" /> 添加一个服务
+            {/* 服务列表编辑器 */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="ops-field-label text-ink-2">
+                  这个项目包含哪些服务（填网址或 服务器IP:端口，共 {form.topology.length} 个）
+                </span>
+                <button
+                  type="button"
+                  className="ops-btn-volt-link !min-h-[30px] !text-xs"
+                  onClick={addTopologyNode}
+                >
+                  <Plus size={13} aria-hidden="true" />
+                  <span>添加一个服务</span>
                 </button>
               </div>
-              {form.topology.length > 0 && (
-                <div
-                  className="ticket-sub"
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1.2fr 84px 80px 1.7fr 1fr 1.2fr 34px',
-                    gap: 6,
-                    padding: '0 2px',
-                  }}
-                >
-                  <span>服务编号</span>
-                  <span>中文名称</span>
-                  <span>类型</span>
-                  <span>检查方式</span>
-                  <span>网址 或 IP:端口</span>
-                  <span>本机容器(选填)</span>
-                  <span>依赖谁 (dependsOn)</span>
-                  <span />
+
+              {form.topology.length === 0 ? (
+                <div className="rounded-[10px] border border-dashed border-line-2 p-4 text-center text-xs text-ink-3">
+                  暂未添加服务节点，点击右上角「添加一个服务」或使用上方自动扫描填充。
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2 overflow-x-auto pb-1">
+                  <div className="grid grid-cols-[96px_116px_88px_72px_minmax(150px,1.5fr)_100px_100px_32px] gap-2 px-1 text-xs text-ink-3 min-w-[780px]">
+                    <span>服务编号</span>
+                    <span>中文名称</span>
+                    <span>类型</span>
+                    <span>方式</span>
+                    <span>网址 或 IP:端口</span>
+                    <span>本机容器</span>
+                    <span>依赖谁</span>
+                    <span />
+                  </div>
+                  {form.topology.map((node, idx) => (
+                    <div
+                      key={`${node.id}-${idx}`}
+                      className="grid grid-cols-[96px_116px_88px_72px_minmax(150px,1.5fr)_100px_100px_32px] gap-2 items-center min-w-[780px]"
+                    >
+                      <Input
+                        size="small"
+                        className="ops-mono"
+                        placeholder="如 web"
+                        value={node.id}
+                        onChange={(e) => updateTopologyNode(idx, { id: e.target.value })}
+                      />
+                      <Input
+                        size="small"
+                        placeholder="如 主网站"
+                        value={node.name}
+                        onChange={(e) => updateTopologyNode(idx, { name: e.target.value })}
+                      />
+                      <Select
+                        size="small"
+                        getPopupContainer={(el) => el.parentElement ?? document.body}
+                        value={node.domain}
+                        onChange={(val) => updateTopologyNode(idx, { domain: val })}
+                        options={[
+                          { value: 'APP', label: '网站/接口' },
+                          { value: 'DB', label: '数据库' },
+                          { value: 'REDIS', label: '缓存' },
+                          { value: 'MQ', label: '消息队列' },
+                        ]}
+                      />
+                      <Select
+                        size="small"
+                        getPopupContainer={(el) => el.parentElement ?? document.body}
+                        value={node.protocol}
+                        onChange={(val) => updateTopologyNode(idx, { protocol: val })}
+                        options={[
+                          { value: 'HTTP', label: '网址' },
+                          { value: 'TCP', label: '端口' },
+                        ]}
+                      />
+                      <Input
+                        size="small"
+                        className="ops-mono"
+                        placeholder="https://... 或 IP:端口"
+                        value={node.endpoint}
+                        onChange={(e) => updateTopologyNode(idx, { endpoint: e.target.value })}
+                      />
+                      <Input
+                        size="small"
+                        className="ops-mono"
+                        placeholder="选填"
+                        value={node.containerName ?? ''}
+                        onChange={(e) => updateTopologyNode(idx, { containerName: e.target.value || null })}
+                      />
+                      <Input
+                        size="small"
+                        className="ops-mono"
+                        placeholder="如 db,redis"
+                        value={(node.dependsOn ?? []).join(',')}
+                        onChange={(e) =>
+                          updateTopologyNode(idx, {
+                            dependsOn: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                      />
+                      <Button
+                        type="text"
+                        danger
+                        size="small"
+                        onClick={() => removeTopologyNode(idx)}
+                        aria-label="删除服务"
+                        icon={<Trash2 size={13} aria-hidden="true" />}
+                      />
+                    </div>
+                  ))}
                 </div>
               )}
-              {form.topology.map((node, idx) => (
-                <div
-                  key={`${node.id}-${idx}`}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1.2fr 84px 80px 1.7fr 1fr 1.2fr 34px',
-                    gap: 6,
-                    alignItems: 'center',
-                  }}
-                >
-                  <input
-                    className="field-input mono"
-                    placeholder="如 web"
-                    value={node.id}
-                    onChange={(e) => updateTopologyNode(idx, { id: e.target.value })}
-                  />
-                  <input
-                    className="field-input"
-                    placeholder="如 主网站"
-                    value={node.name}
-                    onChange={(e) => updateTopologyNode(idx, { name: e.target.value })}
-                  />
-                  <select
-                    className="field-select"
-                    value={node.domain}
-                    onChange={(e) => updateTopologyNode(idx, { domain: e.target.value })}
-                  >
-                    <option value="APP">网站/接口</option>
-                    <option value="DB">数据库</option>
-                    <option value="REDIS">缓存</option>
-                    <option value="MQ">消息队列</option>
-                  </select>
-                  <select
-                    className="field-select"
-                    value={node.protocol}
-                    onChange={(e) => updateTopologyNode(idx, { protocol: e.target.value })}
-                  >
-                    <option value="HTTP">网址</option>
-                    <option value="TCP">端口</option>
-                  </select>
-                  <input
-                    className="field-input mono"
-                    placeholder="https://... 或 IP:端口"
-                    value={node.endpoint}
-                    onChange={(e) => updateTopologyNode(idx, { endpoint: e.target.value })}
-                  />
-                  <input
-                    className="field-input mono"
-                    placeholder="选填"
-                    value={node.containerName ?? ''}
-                    onChange={(e) => updateTopologyNode(idx, { containerName: e.target.value || null })}
-                  />
-                  <input
-                    className="field-input mono"
-                    placeholder="如 db,redis"
-                    value={(node.dependsOn ?? []).join(',')}
-                    onChange={(e) =>
-                      updateTopologyNode(idx, {
-                        dependsOn: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => removeTopologyNode(idx)}
-                    aria-label="删除服务"
-                  >
-                    <Trash2 size={12} aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
             </div>
 
-            {/* 渐进披露：多源日志 & 远端自愈接口 */}
-            <details className="disclosure">
+            {/* 高级配置折叠区：日志源 & 远端自愈 Webhook */}
+            <details className="ops-disclosure">
               <summary>
-                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（白名单 HITL Webhook · {form.remediationWebhooks.length}）
+                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（白名单 HITL Webhook ·{' '}
+                {form.remediationWebhooks.length}）
               </summary>
-              <div className="disclosure-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="field-label">日志来源（本机文件 / Docker 容器 / 服务器日志网址）</span>
-                    <button type="button" className="btn btn-sm" onClick={addLogSource}>
-                      <Plus size={12} aria-hidden="true" /> 添加日志来源
+              <div className="ops-disclosure-body flex flex-col gap-4">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ops-field-label text-ink-2">
+                      日志来源（本机文件 / Docker 容器 / 服务器日志网址）
+                    </span>
+                    <button
+                      type="button"
+                      className="ops-btn-volt-link !min-h-[28px] !text-xs"
+                      onClick={addLogSource}
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      <span>添加日志来源</span>
                     </button>
                   </div>
                   {form.logSources.map((src, idx) => (
                     <div
                       key={`${src.id}-${idx}`}
-                      style={{ display: 'grid', gridTemplateColumns: '1fr 150px 2fr 1fr auto', gap: 6 }}
+                      className="grid grid-cols-[1fr_140px_2fr_1fr_32px] gap-2 items-center"
                     >
-                      <input
-                        className="field-input"
+                      <Input
+                        size="small"
                         placeholder="日志名称"
                         value={src.name}
                         onChange={(e) => updateLogSource(idx, { name: e.target.value })}
                       />
-                      <select
-                        className="field-select"
+                      <Select
+                        size="small"
+                        getPopupContainer={(el) => el.parentElement ?? document.body}
                         value={src.type}
-                        onChange={(e) => updateLogSource(idx, { type: e.target.value as LogSourceConfig['type'] })}
-                      >
-                        <option value="LOCAL_FILE">本机日志文件</option>
-                        <option value="DOCKER_CONTAINER">本机容器日志</option>
-                        <option value="REMOTE_HTTP_TAIL">服务器日志网址</option>
-                      </select>
-                      <input
-                        className="field-input mono"
+                        onChange={(val) => updateLogSource(idx, { type: val as LogSourceConfig['type'] })}
+                        options={[
+                          { value: 'LOCAL_FILE', label: '本机日志文件' },
+                          { value: 'DOCKER_CONTAINER', label: '本机容器日志' },
+                          { value: 'REMOTE_HTTP_TAIL', label: '服务器日志网址' },
+                        ]}
+                      />
+                      <Input
+                        size="small"
+                        className="ops-mono"
                         placeholder="文件名 / 容器名 / https://服务器日志网址"
                         value={src.pathOrTarget}
                         onChange={(e) => updateLogSource(idx, { pathOrTarget: e.target.value })}
                       />
-                      <input
-                        className="field-input mono"
+                      <Input
+                        size="small"
+                        className="ops-mono"
                         placeholder="密码环境变量名(选填)"
                         value={src.authHeaderEnv ?? ''}
                         onChange={(e) => updateLogSource(idx, { authHeaderEnv: e.target.value || null })}
                       />
-                      <button type="button" className="btn btn-sm" onClick={() => removeLogSource(idx)} aria-label="删除日志源">
-                        <Trash2 size={12} aria-hidden="true" />
-                      </button>
+                      <Button
+                        type="text"
+                        danger
+                        size="small"
+                        onClick={() => removeLogSource(idx)}
+                        aria-label="删除日志源"
+                        icon={<Trash2 size={13} aria-hidden="true" />}
+                      />
                     </div>
                   ))}
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="field-label">服务器一键恢复接口（只有你点同意后才会调用）</span>
-                    <button type="button" className="btn btn-sm" onClick={addWebhook}>
-                      <Plus size={12} aria-hidden="true" /> 添加恢复接口
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ops-field-label text-ink-2">
+                      服务器一键恢复接口（只有你点同意后才会调用）
+                    </span>
+                    <button
+                      type="button"
+                      className="ops-btn-volt-link !min-h-[28px] !text-xs"
+                      onClick={addWebhook}
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      <span>添加恢复接口</span>
                     </button>
                   </div>
                   {form.remediationWebhooks.map((wh, idx) => (
                     <div
                       key={`${wh.id}-${idx}`}
-                      style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr 90px auto', gap: 6 }}
+                      className="grid grid-cols-[1fr_1fr_2fr_84px_32px] gap-2 items-center"
                     >
-                      <input
-                        className="field-input"
+                      <Input
+                        size="small"
                         placeholder="恢复动作名称"
                         value={wh.name}
                         onChange={(e) => updateWebhook(idx, { name: e.target.value })}
                       />
-                      <input
-                        className="field-input mono"
+                      <Input
+                        size="small"
+                        className="ops-mono"
                         placeholder="对应服务编号"
                         value={wh.targetNodeId}
                         onChange={(e) => updateWebhook(idx, { targetNodeId: e.target.value })}
                       />
-                      <input
-                        className="field-input mono"
+                      <Input
+                        size="small"
+                        className="ops-mono"
                         placeholder="https://你的服务器/recover"
                         value={wh.url}
                         onChange={(e) => updateWebhook(idx, { url: e.target.value })}
                       />
-                      <select
-                        className="field-select"
+                      <Select
+                        size="small"
+                        getPopupContainer={(el) => el.parentElement ?? document.body}
                         value={wh.method}
-                        onChange={(e) => updateWebhook(idx, { method: e.target.value })}
-                      >
-                        <option value="POST">POST</option>
-                        <option value="PUT">PUT</option>
-                      </select>
-                      <button type="button" className="btn btn-sm" onClick={() => removeWebhook(idx)} aria-label="删除 Webhook">
-                        <Trash2 size={12} aria-hidden="true" />
-                      </button>
+                        onChange={(val) => updateWebhook(idx, { method: val })}
+                        options={[
+                          { value: 'POST', label: 'POST' },
+                          { value: 'PUT', label: 'PUT' },
+                        ]}
+                      />
+                      <Button
+                        type="text"
+                        danger
+                        size="small"
+                        onClick={() => removeWebhook(idx)}
+                        aria-label="删除 Webhook"
+                        icon={<Trash2 size={13} aria-hidden="true" />}
+                      />
                     </div>
                   ))}
                 </div>
@@ -1318,11 +1771,11 @@ export function ProjectAccessView({
             </details>
           </div>
 
-          <div className="dialog-footer">
-            <button type="button" className="btn" onClick={closeModal}>
+          <div className="ops-dialog-footer">
+            <button type="button" className="ops-btn-text" onClick={closeModal}>
               取消
             </button>
-            <button type="submit" className="btn btn-cyan" disabled={saving}>
+            <button type="submit" className="ops-btn-volt" disabled={saving}>
               {saving ? '保存中...' : editingId ? '保存修改' : '保存并接入项目'}
             </button>
           </div>

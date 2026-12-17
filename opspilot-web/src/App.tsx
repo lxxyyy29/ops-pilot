@@ -1,20 +1,30 @@
+import { Input, Select } from 'antd';
 import {
   ArrowRight,
-  Database,
+  ChevronDown,
   Flame,
-  Layers,
   Link2,
   Radar,
   RotateCcw,
-  Shield,
-  Sparkles,
+  Search,
   Terminal,
-  Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { checkBackendHealth, liveApi } from './api/opspilotApi';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  checkBackendHealth,
+  clearAuthToken,
+  getAuthToken,
+  getStoredAuthUser,
+  liveApi,
+  setUnauthorizedHandler,
+  type AuthUser,
+} from './api/opspilotApi';
+import { subscribeTicketSse } from './api/sseClient';
+import { LoginModal } from './components/LoginModal';
+import { SettingsModal } from './components/SettingsModal';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
+import { PageHeader } from './components/PageHeader';
 import { ProjectAccessView } from './components/ProjectAccessView';
 import { ResilienceView } from './components/ResilienceView';
 import { TicketQueuePanel } from './components/TicketQueuePanel';
@@ -48,7 +58,7 @@ const DEMO_PROJECTS: ProjectProfile[] = [
     displayName: 'Ragent AI（预置本地档案）',
     projectType: 'JAVA_SPRING',
     sourceMode: 'LOCAL_PATH',
-    repoRoot: 'C:\\workspace\\ragent-main',
+    repoRoot: 'D:\\workspace\\ragent-main',
     gitRepoUrl: null,
     gitBranch: 'main',
     basePackage: 'com.nageoffer.ai.ragent',
@@ -290,6 +300,10 @@ export default function App() {
   const [activeView, setActiveView] = useState<NavView>('command');
   const [mode, setMode] = useState<'live' | 'demo'>('demo');
   const [backendOnline, setBackendOnline] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => getStoredAuthUser());
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [loginHint, setLoginHint] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [simStatus, setSimStatus] = useState<SimulatorStatus>(initialDemo.simulatorStatus);
   const [cacheStats, setCacheStats] = useState<CacheStats>(initialDemo.cacheStats);
@@ -317,6 +331,67 @@ export default function App() {
   const [lastScanSummary, setLastScanSummary] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // 纯界面层加载状态与工单 4 列筛选状态（不改动任何接口与业务逻辑）
+  const [refreshing, setRefreshing] = useState(false);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [ticketDomainFilter, setTicketDomainFilter] = useState<string>('ALL');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<string>('ALL');
+  const [ticketSearch, setTicketSearch] = useState<string>('');
+
+  // 动效开关：系统开启「减少动态效果」时仍默认强开（可一键关闭），偏好持久化到 localStorage
+  const [motionOn, setMotionOn] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('opspilot.motion');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('ops-motion-force', motionOn);
+    try {
+      window.localStorage.setItem('opspilot.motion', motionOn ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [motionOn]);
+
+  // 光标聚光：指针经过面板 / 卡片时写入 --mx / --my，由 CSS 绘制极淡的跟随辉光（纯装饰，不拦截事件）
+  useEffect(() => {
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches) return;
+    let raf = 0;
+    let px = 0;
+    let py = 0;
+    let spotEl: HTMLElement | null = null;
+    const applySpot = () => {
+      raf = 0;
+      if (!spotEl) return;
+      const rect = spotEl.getBoundingClientRect();
+      spotEl.style.setProperty('--mx', `${Math.round(px - rect.left)}px`);
+      spotEl.style.setProperty('--my', `${Math.round(py - rect.top)}px`);
+    };
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') return;
+      const target =
+        ev.target instanceof Element
+          ? ev.target.closest(
+              '.ops-panel, .ops-chaos-card, .ops-guard-card, .ops-guard-banner, .ops-hitl-card, .ops-evidence-card, .ops-query-bar, .ops-topo-frame',
+            )
+          : null;
+      if (!(target instanceof HTMLElement)) return;
+      spotEl = target;
+      px = ev.clientX;
+      py = ev.clientY;
+      if (!raf) raf = window.requestAnimationFrame(applySpot);
+    };
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
+
   const eventSeqRef = useRef(3000);
   const ticketIdSeqRef = useRef(104);
   const timersRef = useRef<number[]>([]);
@@ -337,29 +412,52 @@ export default function App() {
   }, []);
 
   const refreshLiveData = useCallback(async () => {
-    const [sim, list, stats, gov] = await Promise.all([
-      liveApi.getSimulatorStatus(),
-      liveApi.listTickets(),
-      liveApi.getCacheStats(),
-      liveApi.getGovernanceStatus(),
-    ]);
-    setSimStatus(sim);
-    setTickets(list);
-    setCacheStats(stats);
-    setGovernanceStatus(gov);
-    if (list.length > 0) {
-      setSelectedTicketId((prev) => (prev && list.some((t) => t.id === prev) ? prev : list[0].id));
+    setRefreshing(true);
+    try {
+      const [sim, list, stats, gov] = await Promise.all([
+        liveApi.getSimulatorStatus(),
+        liveApi.listTickets(),
+        liveApi.getCacheStats(),
+        liveApi.getGovernanceStatus(),
+      ]);
+      setSimStatus(sim);
+      setTickets(list);
+      setCacheStats(stats);
+      setGovernanceStatus(gov);
+      if (list.length > 0) {
+        setSelectedTicketId((prev) => (prev && list.some((t) => t.id === prev) ? prev : list[0].id));
+      }
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthUser(null);
+      setLoginHint('登录态已过期或无权限，请重新登录');
+      setLoginModalOpen(true);
+      showToast('登录已过期，请重新登录');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    checkBackendHealth().then((ok) => {
+    checkBackendHealth().then(async (ok) => {
       if (!active) return;
       setBackendOnline(ok);
-      if (ok) {
-        setMode('live');
-        refreshLiveData().catch(() => {});
+      if (ok && getAuthToken()) {
+        try {
+          const user = await liveApi.fetchMe();
+          if (!active) return;
+          setAuthUser(user);
+          setMode('live');
+          refreshLiveData().catch(() => {});
+        } catch {
+          clearAuthToken();
+          if (active) setAuthUser(null);
+        }
       }
     });
     return () => {
@@ -373,100 +471,83 @@ export default function App() {
   const isSelectedTicketTerminal =
     selectedTicketStatus !== null && TERMINAL_TICKET_STATUSES.has(selectedTicketStatus);
 
-  // Live 模式下自动接入真实 EventSource SSE 与 HITL 审批单查询
+  // Live 模式下使用 fetchEventSource 订阅 SSE（携带 Authorization: Bearer 与 Last-Event-ID 断线回放）
   useEffect(() => {
     if (mode !== 'live' || !selectedTicketId) return;
-    let cancelled = false;
-    let es: EventSource | null = null;
-    let reconnectFailures = 0;
+    const token = getAuthToken();
+    if (!token) {
+      setLoginHint('请先登录以接入实时排障流');
+      setLoginModalOpen(true);
+      return;
+    }
 
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+    let latestEventId = 0;
+
+    setEventsLoading(true);
     liveApi
       .getTicketEvents(selectedTicketId, 0)
       .then((history) => {
-        if (!cancelled) {
-          setEventsByTicket((prev) => ({ ...prev, [selectedTicketId]: history }));
+        if (cancelled) return;
+        setEventsByTicket((prev) => ({ ...prev, [selectedTicketId]: history }));
+        if (history.length > 0) {
+          latestEventId = history[history.length - 1].id;
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setEventsLoading(false);
+        }
+        // 终态工单无需建立长连接
+        if (cancelled || isSelectedTicketTerminal) return;
+
+        unsubscribe = subscribeTicketSse({
+          ticketId: selectedTicketId,
+          token,
+          lastEventId: latestEventId > 0 ? latestEventId : undefined,
+          onEvent: (newEvent) => {
+            if (cancelled) return;
+            setEventsByTicket((prev) => {
+              const list = prev[selectedTicketId] ?? [];
+              if (list.some((item) => item.id === newEvent.id)) return prev;
+              return { ...prev, [selectedTicketId]: [...list, newEvent] };
+            });
+            if (
+              newEvent.eventType === 'hitl_card' ||
+              newEvent.eventType === 'verify_result' ||
+              newEvent.eventType === 'state_change' ||
+              newEvent.eventType === 'rca_report' ||
+              newEvent.eventType === 'done'
+            ) {
+              refreshLiveData().catch(() => {});
+              refreshLiveActions(selectedTicketId);
+            }
+          },
+          onUnauthorized: () => {
+            clearAuthToken();
+            setAuthUser(null);
+            setLoginHint('实时流认证失败或已过期，请重新登录');
+            setLoginModalOpen(true);
+          },
+          onDone: () => {
+            refreshLiveData().catch(() => {});
+            refreshLiveActions(selectedTicketId);
+          },
+          onError: () => {
+            // 非 401 异常已在 sseClient 内部完成指数退避重试
+          },
+        });
+      });
 
     refreshLiveActions(selectedTicketId);
 
-    // 终态工单（如 RESOLVED / DEGRADED_DONE / REJECTED / FAILED）无需再建立 SSE 长连接，
-    // 避免服务端 complete() 关闭流后浏览器 EventSource 每 3 秒自动重连并触发原生 error 事件刷屏
-    if (isSelectedTicketTerminal) {
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    es = new EventSource(`/api/tickets/${selectedTicketId}/stream`);
-    const eventTypes: OpsTicketEvent['eventType'][] = [
-      'state_change',
-      'rag_hit',
-      'tool_call',
-      'tool_result',
-      'thought',
-      'rca_report',
-      'hitl_card',
-      'verify_result',
-      'error',
-      'done',
-    ];
-
-    const listener = (rawEvt: Event) => {
-      const evt = rawEvt as MessageEvent;
-      // 浏览器原生连接断开/重连触发的 'error' 不是服务端推送的业务错误事件（evt.data 为 undefined），
-      // 严禁将其伪造成「排障过程中遇到异常 {}」写入时间线
-      if (evt.type === 'error' && (typeof evt.data !== 'string' || evt.data.trim() === '')) {
-        reconnectFailures += 1;
-        if (es && (es.readyState === EventSource.CLOSED || reconnectFailures >= 3)) {
-          es.close();
-          es = null;
-        }
-        return;
-      }
-
-      reconnectFailures = 0;
-      const eventId = Number(evt.lastEventId) || Date.now();
-      const newEvent: OpsTicketEvent = {
-        id: eventId,
-        ticketId: selectedTicketId,
-        eventType: evt.type as OpsTicketEvent['eventType'],
-        agentName: 'OpsPilot-Live',
-        payloadJson: typeof evt.data === 'string' ? evt.data : '{}',
-        createTime: new Date().toISOString(),
-      };
-      setEventsByTicket((prev) => {
-        const list = prev[selectedTicketId] ?? [];
-        if (list.some((item) => item.id === eventId)) return prev;
-        return { ...prev, [selectedTicketId]: [...list, newEvent] };
-      });
-      if (evt.type === 'done') {
-        if (es) {
-          es.close();
-          es = null;
-        }
-      }
-      if (
-        evt.type === 'hitl_card' ||
-        evt.type === 'verify_result' ||
-        evt.type === 'state_change' ||
-        evt.type === 'rca_report' ||
-        evt.type === 'done'
-      ) {
-        refreshLiveData().catch(() => {});
-        refreshLiveActions(selectedTicketId);
-      }
-    };
-
-    eventTypes.forEach((t) => es?.addEventListener(t, listener));
     return () => {
       cancelled = true;
-      if (es) {
-        es.close();
-      }
+      unsubscribe?.();
     };
-  }, [mode, selectedTicketId, isSelectedTicketTerminal, refreshLiveData, refreshLiveActions]);
+  }, [mode, selectedTicketId, isSelectedTicketTerminal, authUser, refreshLiveData, refreshLiveActions]);
 
   // Live 模式下在治理视图定时拉取遥测
   useEffect(() => {
@@ -490,6 +571,11 @@ export default function App() {
         showToast('本地后端 :8080 尚未启动，当前保持「演示模式」可直接完整体验');
         return;
       }
+      if (!getAuthToken()) {
+        setLoginHint('后端已连通，请先登录后切换至直连模式');
+        setLoginModalOpen(true);
+        return;
+      }
       setMode('live');
       await refreshLiveData();
       showToast('已切换至直连后端模式（Spring Boot :8080）');
@@ -499,7 +585,22 @@ export default function App() {
     }
   };
 
+  const requireRole = (allowed: Array<'VIEWER' | 'ONCALL_SRE' | 'ADMIN'>, actionLabel: string): boolean => {
+    if (mode !== 'live') return true;
+    if (!authUser) {
+      setLoginHint(`执行「${actionLabel}」前请先登录`);
+      setLoginModalOpen(true);
+      return false;
+    }
+    if (!allowed.includes(authUser.role)) {
+      showToast(`当前角色 ${authUser.role} 无权执行「${actionLabel}」`);
+      return false;
+    }
+    return true;
+  };
+
   const handleTriggerFault = async (domain: SimFaultDomain) => {
+    if (!requireRole(['ADMIN'], `制造 ${domain} 故障`)) return;
     setBusyAction(domain);
     try {
       if (mode === 'live') {
@@ -644,6 +745,8 @@ export default function App() {
   };
 
   const handleDispatchAlert = async (domain: FaultDomain, stormBurst = false) => {
+    // 直连模式下 /api/alerts/ingest 需 ONCALL_SRE / ADMIN 登录态（或外部 HMAC 签名），演示模式不拦截
+    if (!requireRole(['ONCALL_SRE', 'ADMIN'], '注入故障告警')) return;
     setBusyAction('ALERT');
     try {
       const rand = Math.random().toString(16).slice(2, 8).toUpperCase();
@@ -957,6 +1060,7 @@ export default function App() {
     setHitlBusy(true);
     try {
       if (mode === 'live') {
+        if (!requireRole(['ONCALL_SRE', 'ADMIN'], 'HITL 审批决策')) return;
         const res = await liveApi.submitHitlDecision(ticketId, actionId, decision, reason, operator);
         await Promise.all([refreshLiveData(), refreshLiveActions(ticketId)]);
         const history = await liveApi.getTicketEvents(ticketId, 0);
@@ -1486,6 +1590,38 @@ export default function App() {
     }
   };
 
+  const filteredTickets = useMemo(() => {
+    const kw = ticketSearch.trim().toLowerCase();
+    return tickets.filter((t) => {
+      if (ticketDomainFilter !== 'ALL' && t.faultDomain !== ticketDomainFilter) return false;
+      if (ticketStatusFilter !== 'ALL') {
+        if (ticketStatusFilter === 'IN_PROGRESS') {
+          if (!['PENDING', 'INVESTIGATING', 'EXECUTING', 'VERIFYING'].includes(t.status)) return false;
+        } else if (ticketStatusFilter === 'FAILED_GROUP') {
+          if (!['FAILED', 'EXEC_FAILED', 'MANUAL_REQUIRED', 'REJECTED', 'TIMEOUT_CLOSED'].includes(t.status)) {
+            return false;
+          }
+        } else if (t.status !== ticketStatusFilter) {
+          return false;
+        }
+      }
+      if (kw) {
+        const haystack = `${t.ticketNo} ${t.serviceName} ${t.alertFingerprint} ${t.alertPayload || ''}`.toLowerCase();
+        if (!haystack.includes(kw)) return false;
+      }
+      return true;
+    });
+  }, [tickets, ticketDomainFilter, ticketStatusFilter, ticketSearch]);
+
+  const hasActiveTicketFilter =
+    ticketDomainFilter !== 'ALL' || ticketStatusFilter !== 'ALL' || ticketSearch.trim() !== '';
+
+  const resetTicketFilters = () => {
+    setTicketDomainFilter('ALL');
+    setTicketStatusFilter('ALL');
+    setTicketSearch('');
+  };
+
   const selectedTicket = tickets.find((t) => t.id === selectedTicketId) ?? null;
   const selectedEvents = selectedTicketId ? eventsByTicket[selectedTicketId] ?? [] : [];
   const selectedActions = selectedTicketId ? actionsByTicket[selectedTicketId] ?? [] : [];
@@ -1498,91 +1634,202 @@ export default function App() {
     Boolean(simStatus.simulator.mqConsumerPaused) || (simStatus.mqLag?.consumerLag ?? 0) > 0,
   ].filter(Boolean).length;
 
+  const liveLoadingStatus = refreshing
+    ? '正在刷新故障工单与平台数据'
+    : projectBusy
+      ? '正在探测接入项目状态'
+      : '';
+
+  const [scenarioMenuOpen, setScenarioMenuOpen] = useState(false);
+  const scenarioMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!scenarioMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (scenarioMenuRef.current && !scenarioMenuRef.current.contains(e.target as Node)) {
+        setScenarioMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setScenarioMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [scenarioMenuOpen]);
+
+  const DOMAIN_CHIPS = [
+    { value: 'ALL', label: '全部' },
+    { value: 'DB', label: 'DB' },
+    { value: 'APP', label: 'APP' },
+    { value: 'REDIS', label: 'Redis' },
+    { value: 'MQ', label: 'MQ' },
+    { value: 'UNKNOWN', label: '复合' },
+  ] as const;
+
+  const SCENARIO_ITEMS = [
+    {
+      key: 'db-hitl' as const,
+      index: '01',
+      title: '数据库卡死 + 人工确认 (慢 SQL / HITL)',
+      desc: 'AI 查出慢查询 → 暂停等你授权 → 自动清理并复查恢复',
+    },
+    {
+      key: 'compound' as const,
+      index: '02',
+      title: '缓存 + 消息同时堵车 (Redis + MQ 复合 DAG)',
+      desc: '同时注入大 Key 与消息积压，验证多智能体并行分工排查',
+    },
+    {
+      key: 'storm' as const,
+      index: '03',
+      title: '100 条重复报错合并 (告警风暴收敛)',
+      desc: '模拟 1 秒涌入 100 条告警，验证 Redis Lua 去重仅建 1 单',
+    },
+  ];
+
   return (
-    <div className="app-shell">
-      <aside className="sidebar" aria-label="主功能导航">
-        <div className="brand-header">
-          <div className="brand-icon">
-            <Shield size={18} aria-hidden="true" />
+    <div className="ops-shell">
+      <p className="sr-only" role="status" aria-live="polite">
+        {liveLoadingStatus}
+      </p>
+
+      <aside className="ops-sidebar scroller" aria-label="主功能导航">
+        <div className="ops-brand">
+          <div className="ops-brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+              <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.4" />
+              <circle cx="9" cy="9" r="4" stroke="currentColor" strokeWidth="1.1" strokeOpacity="0.65" />
+              <circle cx="9" cy="9" r="1.8" fill="currentColor" />
+              <path d="M9 2V5M16 9H13" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+            </svg>
           </div>
-          <div>
-            <div className="brand-name">OpsPilot</div>
-            <div className="brand-tagline">智能故障排障助手</div>
+          <div className="min-w-0">
+            <div className="ops-brand-name">OPSPILOT</div>
+            <div className="ops-brand-sub">AIOPS CONTROL DECK</div>
           </div>
         </div>
 
-        <nav className="nav-list" aria-label="页面切换">
+        <nav className="ops-nav-list" aria-label="页面切换">
           <button
             type="button"
-            className={`nav-item ${activeView === 'command' ? 'active' : ''}`}
+            className={`ops-nav-item ${activeView === 'command' ? 'active' : ''}`}
             aria-current={activeView === 'command' ? 'page' : undefined}
             onClick={() => setActiveView('command')}
           >
-            <div className="nav-item-top">
-              <span className="nav-item-label">
-                <Terminal size={16} aria-hidden="true" /> 智能排障台
+            <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Terminal size={16} className="ops-nav-icon" aria-hidden="true" />
+                <span className="ops-nav-title truncate">智能排障台</span>
               </span>
-              {pendingApprovalCount > 0 && <span className="badge badge-warn">{pendingApprovalCount} 待确认</span>}
+              {pendingApprovalCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 ops-mono text-[11px] text-amber shrink-0">
+                  <span className="ops-dot ops-dot-amber !w-1.5 !h-1.5" aria-hidden="true" />
+                  <span>{pendingApprovalCount}</span>
+                </span>
+              )}
             </div>
-            <span className="nav-item-desc">AI 查根因 (RCA) + 人工确认 (HITL)</span>
+            <span className="ops-nav-desc">AI 查根因 (RCA) + 人工确认 (HITL)</span>
+            <Terminal size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
+            <span className="ops-nav-short-label">排障台</span>
+            {pendingApprovalCount > 0 && (
+              <span className="ops-nav-dock-dot bg-amber" aria-hidden="true" />
+            )}
           </button>
 
           <button
             type="button"
-            className={`nav-item ${activeView === 'chaos' ? 'active' : ''}`}
+            className={`ops-nav-item ${activeView === 'chaos' ? 'active' : ''}`}
             aria-current={activeView === 'chaos' ? 'page' : undefined}
             onClick={() => setActiveView('chaos')}
           >
-            <div className="nav-item-top">
-              <span className="nav-item-label">
-                <Flame size={16} aria-hidden="true" /> 故障模拟实验室
+            <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Flame size={16} className="ops-nav-icon" aria-hidden="true" />
+                <span className="ops-nav-title truncate">故障模拟实验室</span>
               </span>
-              {activeFaultCount > 0 && <span className="badge badge-danger">{activeFaultCount} 模拟中</span>}
+              {activeFaultCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 ops-mono text-[11px] text-flame shrink-0">
+                  <span className="ops-dot ops-dot-flame !w-1.5 !h-1.5" aria-hidden="true" />
+                  <span>{activeFaultCount}</span>
+                </span>
+              )}
             </div>
-            <span className="nav-item-desc">安全制造 DB/APP/Redis/MQ 故障</span>
+            <span className="ops-nav-desc">安全制造 DB / APP / Redis / MQ 故障</span>
+            <Flame size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
+            <span className="ops-nav-short-label">模拟室</span>
+            {activeFaultCount > 0 && (
+              <span className="ops-nav-dock-dot bg-flame" aria-hidden="true" />
+            )}
           </button>
 
           <button
             type="button"
-            className={`nav-item ${activeView === 'resilience' ? 'active' : ''}`}
+            className={`ops-nav-item ${activeView === 'resilience' ? 'active' : ''}`}
             aria-current={activeView === 'resilience' ? 'page' : undefined}
             onClick={() => setActiveView('resilience')}
           >
-            <div className="nav-item-top">
-              <span className="nav-item-label">
-                <Radar size={16} aria-hidden="true" /> 系统安全防护
+            <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Radar size={16} className="ops-nav-icon" aria-hidden="true" />
+                <span className="ops-nav-title truncate">系统安全防护</span>
               </span>
-              {governanceStatus.circuitBreaker.state !== 'CLOSED' && (
-                <span className="badge badge-danger">已切备用</span>
+              {governanceStatus.circuitBreaker.state !== 'CLOSED' ? (
+                <span className="inline-flex items-center gap-1 ops-mono text-[10.5px] text-flame shrink-0">
+                  <span className="ops-dot ops-dot-flame !w-1.5 !h-1.5" aria-hidden="true" />
+                  <span>OPEN</span>
+                </span>
+              ) : (
+                <span className="ops-dot ops-dot-mint !w-1.5 !h-1.5 shrink-0 opacity-70" aria-hidden="true" />
               )}
             </div>
-            <span className="nav-item-desc">熔断降级、防饥饿限流、布隆防穿透</span>
+            <span className="ops-nav-desc">熔断降级、防饥饿限流、布隆防穿透</span>
+            <Radar size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
+            <span className="ops-nav-short-label">安全防护</span>
+            {governanceStatus.circuitBreaker.state !== 'CLOSED' && (
+              <span className="ops-nav-dock-dot bg-flame" aria-hidden="true" />
+            )}
           </button>
 
           <button
             type="button"
-            className={`nav-item ${activeView === 'projects' ? 'active' : ''}`}
+            className={`ops-nav-item ${activeView === 'projects' ? 'active' : ''}`}
             aria-current={activeView === 'projects' ? 'page' : undefined}
             onClick={() => setActiveView('projects')}
           >
-            <div className="nav-item-top">
-              <span className="nav-item-label">
-                <Link2 size={16} aria-hidden="true" /> 我的项目监控
+            <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Link2 size={16} className="ops-nav-icon" aria-hidden="true" />
+                <span className="ops-nav-title truncate">我的项目监控</span>
               </span>
               {projectStatus && (
-                <span className={`badge ${projectStatus.overallStatus === 'HEALTHY' ? 'badge-ok' : 'badge-warn'}`}>
+                <span
+                  className={`ops-mono text-[11px] shrink-0 ${
+                    projectStatus.overallStatus === 'HEALTHY' ? 'text-mint' : 'text-amber'
+                  }`}
+                >
                   {projectStatus.upCount}/{projectStatus.totalCount}
                 </span>
               )}
             </div>
-            <span className="nav-item-desc">本机/服务器接入与拓扑根因归约</span>
+            <span className="ops-nav-desc">本机 / 服务器接入与拓扑根因归约</span>
+            <Link2 size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
+            <span className="ops-nav-short-label">项目监控</span>
+            {projectStatus && projectStatus.overallStatus !== 'HEALTHY' && (
+              <span className="ops-nav-dock-dot bg-amber" aria-hidden="true" />
+            )}
           </button>
         </nav>
 
-        <div className="sidebar-footer">
-          <details className="disclosure">
-            <summary>后台运行组件 (底层中间件 4)</summary>
-            <div className="disclosure-body mono" style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div className="ops-sidebar-footer">
+          <details className="ops-disclosure">
+            <summary>后台运行组件 (中间件 4)</summary>
+            <div className="ops-disclosure-body ops-mono text-[11px] text-ink-3 flex flex-col gap-1">
               <div>● MySQL :13306</div>
               <div>● PG16 Vector :15432</div>
               <div>● Redis :16379</div>
@@ -1596,6 +1843,21 @@ export default function App() {
         activeView={activeView}
         mode={mode}
         backendOnline={backendOnline}
+        refreshing={refreshing}
+        motionOn={motionOn}
+        authUser={authUser}
+        onOpenLogin={() => {
+          setLoginHint(null);
+          setLoginModalOpen(true);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onLogout={() => {
+          liveApi.logout();
+          setAuthUser(null);
+          setMode('demo');
+          showToast('已退出登录并切回演示模式');
+        }}
+        onToggleMotion={() => setMotionOn((prev) => !prev)}
         onChangeMode={handleChangeMode}
         onRefresh={() => {
           if (mode === 'live') {
@@ -1606,159 +1868,265 @@ export default function App() {
               })
               .catch(() => {});
           } else {
-            showToast('当前是演示模式，点任意场景卡即可直接体验');
+            showToast('当前是演示模式，点右上角「注入演示故障」即可直接体验');
           }
         }}
       />
 
-      <main className="workspace">
+      <main className="ops-workspace">
         {activeView === 'command' && (
-          <>
-            <section className="card scenario-bar" aria-label="快速体验场景">
-              <div className="scenario-bar-head">
-                <h2 className="scenario-bar-title">
-                  <Sparkles size={15} color="#22d3ee" aria-hidden="true" />
-                  快速体验：选一个典型故障场景点一下，看 AI 怎么干活
-                </h2>
+          <div key="command" className="ops-view-enter ops-stagger flex flex-col gap-3.5 min-w-0">
+            <PageHeader
+              eyebrow="01 / INCIDENT COMMAND"
+              title="智能排障台"
+              lead="AI 自动取证定位根因 (RCA)，高危修复经你授权确认 (HITL) 后执行并复查。"
+              action={
+                <div className="relative" ref={scenarioMenuRef}>
+                  <button
+                    type="button"
+                    className="ops-btn-volt"
+                    disabled={busyAction !== null}
+                    aria-haspopup="menu"
+                    aria-expanded={scenarioMenuOpen}
+                    onClick={() => setScenarioMenuOpen((prev) => !prev)}
+                  >
+                    <span>注入演示故障</span>
+                    <ChevronDown
+                      size={14}
+                      className={`transition-transform duration-200 ${scenarioMenuOpen ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {scenarioMenuOpen && (
+                    <div
+                      className="ops-scenario-menu absolute right-0 top-[calc(100%+8px)] z-40"
+                      role="menu"
+                      aria-label="演示故障场景列表"
+                    >
+                      {SCENARIO_ITEMS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="menuitem"
+                          className="ops-scenario-option"
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            setScenarioMenuOpen(false);
+                            handleRunScenario(item.key);
+                          }}
+                        >
+                          <span className="ops-scenario-num">{item.index}</span>
+                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                            <span className="text-[13px] font-semibold text-ink-1 leading-snug">
+                              {item.title}
+                            </span>
+                            <span className="text-[11.5px] text-ink-3 leading-relaxed">
+                              {item.desc}
+                            </span>
+                          </div>
+                          <ArrowRight size={14} className="text-ink-4 mt-0.5 shrink-0" aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              }
+            />
+
+            {/* 48px 紧凑查询条 */}
+            <section className="ops-query-bar" aria-label="故障工单筛选区">
+              <div className="ops-chip-group" role="group" aria-label="故障域筛选">
+                {DOMAIN_CHIPS.map((chip) => {
+                  const active = ticketDomainFilter === chip.value;
+                  return (
+                    <button
+                      key={chip.value}
+                      type="button"
+                      className={`ops-chip ${active ? 'active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => setTicketDomainFilter(chip.value)}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="ops-query-divider hidden lg:inline-block" aria-hidden="true" />
+
+              <Select
+                id="cmd-filter-status"
+                aria-label="工单状态筛选"
+                className="w-full sm:w-[172px]"
+                value={ticketStatusFilter}
+                onChange={setTicketStatusFilter}
+                options={[
+                  { value: 'ALL', label: '全部状态' },
+                  { value: 'PENDING_APPROVAL', label: '等你确认 (HITL)' },
+                  { value: 'IN_PROGRESS', label: '排查 / 修复中' },
+                  { value: 'RESOLVED', label: '已修好 (RESOLVED)' },
+                  { value: 'DEGRADED_DONE', label: '规则降级完成' },
+                  { value: 'FAILED_GROUP', label: '需人工处理 / 关闭' },
+                ]}
+              />
+
+              <Input
+                id="cmd-filter-keyword"
+                aria-label="关键词搜索"
+                allowClear
+                className="flex-1 min-w-[160px]"
+                prefix={<Search size={13} className="text-ink-3" aria-hidden="true" />}
+                placeholder="搜索编号、服务名或异常摘要"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+              />
+
+              <div className="flex items-center gap-1 ml-auto shrink-0">
                 <button
                   type="button"
-                  className="btn btn-sm btn-emerald"
+                  className="ops-btn-text !min-h-[32px]"
+                  disabled={!hasActiveTicketFilter}
+                  onClick={resetTicketFilters}
+                >
+                  重置
+                </button>
+                <button
+                  type="button"
+                  className="ops-btn-text !min-h-[32px]"
                   disabled={busyAction !== null}
                   onClick={() => handleRecoverFault('ALL')}
                 >
-                  <RotateCcw size={13} aria-hidden="true" /> 恢复全部模拟故障
-                </button>
-              </div>
-
-              <div className="scenario-grid">
-                <button
-                  type="button"
-                  className="scenario-card"
-                  disabled={busyAction !== null}
-                  onClick={() => handleRunScenario('db-hitl')}
-                >
-                  <div className="scenario-card-title">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Database size={14} color="#f59e0b" aria-hidden="true" /> 1. 数据库卡死 + 人工确认 (慢 SQL / HITL)
-                    </span>
-                    <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
-                  </div>
-                  <span className="scenario-card-desc">
-                    体验完整闭环：AI 查出慢查询（慢 SQL）→ 暂停等你点「同意」（HITL）→ 自动清理并复查恢复。
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="scenario-card"
-                  disabled={busyAction !== null}
-                  onClick={() => handleRunScenario('compound')}
-                >
-                  <div className="scenario-card-title">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Layers size={14} color="#a78bfa" aria-hidden="true" /> 2. 缓存 + 消息同时堵车 (Redis + MQ 复合 DAG)
-                    </span>
-                    <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
-                  </div>
-                  <span className="scenario-card-desc">
-                    同时制造缓存塞满（大 Key）和消息积压（MQ Lag），看多智能体（Multi-Agent）并行分工排查。
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="scenario-card"
-                  disabled={busyAction !== null}
-                  onClick={() => handleRunScenario('storm')}
-                >
-                  <div className="scenario-card-title">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Zap size={14} color="#22d3ee" aria-hidden="true" /> 3. 100 条重复报错合并 (告警风暴收敛)
-                    </span>
-                    <ArrowRight size={14} color="#94a3b8" aria-hidden="true" />
-                  </div>
-                  <span className="scenario-card-desc">
-                    模拟 1 秒内涌入 100 条同样报错，验证 Redis Lua 自动去重收敛只建 1 张工单，绝不刷屏。
-                  </span>
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>恢复模拟故障</span>
                 </button>
               </div>
             </section>
 
-            <div className="command-grid">
+            {/* 首屏核心驾驶舱：左队列 + 右事故现场 */}
+            <div className="ops-command-grid">
               <TicketQueuePanel
-                tickets={tickets}
+                tickets={filteredTickets}
+                totalCount={tickets.length}
                 selectedTicketId={selectedTicketId}
+                loading={refreshing && tickets.length === 0}
+                hasActiveFilter={hasActiveTicketFilter}
                 onSelectTicket={setSelectedTicketId}
+                onResetFilters={resetTicketFilters}
               />
 
               <AgentTimelineStage
                 ticket={selectedTicket}
                 events={selectedEvents}
                 actions={selectedActions}
+                loading={eventsLoading}
                 replaying={replaying}
                 hitlBusy={hitlBusy}
                 onSimulateDisconnectReplay={handleSimulateDisconnectReplay}
                 onHitlDecision={handleHitlDecision}
               />
             </div>
-          </>
+          </div>
         )}
 
         {activeView === 'chaos' && (
-          <ChaosLabView
-            simStatus={simStatus}
-            busyAction={busyAction}
-            onTriggerFault={handleTriggerFault}
-            onRecoverFault={handleRecoverFault}
-            onJumpToInvestigate={handleJumpToInvestigate}
-          />
+          <div key="chaos" className="ops-view-enter min-w-0">
+            <ChaosLabView
+              simStatus={simStatus}
+              busyAction={busyAction}
+              onTriggerFault={handleTriggerFault}
+              onRecoverFault={handleRecoverFault}
+              onJumpToInvestigate={handleJumpToInvestigate}
+            />
+          </div>
         )}
 
         {activeView === 'resilience' && (
-          <ResilienceView
-            cacheStats={cacheStats}
-            governanceStatus={governanceStatus}
-            mode={mode}
-            scanning={scanning}
-            govBusy={govBusy}
-            lastScanSummary={lastScanSummary}
-            onRunBloomScan={handleRunBloomScan}
-            onRefreshGovernance={handleRefreshGovernance}
-            onResetCircuit={handleResetCircuit}
-            onSimulateCircuitTrip={handleSimulateCircuitTrip}
-          />
+          <div key="resilience" className="ops-view-enter min-w-0">
+            <ResilienceView
+              cacheStats={cacheStats}
+              governanceStatus={governanceStatus}
+              mode={mode}
+              scanning={scanning}
+              govBusy={govBusy}
+              lastScanSummary={lastScanSummary}
+              onRunBloomScan={handleRunBloomScan}
+              onRefreshGovernance={handleRefreshGovernance}
+              onResetCircuit={handleResetCircuit}
+              onSimulateCircuitTrip={handleSimulateCircuitTrip}
+            />
+          </div>
         )}
 
         {activeView === 'projects' && (
-          <ProjectAccessView
-            mode={mode}
-            projects={projects}
-            selectedProjectId={selectedProjectId}
-            statusSnapshot={projectStatus}
-            deepStatus={projectDeepStatus}
-            busy={projectBusy}
-            latestDiagnosis={latestProjectDiagnosis}
-            onSelectProject={(id) => {
-              setSelectedProjectId(id);
-              refreshProjectStatus(id);
-            }}
-            onRefreshStatus={refreshProjectStatus}
-            onDiscover={handleDiscoverProject}
-            onSaveProject={handleSaveProject}
-            onDeleteProject={handleDeleteProject}
-            onReadSourceSnippet={handleReadProjectSource}
-            onDiagnoseProject={handleDiagnoseProject}
-            onOpenTicket={(tid) => {
-              setSelectedTicketId(tid);
-              setActiveView('command');
-            }}
-          />
+          <div key="projects" className="ops-view-enter min-w-0">
+            <ProjectAccessView
+              mode={mode}
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              statusSnapshot={projectStatus}
+              deepStatus={projectDeepStatus}
+              busy={projectBusy}
+              latestDiagnosis={latestProjectDiagnosis}
+              onSelectProject={(id) => {
+                setSelectedProjectId(id);
+                refreshProjectStatus(id);
+              }}
+              onRefreshStatus={refreshProjectStatus}
+              onDiscover={handleDiscoverProject}
+              onSaveProject={handleSaveProject}
+              onDeleteProject={handleDeleteProject}
+              onReadSourceSnippet={handleReadProjectSource}
+              onDiagnoseProject={handleDiagnoseProject}
+              onOpenTicket={(tid) => {
+                setSelectedTicketId(tid);
+                setActiveView('command');
+              }}
+            />
+          </div>
         )}
       </main>
 
+      <SettingsModal
+        open={settingsOpen}
+        onCancel={() => setSettingsOpen(false)}
+        onSaved={async (savedBase, online) => {
+          setSettingsOpen(false);
+          setBackendOnline(online);
+          if (online) {
+            showToast(savedBase ? `已切换后端地址：${savedBase}` : '已切换为同源反代模式');
+            if (getAuthToken()) {
+              await refreshLiveData().catch(() => {});
+            }
+          } else {
+            showToast('地址已保存，但当前无法连通，保持演示模式');
+          }
+        }}
+      />
+
+      <LoginModal
+        open={loginModalOpen}
+        hint={loginHint}
+        onCancel={() => {
+          setLoginModalOpen(false);
+          setLoginHint(null);
+          if (!authUser) {
+            setMode('demo');
+          }
+        }}
+        onSuccess={async (user) => {
+          setAuthUser(user);
+          setLoginModalOpen(false);
+          setLoginHint(null);
+          setBackendOnline(true);
+          setMode('live');
+          await refreshLiveData().catch(() => {});
+          showToast(`已登录 ${user.username}（${user.role}）并切换至直连模式`);
+        }}
+      />
+
       {toast && (
-        <div className="toast-banner" role="status" aria-live="polite">
-          <span className="dot dot-cyan" aria-hidden="true" />
+        <div className="ops-toast" role="status" aria-live="polite">
+          <span className="ops-dot ops-dot-volt" aria-hidden="true" />
           <span>{toast}</span>
         </div>
       )}

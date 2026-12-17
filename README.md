@@ -99,3 +99,8 @@ flowchart BT
    cd opspilot-web; npm install; npm run dev
    ```
    *(前端内置 Live / 互动演示双模切换，无需启动后端亦可预览完整排障流、项目接入、故障锁定结论卡与 HITL 审批闭环)*
+5. **全栈容器一键启动（可选，含前端多阶段构建 + Nginx 网关）**：
+   ```powershell
+   docker compose up -d --build
+   ```
+   浏览器访问 `http://127.0.0.1`，默认账号见 `.env.example`（`oncall-sre / sre123` 等，首次部署请改 `.env`）；直连后端需先登录，`viewer` 只读、`oncall-sre` 可审批、`admin` 可操作靶场。详细说明见 `README-PHASE1.md`，桌面端打包见 `opspilot-desktop/README.md`。

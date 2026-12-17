@@ -3,6 +3,7 @@ package com.opspilot.controller;
 import com.opspilot.common.model.Result;
 import com.opspilot.gov.circuit.LlmCircuitBreaker;
 import com.opspilot.gov.ratelimit.PriorityAgingRateLimiter;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -37,6 +38,7 @@ public class GovernanceController {
     }
 
     @PostMapping("/circuit/reset")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<Map<String, Object>> resetCircuit() {
         circuitBreaker.reset();
         return Result.ok(circuitBreaker.snapshot());

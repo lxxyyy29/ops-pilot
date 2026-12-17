@@ -1,0 +1,16 @@
+# 构建上下文瘦身：避免把依赖、构建产物、本地数据卷送进 Docker daemon
+.git
+.git-sandbox
+.github
+.vscode
+.idea
+**/node_modules
+**/dist
+**/target
+docker-data
+logs
+*.log
+.env
+.env.*
+!.env.example
+opspilot-desktop/src-tauri/gen

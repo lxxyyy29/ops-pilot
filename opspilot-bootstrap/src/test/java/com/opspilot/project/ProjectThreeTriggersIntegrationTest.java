@@ -20,8 +20,13 @@ import com.opspilot.project.TargetProjectModels.ProjectUpsertRequest;
 import com.opspilot.project.TargetProjectModels.TopologyNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -58,6 +63,9 @@ class ProjectThreeTriggersIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Value("${opspilot.security.webhook.secret:dev-only-webhook-secret}")
+    private String webhookSecret;
 
     @Test
     void shouldSupportAllThreeTriggersPatrolDeduplicationAndStructuredVerdictPersistence() throws Exception {
@@ -118,7 +126,7 @@ class ProjectThreeTriggersIntegrationTest {
 
             // ==================== 2. 入口二：标准告警 Webhook 携带 projectKey ====================
             String webhookFp = "webhook:" + projectKey + ":" + suffix;
-            Result<Map<String, Object>> ingestResp = alertController.ingest(new AlertIngestRequest(
+            AlertIngestRequest webhookPayload = new AlertIngestRequest(
                     project.displayName(),
                     webhookFp,
                     FaultDomain.APP,
@@ -126,7 +134,10 @@ class ProjectThreeTriggersIntegrationTest {
                     Map.of("summary", "Prometheus 告警：订单接口 500 飙升"),
                     false,
                     projectKey
-            ));
+            );
+            byte[] rawBody = objectMapper.writeValueAsBytes(webhookPayload);
+            String signature = hmacSha256Hex(webhookSecret, rawBody);
+            Result<Map<String, Object>> ingestResp = alertController.ingest(signature, rawBody, null);
             assertThat(ingestResp.code()).isEqualTo(0);
             assertThat(ingestResp.data().get("projectKey")).isEqualTo(projectKey);
             assertThat(((Number) ingestResp.data().get("targetProjectId")).longValue()).isEqualTo(project.id());
@@ -170,6 +181,16 @@ class ProjectThreeTriggersIntegrationTest {
             closeActiveTicketQuietly(webhookTicketId);
             closeActiveTicketQuietly(patrolTicketId);
             targetProjectService.deleteProject(project.id());
+        }
+    }
+
+    private static String hmacSha256Hex(String secret, byte[] body) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return HexFormat.of().formatHex(mac.doFinal(body));
+        } catch (Exception ex) {
+            throw new IllegalStateException("计算 Webhook HMAC 签名失败", ex);
         }
     }
 

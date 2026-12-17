@@ -1,0 +1,21 @@
+opspilot:
+  security:
+    webhook:
+      signature-enabled: true
+  simulator:
+    enabled: ${OPSPILOT_SIMULATOR_ENABLED:false}
+  workspace:
+    allowed-roots: ${OPSPILOT_ALLOWED_ROOTS:}
+    git-sandbox-dir: ${OPSPILOT_GIT_SANDBOX_DIR:/var/lib/opspilot/git-sandbox}
+  targets:
+    ragent:
+      root-dir: ${OPSPILOT_RAGENT_DIR:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

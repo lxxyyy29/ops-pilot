@@ -76,7 +76,7 @@ public class TargetProjectService {
             ProjectSecurityValidator securityValidator,
             TopologyRootCauseReducer rootCauseReducer,
             ObjectMapper objectMapper,
-            @Value("${opspilot.targets.ragent.root-dir:C:\\workspace\\ragent-main}") String defaultRagentRootDir) {
+            @Value("${opspilot.targets.ragent.root-dir:}") String defaultRagentRootDir) {
         this.projectMapper = projectMapper;
         this.opspilotJdbcTemplate = opspilotJdbcTemplate;
         this.securityValidator = securityValidator;

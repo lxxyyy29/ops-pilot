@@ -5,6 +5,8 @@ import com.opspilot.common.exception.ErrorCode;
 import com.opspilot.common.model.Result;
 import com.opspilot.common.spi.TargetProbePort;
 import com.opspilot.simulator.FaultSimulator;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,7 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 四域可控故障靶场 REST 接口（DB / APP / REDIS / MQ 一键触发、恢复与状态查看）
+ * 四域可控故障靶场 REST 接口（Phase 1 加固：高危触发/恢复限定 ADMIN 且受 opspilot.simulator.enabled 控制）。
  */
 @RestController
 @RequestMapping("/api/simulator")
@@ -25,19 +27,26 @@ public class SimulatorController {
 
     private final FaultSimulator faultSimulator;
     private final TargetProbePort targetProbePort;
+    private final boolean simulatorEnabled;
 
-    public SimulatorController(FaultSimulator faultSimulator, TargetProbePort targetProbePort) {
+    public SimulatorController(
+            FaultSimulator faultSimulator,
+            TargetProbePort targetProbePort,
+            @Value("${opspilot.simulator.enabled:true}") boolean simulatorEnabled) {
         this.faultSimulator = faultSimulator;
         this.targetProbePort = targetProbePort;
+        this.simulatorEnabled = simulatorEnabled;
     }
 
     @PostMapping("/fault/{domain}/trigger")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<Map<String, Object>> triggerFault(
             @PathVariable String domain,
             @RequestParam(defaultValue = "30") int durationSec,
             @RequestParam(defaultValue = "true") boolean saturatePool,
             @RequestParam(defaultValue = "512") int sizeKb,
             @RequestParam(defaultValue = "5000") int burstCount) {
+        ensureSimulatorEnabled();
         String normalized = domain.toUpperCase(Locale.ROOT);
         return switch (normalized) {
             case "DB" -> Result.ok(faultSimulator.triggerDbPoolExhaustion(durationSec));
@@ -50,7 +59,9 @@ public class SimulatorController {
     }
 
     @PostMapping("/fault/{domain}/recover")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<Map<String, Object>> recoverFault(@PathVariable String domain) {
+        ensureSimulatorEnabled();
         String normalized = domain.toUpperCase(Locale.ROOT);
         return switch (normalized) {
             case "DB" -> Result.ok(faultSimulator.recoverDbFault());
@@ -73,6 +84,7 @@ public class SimulatorController {
     @GetMapping("/status")
     public Result<Map<String, Object>> status() {
         Map<String, Object> data = new LinkedHashMap<>();
+        data.put("enabled", simulatorEnabled);
         data.put("simulator", faultSimulator.snapshotStatus());
         data.put("dbPool", targetProbePort.getHikariPoolMetrics());
         data.put("appThreadPool", targetProbePort.getJvmThreadPoolMetrics());
@@ -86,5 +98,11 @@ public class SimulatorController {
     @GetMapping("/order/{orderNo}")
     public Result<Map<String, Object>> simulateOrder(@PathVariable String orderNo) {
         return Result.ok(faultSimulator.simulateOrderEndpoint(orderNo));
+    }
+
+    private void ensureSimulatorEnabled() {
+        if (!simulatorEnabled) {
+            throw new BizException(ErrorCode.TOOL_PERMISSION_DENIED, "当前环境已关闭故障靶场写入操作");
+        }
     }
 }

@@ -27,20 +27,159 @@ interface ApiResult<T> {
   timestamp: number;
 }
 
+export type UserRole = 'VIEWER' | 'ONCALL_SRE' | 'ADMIN';
+
+export interface AuthUser {
+  username: string;
+  role: UserRole;
+}
+
+export interface LoginResult {
+  token: string;
+  tokenType: string;
+  expiresIn: number;
+  username: string;
+  role: UserRole;
+}
+
+const API_BASE_STORAGE_KEY = 'opspilot_api_base_url';
+
+/** 桌面端（Tauri WebView）无法用同源相对路径访问后端，未手动配置时默认指向本机 8080 后端 */
+function isTauriRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as Record<string, unknown>;
+  return '__TAURI_INTERNALS__' in w || '__TAURI__' in w;
+}
+
+export function getApiBaseUrl(): string {
+  try {
+    const raw = window.localStorage.getItem(API_BASE_STORAGE_KEY) ?? '';
+    const saved = raw.trim().replace(/\/+$/, '');
+    if (saved) return saved;
+  } catch {
+    // ignore
+  }
+  return isTauriRuntime() ? 'http://127.0.0.1:8080' : '';
+}
+
+export function setApiBaseUrl(baseUrl: string): void {
+  try {
+    const normalized = baseUrl.trim().replace(/\/+$/, '');
+    if (!normalized) {
+      window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function buildApiUrl(path: string): string {
+  const base = getApiBaseUrl();
+  if (!base) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+const TOKEN_STORAGE_KEY = 'opspilot_jwt_token';
+const USER_STORAGE_KEY = 'opspilot_auth_user';
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+export function getAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string): void {
+  try {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } catch {
+    // 忽略无痕模式或存储配额异常
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(USER_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function getStoredAuthUser(): AuthUser | null {
+  try {
+    const raw = window.localStorage.getItem(USER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthUser>;
+    if (!parsed.username || !parsed.role) return null;
+    return { username: parsed.username, role: parsed.role };
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuthUser(user: AuthUser): void {
+  try {
+    window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * 保护 19 位雪花 ID（如 ops_ticket_action.id / actionId），防止 JS JSON.parse IEEE-754 精度丢失导致审批 404
+ * （后端 Phase 1 已添加 JacksonConfig 全局转字符串，此处保留作为双保险兼容旧版后端）
  */
 function parseJsonPreservingSnowflakeIds<T>(rawText: string): T {
   const safeText = rawText.replace(/"(id|actionId)"\s*:\s*(\d{16,})/g, '"$1":"$2"');
   return JSON.parse(safeText) as T;
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+function buildAuthHeaders(extra?: HeadersInit): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (extra) {
+    if (extra instanceof Headers) {
+      extra.forEach((v, k) => {
+        headers[k] = v;
+      });
+    } else if (Array.isArray(extra)) {
+      for (const [k, v] of extra) {
+        headers[k] = v;
+      }
+    } else {
+      Object.assign(headers, extra);
+    }
+  }
+  return headers;
+}
+
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  options?: { skipAuthRedirect?: boolean },
+): Promise<T> {
+  const resp = await fetch(buildApiUrl(url), {
     ...init,
+    headers: buildAuthHeaders(init?.headers),
   });
   const rawText = await resp.text();
+  if (resp.status === 401 && !options?.skipAuthRedirect) {
+    clearAuthToken();
+    unauthorizedHandler?.();
+  }
   if (!resp.ok) {
     try {
       const errBody = parseJsonPreservingSnowflakeIds<Partial<ApiResult<unknown>>>(rawText);
@@ -65,7 +204,7 @@ export async function checkBackendHealth(): Promise<boolean> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 1600);
-    const resp = await fetch('/actuator/health', { signal: controller.signal });
+    const resp = await fetch(buildApiUrl('/actuator/health'), { signal: controller.signal });
     window.clearTimeout(timer);
     if (!resp.ok) return false;
     const data = (await resp.json()) as { status?: string };
@@ -76,6 +215,31 @@ export async function checkBackendHealth(): Promise<boolean> {
 }
 
 export const liveApi = {
+  // Phase 1: 无状态 JWT 认证接口（对齐 AuthController）
+  login: async (username: string, password: string): Promise<LoginResult> => {
+    const res = await requestJson<LoginResult>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ username: username.trim(), password }),
+      },
+      { skipAuthRedirect: true },
+    );
+    setAuthToken(res.token);
+    setStoredAuthUser({ username: res.username, role: res.role });
+    return res;
+  },
+  fetchMe: async (): Promise<AuthUser> => {
+    const user = await requestJson<AuthUser>('/api/auth/me', undefined, {
+      skipAuthRedirect: true,
+    });
+    setStoredAuthUser(user);
+    return user;
+  },
+  logout: (): void => {
+    clearAuthToken();
+  },
+
   getSimulatorStatus: () => requestJson<SimulatorStatus>('/api/simulator/status'),
   triggerFault: (domain: SimFaultDomain) => {
     const params =
@@ -107,16 +271,18 @@ export const liveApi = {
     actionId: string | number,
     decision: 'APPROVE' | 'REJECT',
     reason: string,
-    operator = 'oncall-sre',
+    _operator?: string,
   ) =>
     requestJson<HitlDecisionResult>(
       `/api/tickets/${ticketId}/actions/${encodeURIComponent(String(actionId))}/decision`,
       {
         method: 'POST',
-        headers: { 'X-Operator': operator.trim() || 'oncall-sre' },
+        // Phase 1 零信任：审批人身份由服务端从已验签 JWT 解析，前端不再发送 X-Operator
         body: JSON.stringify({
           decision,
-          reason: reason.trim() || (decision === 'APPROVE' ? '值班 SRE 审核通过' : '值班 SRE 驳回高危操作'),
+          reason:
+            reason.trim() ||
+            (decision === 'APPROVE' ? '值班 SRE 审核通过' : '值班 SRE 驳回高危操作'),
         }),
       },
     ),
@@ -161,7 +327,13 @@ export const liveApi = {
       body: JSON.stringify(options ?? {}),
     }),
   probeFakeTicketNo: async (fakeNo: string) => {
-    const resp = await fetch(`/api/tickets/${encodeURIComponent(fakeNo)}`);
+    const resp = await fetch(buildApiUrl(`/api/tickets/${encodeURIComponent(fakeNo)}`), {
+      headers: buildAuthHeaders(),
+    });
+    if (resp.status === 401) {
+      clearAuthToken();
+      unauthorizedHandler?.();
+    }
     return resp.status;
   },
   ingestAlert: (payload: {

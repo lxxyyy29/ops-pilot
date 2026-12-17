@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -36,10 +37,21 @@ public class GlobalExceptionHandler {
                 .body(Result.fail(ErrorCode.INVALID_ALERT_PAYLOAD, detail));
     }
 
+    /**
+     * @PreAuthorize 等方法级权限校验抛出的 AccessDeniedException（含 AuthorizationDeniedException）
+     * 必须返回 403，否则会被下面的 Exception 兜底误转成 500。
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<Result<Void>> handleAccessDenied(AccessDeniedException ex) {
+        log.warn("方法级权限拒绝: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Result.fail(ErrorCode.TOOL_PERMISSION_DENIED, "当前角色无权执行该操作"));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Result<Void>> handleUnexpected(Exception ex) {
         log.error("未捕获系统异常", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(Result.fail(ErrorCode.INTERNAL_ERROR, ex.getMessage()));
+                .body(Result.fail(ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.getMessage()));
     }
 }

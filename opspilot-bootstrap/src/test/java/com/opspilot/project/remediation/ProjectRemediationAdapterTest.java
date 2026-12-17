@@ -35,7 +35,7 @@ class ProjectRemediationAdapterTest {
     void shouldExecuteWhitelistedDockerStartAndRestartWithArgArrayAndBlockUnauthorizedTargets() {
         TargetProjectService projectService = mock(TargetProjectService.class);
         SafeCommandRunner runner = mock(SafeCommandRunner.class);
-        ProjectSecurityValidator validator = new ProjectSecurityValidator("C:\\workspace");
+        ProjectSecurityValidator validator = new ProjectSecurityValidator(System.getProperty("java.io.tmpdir"));
 
         ProjectProfileDto profile = new ProjectProfileDto(
                 10L, "demo-docker", "演示项目", "DOCKER_COMPOSE", "NONE",

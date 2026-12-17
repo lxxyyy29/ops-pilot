@@ -41,7 +41,7 @@ public class ProjectSecurityValidator {
 
     @Autowired
     public ProjectSecurityValidator(
-            @Value("${opspilot.workspace.allowed-roots:C:\\workspace\\targets,C:\\workspace}") String allowedRootsRaw) {
+            @Value("${opspilot.workspace.allowed-roots:}") String allowedRootsRaw) {
         this.allowedRoots = parseAllowedRoots(allowedRootsRaw);
     }
 
