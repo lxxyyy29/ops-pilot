@@ -19,6 +19,9 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
     @Select("SELECT * FROM ops_ticket WHERE active_fingerprint = #{activeFingerprint} LIMIT 1")
     OpsTicket selectByActiveFingerprint(@Param("activeFingerprint") String activeFingerprint);
 
+    @Select("SELECT * FROM ops_ticket WHERE alert_fingerprint = #{alertFingerprint} ORDER BY id DESC LIMIT 1")
+    OpsTicket selectLatestByAlertFingerprint(@Param("alertFingerprint") String alertFingerprint);
+
     @Select("""
             SELECT * FROM ops_ticket
             WHERE status IN ('INVESTIGATING', 'EXECUTING', 'VERIFYING')

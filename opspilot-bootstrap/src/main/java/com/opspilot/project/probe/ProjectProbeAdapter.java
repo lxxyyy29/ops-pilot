@@ -405,7 +405,11 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         if (cfg == null
                 || ((cfg.actuatorHealthUrl() == null || cfg.actuatorHealthUrl().isBlank())
                 && (cfg.metricsUrl() == null || cfg.metricsUrl().isBlank()))) {
-            return new RuntimeMetricsEvidence(false, null, false, "NOT_CONFIGURED", "", null, false, Map.of());
+            return new RuntimeMetricsEvidence(
+                    false, null, false, "NOT_CONFIGURED",
+                    "未配置运行态指标端点：请在项目档案的 probeConfig 中填写 Actuator 健康检查地址或 Prometheus 指标地址",
+                    null, false, Map.of()
+            );
         }
 
         boolean actuatorOk = false;

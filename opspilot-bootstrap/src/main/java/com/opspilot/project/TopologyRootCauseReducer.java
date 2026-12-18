@@ -17,7 +17,8 @@ import java.util.Set;
 /**
  * 确定性依赖拓扑根因归约器：
  * 给定服务拓扑（含 dependsOn 有向依赖边）与实时探活结果：
- * - 在线节点 -> HEALTHY
+ * - 在线节点且依赖链全部健康 -> HEALTHY
+ * - 在线节点但依赖链存在离线节点 -> CASCADING_IMPACT（在线·依赖受损，如 Neo4j 宕机时的 LightRAG）
  * - 离线且无任何离线依赖（或处于无外部根因的依赖环） -> ROOT_CAUSE_CANDIDATE（一级根因候选）
  * - 离线且存在至少一个离线下游依赖 -> CASCADING_IMPACT（连带受影响），并列出阻塞源节点名
  */
@@ -85,7 +86,17 @@ public class TopologyRootCauseReducer {
         for (TopologyNode node : nodes) {
             ProbeOutcome outcome = outcomes.getOrDefault(node.id(), new ProbeOutcome(false, 0L, "未探测"));
             if (outcome.up()) {
-                all.add(toStatus(node, outcome, "HEALTHY", List.of()));
+                // 端口仍可达但上游依赖已离线（如 Neo4j 宕机时 LightRAG /health 仍返回 200）：
+                // 标记为连带受损，避免 UI 把它误显示为完全健康的节点。
+                Set<String> downDeps = collectReachableDownDeps(node.id(), byId, downIds);
+                List<String> blockers = resolveBlockers(node, downDeps, effectiveRootIds, downIds, byId);
+                if (!blockers.isEmpty()) {
+                    ComponentHealthStatus status = toStatus(node, outcome, "CASCADING_IMPACT", List.copyOf(blockers));
+                    all.add(status);
+                    cascading.add(status);
+                } else {
+                    all.add(toStatus(node, outcome, "HEALTHY", List.of()));
+                }
                 continue;
             }
 
@@ -94,23 +105,8 @@ public class TopologyRootCauseReducer {
                 all.add(status);
                 roots.add(status);
             } else {
-                // 优先展示一级根因依赖，其次展示直接离线依赖
                 Set<String> downDeps = reachableDownDeps.getOrDefault(node.id(), Set.of());
-                List<String> blockers = new ArrayList<>();
-                for (String depId : downDeps) {
-                    if (effectiveRootIds.contains(depId)) {
-                        TopologyNode depNode = byId.get(depId);
-                        blockers.add(depNode != null ? depNode.name() : depId);
-                    }
-                }
-                if (blockers.isEmpty()) {
-                    for (String depId : node.safeDependsOn()) {
-                        if (downIds.contains(depId)) {
-                            TopologyNode depNode = byId.get(depId);
-                            blockers.add(depNode != null ? depNode.name() : depId);
-                        }
-                    }
-                }
+                List<String> blockers = resolveBlockers(node, downDeps, effectiveRootIds, downIds, byId);
                 ComponentHealthStatus status = toStatus(node, outcome, "CASCADING_IMPACT", List.copyOf(blockers));
                 all.add(status);
                 cascading.add(status);
@@ -118,6 +114,31 @@ public class TopologyRootCauseReducer {
         }
 
         return new ReductionResult(List.copyOf(all), List.copyOf(roots), List.copyOf(cascading));
+    }
+
+    private List<String> resolveBlockers(
+            TopologyNode node,
+            Set<String> downDeps,
+            Set<String> effectiveRootIds,
+            Set<String> downIds,
+            Map<String, TopologyNode> byId) {
+        // 优先展示一级根因依赖，其次展示直接离线依赖
+        List<String> blockers = new ArrayList<>();
+        for (String depId : downDeps) {
+            if (effectiveRootIds.contains(depId)) {
+                TopologyNode depNode = byId.get(depId);
+                blockers.add(depNode != null ? depNode.name() : depId);
+            }
+        }
+        if (blockers.isEmpty()) {
+            for (String depId : node.safeDependsOn()) {
+                if (downIds.contains(depId)) {
+                    TopologyNode depNode = byId.get(depId);
+                    blockers.add(depNode != null ? depNode.name() : depId);
+                }
+            }
+        }
+        return blockers;
     }
 
     private Set<String> collectReachableDownDeps(

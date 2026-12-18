@@ -146,6 +146,36 @@ class TargetProjectDiscoveryAndReducerTest {
     }
 
     @Test
+    void topologyReducerShouldMarkOnlineNodeWithDownDependencyAsCascadingImpact() {
+        TopologyRootCauseReducer reducer = new TopologyRootCauseReducer();
+        List<TopologyNode> nodes = List.of(
+                new TopologyNode("lightrag", "LightRAG 知识图谱", "APP", "HTTP", "http://127.0.0.1:9621/health", "lightrag", false, List.of("neo4j"), ""),
+                new TopologyNode("neo4j", "Neo4j 图数据库", "DB", "HTTP", "http://127.0.0.1:7474", "neo4j", true, List.of(), ""),
+                new TopologyNode("redis", "Redis 缓存", "REDIS", "TCP", "127.0.0.1:6379", null, true, List.of(), "")
+        );
+        Map<String, ProbeOutcome> outcomes = Map.of(
+                "lightrag", new ProbeOutcome(true, 5, "HTTP 200"),
+                "neo4j", new ProbeOutcome(false, 2, "连接失败"),
+                "redis", new ProbeOutcome(true, 1, "在线")
+        );
+
+        ReductionResult result = reducer.reduce(nodes, outcomes);
+
+        assertThat(result.rootCauseCandidates()).extracting(ComponentHealthStatus::id).containsExactly("neo4j");
+        ComponentHealthStatus lightrag = result.components().stream()
+                .filter(c -> "lightrag".equals(c.id())).findFirst().orElseThrow();
+        assertThat(lightrag.up()).isTrue();
+        assertThat(lightrag.role()).isEqualTo("CASCADING_IMPACT");
+        assertThat(lightrag.blockedBy()).containsExactly("Neo4j 图数据库");
+        assertThat(result.cascadingNodes()).extracting(ComponentHealthStatus::id).contains("lightrag");
+
+        ComponentHealthStatus redis = result.components().stream()
+                .filter(c -> "redis".equals(c.id())).findFirst().orElseThrow();
+        assertThat(redis.role()).isEqualTo("HEALTHY");
+        assertThat(redis.blockedBy()).isEmpty();
+    }
+
+    @Test
     void topologyReducerShouldDistinguishRootCauseFromCascadingImpactAndHandleCycles() {
         TopologyRootCauseReducer reducer = new TopologyRootCauseReducer();
 

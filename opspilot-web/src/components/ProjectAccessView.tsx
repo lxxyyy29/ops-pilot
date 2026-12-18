@@ -2,6 +2,7 @@ import { Button, Dropdown, Input, InputNumber, Popconfirm, Select, Switch, Table
 import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
+  Activity,
   ArrowRight,
   Box,
   Bug,
@@ -452,8 +453,8 @@ export function ProjectAccessView({
     return list.filter((c) => {
       if (domainFilter !== 'ALL' && c.domain !== domainFilter) return false;
       if (roleFilter === 'ROOT' && !(!c.up && c.role === 'ROOT_CAUSE_CANDIDATE')) return false;
-      if (roleFilter === 'CASCADING' && !(!c.up && c.role === 'CASCADING_IMPACT')) return false;
-      if (roleFilter === 'HEALTHY' && !c.up) return false;
+      if (roleFilter === 'CASCADING' && c.role !== 'CASCADING_IMPACT') return false;
+      if (roleFilter === 'HEALTHY' && !(c.up && c.role === 'HEALTHY')) return false;
       if (kw) {
         const hay = `${c.name} ${c.id} ${c.endpoint} ${c.containerName ?? ''} ${c.detail}`.toLowerCase();
         if (!hay.includes(kw)) return false;
@@ -476,7 +477,7 @@ export function ProjectAccessView({
       key: 'name',
       width: 240,
       render: (_val, comp) => {
-        const isCascading = !comp.up && comp.role === 'CASCADING_IMPACT';
+        const isCascading = comp.role === 'CASCADING_IMPACT';
         return (
           <div className="flex flex-col gap-1 min-w-0">
             <div className="text-[13.5px] font-semibold text-ink-1 truncate">{comp.name}</div>
@@ -506,20 +507,31 @@ export function ProjectAccessView({
       width: 175,
       render: (_val, comp) => {
         const isRoot = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
+        const isCascading = comp.role === 'CASCADING_IMPACT';
         return (
           <div className="flex flex-col items-start gap-1">
             <span
               className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                comp.up ? 'text-mint' : isRoot ? 'text-flame' : 'text-amber'
+                isRoot ? 'text-flame' : isCascading ? 'text-amber' : comp.up ? 'text-mint' : 'text-amber'
               }`}
             >
               <span
                 className={`ops-dot ${
-                  comp.up ? 'ops-dot-mint' : isRoot ? 'ops-dot-flame' : 'ops-dot-amber'
+                  isRoot ? 'ops-dot-flame' : isCascading ? 'ops-dot-amber' : comp.up ? 'ops-dot-mint' : 'ops-dot-amber'
                 }`}
                 aria-hidden="true"
               />
-              <span>{comp.up ? '正常在线' : isRoot ? '真正源头 (一级根因)' : '被连累 (连带受损)'}</span>
+              <span>
+                {isRoot
+                  ? '真正源头 (一级根因)'
+                  : isCascading
+                    ? comp.up
+                      ? '在线 · 依赖受损'
+                      : '被连累 (连带受损)'
+                    : comp.up
+                      ? '正常在线'
+                      : '被连累 (连带受损)'}
+              </span>
             </span>
             <span className="ops-mono text-[11px] text-ink-4">耗时 {comp.latencyMs}ms</span>
           </div>
@@ -532,6 +544,7 @@ export function ProjectAccessView({
       key: 'endpoint',
       render: (_val, comp) => {
         const isRoot = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
+        const isCascading = comp.role === 'CASCADING_IMPACT';
         return (
           <div className="flex flex-col gap-0.5 min-w-0">
             <span className="ops-mono text-xs text-ink-2 truncate" title={comp.endpoint}>
@@ -539,7 +552,7 @@ export function ProjectAccessView({
             </span>
             <span
               className={`text-xs ${
-                comp.up ? 'text-mint' : isRoot ? 'text-flame' : 'text-amber'
+                isRoot ? 'text-flame' : isCascading ? 'text-amber' : comp.up ? 'text-mint' : 'text-amber'
               }`}
             >
               {comp.detail}
@@ -1015,7 +1028,7 @@ export function ProjectAccessView({
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filteredComponents.map((comp) => {
               const isRootCause = !comp.up && comp.role === 'ROOT_CAUSE_CANDIDATE';
-              const isCascading = !comp.up && comp.role === 'CASCADING_IMPACT';
+              const isCascading = comp.role === 'CASCADING_IMPACT';
               const cInfo = comp.containerName ? containerMap.get(comp.containerName) : undefined;
               return (
                 <article
@@ -1032,20 +1045,30 @@ export function ProjectAccessView({
                     <span className="text-[13.5px] font-semibold text-ink-1 truncate">{comp.name}</span>
                     <span
                       className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
-                        comp.up ? 'text-mint' : isRootCause ? 'text-flame' : 'text-amber'
+                        isRootCause ? 'text-flame' : isCascading ? 'text-amber' : comp.up ? 'text-mint' : 'text-amber'
                       }`}
                     >
                       <span
                         className={`ops-dot ${
-                          comp.up ? 'ops-dot-mint' : isRootCause ? 'ops-dot-flame' : 'ops-dot-amber'
+                          isRootCause ? 'ops-dot-flame' : isCascading ? 'ops-dot-amber' : comp.up ? 'ops-dot-mint' : 'ops-dot-amber'
                         }`}
                         aria-hidden="true"
                       />
-                      <span>{comp.up ? '正常在线' : isRootCause ? '真正源头' : '被连累'}</span>
+                      <span>
+                        {isRootCause
+                          ? '真正源头'
+                          : isCascading
+                            ? comp.up
+                              ? '在线 · 依赖受损'
+                              : '被连累'
+                            : comp.up
+                              ? '正常在线'
+                              : '被连累'}
+                      </span>
                     </span>
                   </div>
 
-                  <div className={`text-xs ${comp.up ? 'text-mint' : isRootCause ? 'text-flame' : 'text-amber'}`}>
+                  <div className={`text-xs ${isRootCause ? 'text-flame' : isCascading ? 'text-amber' : comp.up ? 'text-mint' : 'text-amber'}`}>
                     {comp.detail}
                   </div>
 
@@ -1133,6 +1156,55 @@ export function ProjectAccessView({
           </div>
         )}
       </section>
+
+      {/* 运行态指标（Actuator / Prometheus，可选配置） */}
+      {deepStatus && (
+        <section className="ops-panel p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Activity size={15} className="text-volt shrink-0" aria-hidden="true" />
+              <strong className="text-sm text-ink-1">运行态指标（Actuator / Prometheus）</strong>
+            </div>
+            <span className="ops-mono text-[11px] text-ink-3">
+              {deepStatus.runtimeMetrics.configured
+                ? `Actuator：${deepStatus.runtimeMetrics.actuatorStatus || 'UNKNOWN'}`
+                : '未配置指标端点'}
+            </span>
+          </div>
+          {!deepStatus.runtimeMetrics.configured ? (
+            <div className="text-xs text-ink-3 leading-relaxed">
+              {deepStatus.runtimeMetrics.actuatorSummary
+                || '未配置运行态指标端点：请在项目档案的 probeConfig 中填写 Actuator 健康检查地址或 Prometheus 指标地址'}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 flex-wrap text-xs">
+                <span className={`ops-badge ${deepStatus.runtimeMetrics.actuatorReachable ? 'ops-badge-ok' : 'ops-badge-warn'}`}>
+                  Actuator {deepStatus.runtimeMetrics.actuatorReachable ? '可达' : '不可达'} · {deepStatus.runtimeMetrics.actuatorStatus}
+                </span>
+                {deepStatus.runtimeMetrics.metricsUrl && (
+                  <span className={`ops-badge ${deepStatus.runtimeMetrics.metricsReachable ? 'ops-badge-ok' : 'ops-badge-warn'}`}>
+                    Prometheus {deepStatus.runtimeMetrics.metricsReachable ? '可达' : '不可达'}
+                  </span>
+                )}
+              </div>
+              {deepStatus.runtimeMetrics.actuatorSummary && (
+                <pre className="ops-code-block max-h-[130px]">{deepStatus.runtimeMetrics.actuatorSummary}</pre>
+              )}
+              {Object.keys(deepStatus.runtimeMetrics.keyMetrics).length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {Object.entries(deepStatus.runtimeMetrics.keyMetrics).map(([k, v]) => (
+                    <div key={k} className="rounded-[8px] border border-line-1 px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                      <span className="ops-mono text-[11px] text-ink-3 truncate" title={k}>{k}</span>
+                      <span className="ops-mono text-xs text-ink-1 truncate" title={v}>{v}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 多语言根异常深度提取 & 脱敏源码上下文预览 */}
       {deepStatus && (

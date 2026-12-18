@@ -3,10 +3,12 @@ package com.opspilot.project;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.agent.orchestrator.InvestigationOrchestrator;
 import com.opspilot.alert.entity.OpsTicket;
+import com.opspilot.alert.mapper.OpsTicketMapper;
 import com.opspilot.alert.service.AlertIngestService;
 import com.opspilot.alert.service.TicketStateMachineService.CreateTicketResult;
 import com.opspilot.common.enums.FaultDomain;
 import com.opspilot.common.enums.Severity;
+import com.opspilot.common.enums.TicketStatus;
 import com.opspilot.common.model.RcaVerdict;
 import com.opspilot.common.trace.TraceContext;
 import com.opspilot.project.TargetProjectModels.ComponentHealthStatus;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,9 +38,11 @@ import java.util.Map;
 public class ProjectDiagnosisTriggerService {
 
     private static final Logger log = LoggerFactory.getLogger(ProjectDiagnosisTriggerService.class);
+    private static final int TERMINAL_TICKET_REUSE_WINDOW_MINUTES = 10;
 
     private final TargetProjectService targetProjectService;
     private final AlertIngestService alertIngestService;
+    private final OpsTicketMapper opsTicketMapper;
     private final InvestigationOrchestrator orchestrator;
     private final ObjectMapper objectMapper;
     private final boolean mqConsumersEnabled;
@@ -45,11 +50,13 @@ public class ProjectDiagnosisTriggerService {
     public ProjectDiagnosisTriggerService(
             TargetProjectService targetProjectService,
             AlertIngestService alertIngestService,
+            OpsTicketMapper opsTicketMapper,
             InvestigationOrchestrator orchestrator,
             ObjectMapper objectMapper,
             @Value("${opspilot.mq.consumers.enabled:true}") boolean mqConsumersEnabled) {
         this.targetProjectService = targetProjectService;
         this.alertIngestService = alertIngestService;
+        this.opsTicketMapper = opsTicketMapper;
         this.orchestrator = orchestrator;
         this.objectMapper = objectMapper;
         this.mqConsumersEnabled = mqConsumersEnabled;
@@ -94,6 +101,15 @@ public class ProjectDiagnosisTriggerService {
 
         String rootCauseHash = computeRootCauseHash(snapshot);
         String fingerprint = "manual:" + profile.projectKey() + ":" + rootCauseHash;
+
+        // 同一故障指纹在终态后短时间窗口内重复触发：合并复用上一张工单，避免连续点击或补检刷出重复工单
+        OpsTicket reusable = findReusableTerminalTicket(fingerprint);
+        if (reusable != null) {
+            log.info("手动诊断命中近期终态同指纹工单，合并复用: projectKey={}, fingerprint={}, ticketNo={}",
+                    profile.projectKey(), fingerprint, reusable.getTicketNo());
+            return toResult(reusable, true, profile);
+        }
+
         FaultDomain inferredDomain = inferPrimaryDomain(snapshot);
         Severity effectiveSeverity = severity != null
                 ? severity
@@ -135,6 +151,12 @@ public class ProjectDiagnosisTriggerService {
             boolean triggerInvestigateMq) {
         String rootCauseHash = computeRootCauseHash(snapshot);
         String fingerprint = "patrol:" + profile.projectKey() + ":" + rootCauseHash;
+        OpsTicket reusable = findReusableTerminalTicket(fingerprint);
+        if (reusable != null) {
+            log.info("定时巡检命中近期终态同指纹工单，合并复用: projectKey={}, fingerprint={}, ticketNo={}",
+                    profile.projectKey(), fingerprint, reusable.getTicketNo());
+            return new CreateTicketResult(reusable, true);
+        }
         FaultDomain inferredDomain = inferPrimaryDomain(snapshot);
         Severity severity = "DOWN".equals(snapshot.overallStatus()) ? Severity.P0 : Severity.P1;
         String payloadJson = buildTriggerPayload("SCHEDULED_PATROL", profile, snapshot,
@@ -175,6 +197,33 @@ public class ProjectDiagnosisTriggerService {
                 ? String.join(",", rootIds)
                 : (snapshot.overallStatus() != null ? snapshot.overallStatus().toLowerCase(Locale.ROOT) : "healthy");
         return sha256Short(canonical, 12);
+    }
+
+    /**
+     * 查找同一故障指纹最近进入终态的工单：在复用窗口内直接合并，避免“诊断→终态→再诊断”生成重复工单。
+     * 活跃态工单仍交由 AlertIngestService 现有活跃指纹去重路径处理。
+     */
+    private OpsTicket findReusableTerminalTicket(String fingerprint) {
+        if (fingerprint == null || fingerprint.isBlank() || opsTicketMapper == null) {
+            return null;
+        }
+        try {
+            OpsTicket latest = opsTicketMapper.selectLatestByAlertFingerprint(fingerprint);
+            if (latest == null || latest.getStatus() == null) {
+                return null;
+            }
+            if (!TicketStatus.valueOf(latest.getStatus()).isTerminal()) {
+                return null;
+            }
+            LocalDateTime ts = latest.getUpdateTime() != null ? latest.getUpdateTime() : latest.getCreateTime();
+            if (ts == null || ts.isBefore(LocalDateTime.now().minusMinutes(TERMINAL_TICKET_REUSE_WINDOW_MINUTES))) {
+                return null;
+            }
+            return latest;
+        } catch (Exception ex) {
+            log.debug("查找近期终态同指纹工单跳过: fingerprint={}, err={}", fingerprint, ex.getMessage());
+            return null;
+        }
     }
 
     private FaultDomain inferPrimaryDomain(ProjectStatusSnapshot snapshot) {

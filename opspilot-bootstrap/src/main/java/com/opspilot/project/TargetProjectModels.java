@@ -140,7 +140,7 @@ public final class TargetProjectModels {
             long latencyMs,
             String detail,
             List<String> dependsOn,
-            /** HEALTHY | ROOT_CAUSE_CANDIDATE | CASCADING_IMPACT */
+            /** HEALTHY | ROOT_CAUSE_CANDIDATE | CASCADING_IMPACT（含在线但依赖受损节点） */
             String role,
             List<String> blockedBy,
             String dockerHint
