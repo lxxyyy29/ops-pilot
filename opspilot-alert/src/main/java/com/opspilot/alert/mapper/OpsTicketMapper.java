@@ -22,6 +22,10 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
     @Select("SELECT * FROM ops_ticket WHERE alert_fingerprint = #{alertFingerprint} ORDER BY id DESC LIMIT 1")
     OpsTicket selectLatestByAlertFingerprint(@Param("alertFingerprint") String alertFingerprint);
 
+    /** 同服务活跃工单（active_fingerprint 非空即未进终态）；信号关联时取 2 条判断是否唯一，多张不猜。 */
+    @Select("SELECT * FROM ops_ticket WHERE service_name = #{serviceName} AND active_fingerprint IS NOT NULL ORDER BY id DESC LIMIT #{limit}")
+    List<OpsTicket> selectActiveByService(@Param("serviceName") String serviceName, @Param("limit") int limit);
+
     @Select("""
             SELECT * FROM ops_ticket
             WHERE status IN ('INVESTIGATING', 'EXECUTING', 'VERIFYING')

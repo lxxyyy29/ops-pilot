@@ -38,3 +38,10 @@ docker-data/
 .git-sandbox/
 .DS_Store
 Thumbs.db
+
+# Frontend / Desktop build
+node_modules/
+dist/
+*.bak
+*.bak-*
+src-tauri/target/

@@ -3,6 +3,7 @@ package com.opspilot.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.common.model.Result;
 import com.opspilot.common.trace.TraceContext;
+import com.opspilot.security.ApiKeyAuthenticationFilter;
 import com.opspilot.security.JwtAuthenticationFilter;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,14 +40,17 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final ApiKeyAuthenticationFilter apiKeyAuthenticationFilter;
     private final ObjectMapper objectMapper;
     private final String corsAllowedOrigins;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
+            ApiKeyAuthenticationFilter apiKeyAuthenticationFilter,
             ObjectMapper objectMapper,
             @Value("${opspilot.security.cors.allowed-origins:http://127.0.0.1:5173,http://localhost:5173}") String corsAllowedOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.apiKeyAuthenticationFilter = apiKeyAuthenticationFilter;
         this.objectMapper = objectMapper;
         this.corsAllowedOrigins = corsAllowedOrigins;
     }
@@ -77,6 +81,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET,
                                 "/api/auth/me",
                                 "/api/tickets/**",
+                                "/api/evidence/**",
+                                "/api/ingest/signals",
                                 "/api/projects/**",
                                 "/api/kb/**",
                                 "/api/governance/status",
@@ -91,6 +97,7 @@ public class SecurityConfig {
                                 "/api/projects",
                                 "/api/projects/*/diagnose",
                                 "/api/kb/docs",
+                                "/api/ingest/**",
                                 "/api/targets/ragent/diagnose"
                         ).hasAnyRole("ONCALL_SRE", "ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/projects/**").hasAnyRole("ONCALL_SRE", "ADMIN")
@@ -101,7 +108,8 @@ public class SecurityConfig {
 
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(apiKeyAuthenticationFilter, JwtAuthenticationFilter.class);
 
         return http.build();
     }
@@ -115,7 +123,7 @@ public class SecurityConfig {
                 .toList();
         config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Last-Event-ID", "X-OpsPilot-Signature"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Last-Event-ID", "X-OpsPilot-Signature", "X-OpsPilot-Api-Key"));
         config.setExposedHeaders(List.of("X-Accel-Buffering"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);

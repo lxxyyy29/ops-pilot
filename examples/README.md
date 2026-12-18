@@ -1,0 +1,14 @@
+# 示例一键跑通
+
+1. 起中间件与后端（根 README 快速启动）。
+2. 建 API Key：生成随机串，明文只保存一次；库中存 SHA-256：
+   `INSERT INTO ops_api_key(key_name,key_hash,key_prefix,role) VALUES('demo',SHA2('你的明文Key',256),'opk_demo','ONCALL_SRE');`
+3. 发信号（任选其一）：
+```bash
+curl -X POST http://127.0.0.1:8080/api/ingest/health -H 'X-OpsPilot-Api-Key: 你的明文Key' -H 'Content-Type: application/json' -d '{"status":"DOWN","service":"demo"}'
+curl -X POST http://127.0.0.1:8080/api/ingest/jsonlog -H 'X-OpsPilot-Api-Key: 你的明文Key' -d '{"level":"ERROR","service":"demo","msg":"db timeout"}'
+curl 'http://127.0.0.1:8080/api/ingest/signals?service=demo&limit=10' -H 'X-OpsPilot-Api-Key: 你的明文Key'
+```
+4. 示例服务：`python examples/demo-service/app.py`，访问 /health /metrics。
+5. 证据 API：`GET /api/evidence/tickets/{ticketNo}`（VIEWER 或 API Key），含已关联信号 `signals`。
+   关联规则：ERROR/FATAL 信号落库时，同 `service` 恰有一张活跃工单才自动关联（接入返回 `ticketIds`）；多张活跃工单不猜、留空，避免证据误挂。
