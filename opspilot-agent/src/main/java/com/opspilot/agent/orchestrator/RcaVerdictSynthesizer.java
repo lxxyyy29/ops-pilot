@@ -167,19 +167,43 @@ public class RcaVerdictSynthesizer {
                 ? topology.cascadingNodeSummaries()
                 : List.of();
 
-        // 找到离线的关键容器（优先 OOM / 异常退出，其次正常停机）
-        ContainerRuntimeInfo oomContainer = safeContainers.stream()
-                .filter(c -> c.found() && !c.running() && (c.oomKilled() || c.exitCode() == 137))
+        // 只允许把「拓扑归约出的一级根因节点所绑定的容器」当作根因容器证据，
+        // 防止未参与拓扑或已废弃的离线容器（如长期 Exited 的 ragent-redis）抢占根因。
+        java.util.Set<String> rootCandidateContainerNames = new java.util.LinkedHashSet<>();
+        if (topology != null && topology.rootCauseNodeIds() != null) {
+            java.util.Map<String, String> containerMap = topology.containerNamesByNodeId() != null
+                    ? topology.containerNamesByNodeId()
+                    : java.util.Map.of();
+            for (String rootId : topology.rootCauseNodeIds()) {
+                String mapped = containerMap.get(rootId);
+                if (mapped != null && !mapped.isBlank()) {
+                    rootCandidateContainerNames.add(mapped.trim());
+                }
+                // 兼容未携带映射的旧拓扑证据：仅当容器名与根因节点 ID 完全一致时才允许对齐
+                rootCandidateContainerNames.add(rootId);
+            }
+        }
+        List<ContainerRuntimeInfo> relatedDownContainers = safeContainers.stream()
+                .filter(c -> c.found() && !c.running() && rootCandidateContainerNames.contains(c.containerName()))
+                .toList();
+
+        // 仅 OOMKilled=true 才判定为 OOM；ExitCode=137 只说明收到 SIGKILL（可能为 docker stop 超时/人工强杀）
+        ContainerRuntimeInfo oomContainer = relatedDownContainers.stream()
+                .filter(ContainerRuntimeInfo::oomKilled)
                 .findFirst().orElse(null);
-        ContainerRuntimeInfo crashedContainer = safeContainers.stream()
-                .filter(c -> c.found() && !c.running() && c.exitCode() != 0 && !c.oomKilled() && c.exitCode() != 137)
+        ContainerRuntimeInfo sigkillContainer = relatedDownContainers.stream()
+                .filter(c -> !c.oomKilled() && c.exitCode() == 137)
                 .findFirst().orElse(null);
-        ContainerRuntimeInfo stoppedContainer = safeContainers.stream()
-                .filter(c -> c.found() && !c.running())
+        ContainerRuntimeInfo crashedContainer = relatedDownContainers.stream()
+                .filter(c -> !c.oomKilled() && c.exitCode() != 0 && c.exitCode() != 137)
+                .findFirst().orElse(null);
+        ContainerRuntimeInfo stoppedContainer = relatedDownContainers.stream()
+                .filter(c -> !c.oomKilled() && c.exitCode() == 0)
                 .findFirst().orElse(null);
         ContainerRuntimeInfo primaryDownContainer = oomContainer != null
                 ? oomContainer
-                : (crashedContainer != null ? crashedContainer : stoppedContainer);
+                : (sigkillContainer != null ? sigkillContainer
+                : (crashedContainer != null ? crashedContainer : stoppedContainer));
 
         RootExceptionEvidence topException = safeExceptions.isEmpty() ? null : safeExceptions.get(0);
         CodeOrConfigLocation codeLoc = buildCodeLocation(topException, snippet);
@@ -204,11 +228,18 @@ public class RcaVerdictSynthesizer {
             if (primaryDownContainer != null) {
                 target = primaryDownContainer.containerName()
                         + (hasDownRootNodes ? " / " + String.join("、", topology.rootCauseNodeNames()) : "");
-                String containerReason = primaryDownContainer.oomKilled() || primaryDownContainer.exitCode() == 137
-                        ? "发生 OOM 内存溢出被系统强杀（ExitCode=" + primaryDownContainer.exitCode() + "）"
-                        : (primaryDownContainer.exitCode() != 0
-                                ? "进程异常崩溃退出（ExitCode=" + primaryDownContainer.exitCode() + "）"
-                                : "处于人工停止/正常退出状态（ExitCode=0）");
+                boolean oomKilled = primaryDownContainer.oomKilled();
+                boolean sigkillUnconfirmed = !oomKilled && primaryDownContainer.exitCode() == 137;
+                String containerReason;
+                if (oomKilled) {
+                    containerReason = "发生 OOM 内存溢出被系统强杀（ExitCode=" + primaryDownContainer.exitCode() + "）";
+                } else if (sigkillUnconfirmed) {
+                    containerReason = "被 SIGKILL 强制终止（ExitCode=137，OOMKilled=false，常见于 docker stop 超时或人工强杀）";
+                } else if (primaryDownContainer.exitCode() != 0) {
+                    containerReason = "进程异常崩溃退出（ExitCode=" + primaryDownContainer.exitCode() + "）";
+                } else {
+                    containerReason = "处于人工停止/正常退出状态（ExitCode=0）";
+                }
                 StringBuilder s = new StringBuilder();
                 s.append("一级根因锁定为底层容器/节点 ").append(primaryDownContainer.containerName())
                         .append(" ").append(containerReason);
@@ -226,9 +257,12 @@ public class RcaVerdictSynthesizer {
                 s.append("。");
                 summary = s.toString();
                 actionType = RcaVerdict.ACTION_HITL_CONTAINER_START;
-                actionSummary = primaryDownContainer.oomKilled() || primaryDownContainer.exitCode() == 137
+                actionSummary = oomKilled
                         ? "建议调大容器 " + primaryDownContainer.containerName() + " 内存限额后通过 HITL 审批重启容器并复查上游恢复。"
-                        : "建议核对容器退出日志后，通过 HITL 审批启动容器 `" + primaryDownContainer.containerName() + "` 并由 VerifierAgent 复查翻绿。";
+                        : (sigkillUnconfirmed
+                                ? "ExitCode=137 但 OOMKilled=false，建议先核对容器退出日志与是否人工停止/超时强杀，再通过 HITL 审批重启容器 `"
+                                        + primaryDownContainer.containerName() + "` 并复查上游恢复。"
+                                : "建议核对容器退出日志后，通过 HITL 审批启动容器 `" + primaryDownContainer.containerName() + "` 并由 VerifierAgent 复查翻绿。");
             } else {
                 target = String.join("、", topology.rootCauseNodeNames());
                 StringBuilder s = new StringBuilder();

@@ -52,8 +52,27 @@ public interface ProjectProbePort {
             List<String> rootCauseNodeIds,
             List<String> rootCauseNodeNames,
             List<String> cascadingNodeSummaries,
-            String checkedAt
+            String checkedAt,
+            /**
+             * 拓扑节点 ID -> 该节点绑定的 Docker 容器名（未绑定容器时为 null/不出现）。
+             * 用于把根因归约结果与容器运行态证据精确对齐，避免把未参与拓扑的离线容器误当根因。
+             */
+            Map<String, String> containerNamesByNodeId
     ) {
+        public ProjectTopologyEvidence(
+                Long projectId,
+                String projectKey,
+                String displayName,
+                String overallStatus,
+                int upCount,
+                int totalCount,
+                List<String> rootCauseNodeIds,
+                List<String> rootCauseNodeNames,
+                List<String> cascadingNodeSummaries,
+                String checkedAt) {
+            this(projectId, projectKey, displayName, overallStatus, upCount, totalCount,
+                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt, Map.of());
+        }
     }
 
     record ContainerRuntimeInfo(

@@ -32,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -89,6 +90,7 @@ public class TargetProjectService {
     public void initializeSchemaAndDefaultProfiles() {
         ensureSchemaExists();
         seedDefaultRagentProfileIfAbsent();
+        migrateLegacyRagentProfileIfNeeded();
     }
 
     public List<ProjectProfileDto> listProjects() {
@@ -411,7 +413,7 @@ public class TargetProjectService {
                     new TopologyNode("ragent-postgres", "PostgreSQL 向量库 (:5432)", "DB", "TCP",
                             "127.0.0.1:5432", "ragent-postgres", true, List.of(), "docker start ragent-postgres"),
                     new TopologyNode("ragent-redis", "Redis 缓存 (:6379)", "REDIS", "TCP",
-                            "127.0.0.1:6379", "ragent-redis", true, List.of(), "docker start ragent-redis"),
+                            "127.0.0.1:6379", null, true, List.of(), "检查本机 Redis 服务 (127.0.0.1:6379) 是否运行"),
                     new TopologyNode("lightrag", "LightRAG 知识图谱 (:9621)", "APP", "HTTP",
                             "http://127.0.0.1:9621/health", "lightrag", false,
                             List.of("neo4j", "ollama"), "docker start lightrag"),
@@ -427,8 +429,10 @@ public class TargetProjectService {
                             "http://127.0.0.1:11434/api/tags", null, false, List.of(), "ollama serve")
             );
             List<LogSourceConfig> logSources = List.of(
-                    new LogSourceConfig("ragent-backend-log", "backend.log", "LOCAL_FILE", "backend.log", null),
-                    new LogSourceConfig("ragent-mcp-log", "mcp-server.log", "LOCAL_FILE", "mcp-server.log", null)
+                    new LogSourceConfig("ragent-backend-run-log", "backend-run.log（当前运行日志）", "LOCAL_FILE", "backend-run.log", null),
+                    new LogSourceConfig("ragent-backend-run-err-log", "backend-run.err.log（当前运行错误流）", "LOCAL_FILE", "backend-run.err.log", null),
+                    new LogSourceConfig("ragent-mcp-run-log", "mcp-run.log（MCP 当前运行日志）", "LOCAL_FILE", "mcp-run.log", null),
+                    new LogSourceConfig("ragent-mcp-run-err-log", "mcp-run.err.log（MCP 当前错误流）", "LOCAL_FILE", "mcp-run.err.log", null)
             );
             OpsTargetProject entity = new OpsTargetProject();
             entity.setProjectKey("ragent-local");
@@ -451,6 +455,73 @@ public class TargetProjectService {
             log.info("已自动预置默认项目档案: ragent-local (id={})", entity.getId());
         } catch (Exception ex) {
             log.warn("预置 ragent-local 档案跳过: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * 兼容修复旧版预置档案：
+     * 1) ragent-redis 实际为本机 Windows Redis 进程，移除错误的 Docker 容器绑定与 docker start 提示；
+     * 2) 旧默认日志源 backend.log / mcp-server.log 指向过期历史文件，升级为当前运行日志流（*-run.log），
+     *    避免已废弃的旧构建报错被当作本次故障的根异常证据。
+     */
+    private void migrateLegacyRagentProfileIfNeeded() {
+        try {
+            OpsTargetProject entity = projectMapper.selectByProjectKey("ragent-local");
+            if (entity == null) {
+                return;
+            }
+            boolean changed = false;
+
+            List<TopologyNode> topology = parseList(entity.getTopologyJson(), new TypeReference<List<TopologyNode>>() {});
+            List<TopologyNode> upgradedTopology = new ArrayList<>();
+            for (TopologyNode node : topology) {
+                if ("ragent-redis".equals(node.id())
+                        && ("ragent-redis".equalsIgnoreCase(node.containerName())
+                        || (node.dockerHint() != null && node.dockerHint().toLowerCase(Locale.ROOT).contains("ragent-redis")))) {
+                    upgradedTopology.add(new TopologyNode(
+                            node.id(), node.name(), node.domain(), node.protocol(), node.endpoint(),
+                            null, node.accept4xxAsAlive(), node.dependsOn(),
+                            "检查本机 Redis 服务 (127.0.0.1:6379) 是否运行"
+                    ));
+                    changed = true;
+                } else {
+                    upgradedTopology.add(node);
+                }
+            }
+
+            List<LogSourceConfig> sources = parseList(entity.getLogSourcesJson(), new TypeReference<List<LogSourceConfig>>() {});
+            boolean hasLegacyLog = sources.stream().anyMatch(s ->
+                    s.pathOrTarget() != null && ("backend.log".equalsIgnoreCase(s.pathOrTarget().trim())
+                            || "mcp-server.log".equalsIgnoreCase(s.pathOrTarget().trim())));
+            if (hasLegacyLog) {
+                Set<String> activePaths = Set.of("backend-run.log", "backend-run.err.log", "mcp-run.log", "mcp-run.err.log");
+                List<LogSourceConfig> upgradedSources = new ArrayList<>(List.of(
+                        new LogSourceConfig("ragent-backend-run-log", "backend-run.log（当前运行日志）", "LOCAL_FILE", "backend-run.log", null),
+                        new LogSourceConfig("ragent-backend-run-err-log", "backend-run.err.log（当前运行错误流）", "LOCAL_FILE", "backend-run.err.log", null),
+                        new LogSourceConfig("ragent-mcp-run-log", "mcp-run.log（MCP 当前运行日志）", "LOCAL_FILE", "mcp-run.log", null),
+                        new LogSourceConfig("ragent-mcp-run-err-log", "mcp-run.err.log（MCP 当前错误流）", "LOCAL_FILE", "mcp-run.err.log", null)
+                ));
+                for (LogSourceConfig src : sources) {
+                    String path = src.pathOrTarget() != null ? src.pathOrTarget().trim() : "";
+                    boolean legacy = "backend.log".equalsIgnoreCase(path) || "mcp-server.log".equalsIgnoreCase(path);
+                    if (!legacy && !activePaths.contains(path)) {
+                        upgradedSources.add(src);
+                    }
+                }
+                entity.setLogSourcesJson(toJson(upgradedSources));
+                changed = true;
+            }
+
+            if (changed) {
+                if (!upgradedTopology.isEmpty()) {
+                    entity.setTopologyJson(toJson(upgradedTopology));
+                }
+                entity.setUpdateTime(LocalDateTime.now());
+                projectMapper.updateById(entity);
+                log.info("已自动升级旧版 ragent-local 预置档案（Redis 节点绑定与当前运行日志源）: id={}", entity.getId());
+            }
+        } catch (Exception ex) {
+            log.warn("旧版 ragent-local 档案兼容迁移跳过: {}", ex.getMessage());
         }
     }
 

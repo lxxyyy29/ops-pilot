@@ -15,6 +15,7 @@ public enum ErrorCode {
     STATE_CONCURRENT_CONFLICT(10004, "工单状态并发冲突，请刷新重试"),
     PROJECT_NOT_FOUND(10005, "目标接入项目不存在"),
     PROJECT_KEY_CONFLICT(10006, "项目标识 projectKey 已存在"),
+    PROJECT_HEALTHY(10007, "目标项目当前拓扑健康，无需深度诊断"),
 
     // 2xxxx RAG 知识库
     SOP_DUPLICATE_UPLOAD(20001, "重复的 SOP 文档（SHA-256 已存在）"),

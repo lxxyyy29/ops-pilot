@@ -1403,7 +1403,7 @@ export default function App() {
                 restartCount: 1,
                 startedAt: '',
                 finishedAt: '',
-                diagnosisTag: 'OOM_OR_SIGKILL (ExitCode 137)',
+                diagnosisTag: 'OOM_KILLED (ExitCode 137)',
                 tailLogs: ['Killed by signal 9 (OOM)'],
               },
             ],

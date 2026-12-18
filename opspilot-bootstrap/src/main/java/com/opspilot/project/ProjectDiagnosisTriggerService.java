@@ -84,6 +84,14 @@ public class ProjectDiagnosisTriggerService {
         ProjectProfileDto profile = targetProjectService.getProject(projectId);
         ProjectStatusSnapshot snapshot = targetProjectService.inspectProjectStatus(projectId);
 
+        // 健康态直接拦截，避免凭空制造假工单；只有拓扑异常（存在离线/降级节点）才允许深度诊断
+        if ("HEALTHY".equalsIgnoreCase(snapshot.overallStatus())) {
+            throw new com.opspilot.common.exception.BizException(
+                    com.opspilot.common.exception.ErrorCode.PROJECT_HEALTHY,
+                    "当前项目拓扑健康（" + snapshot.upCount() + "/" + snapshot.totalCount() + " 在线），无需深度诊断"
+            );
+        }
+
         String rootCauseHash = computeRootCauseHash(snapshot);
         String fingerprint = "manual:" + profile.projectKey() + ":" + rootCauseHash;
         FaultDomain inferredDomain = inferPrimaryDomain(snapshot);

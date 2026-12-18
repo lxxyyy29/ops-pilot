@@ -218,7 +218,8 @@ class ExternalProjectOrchestratorVerdictTest {
                 List.of("ragent-postgres"),
                 List.of("PostgreSQL (:5432)"),
                 List.of("Ragent 主服务 (:9090)（受上游阻塞：PostgreSQL (:5432)）"),
-                "2026-12-16T08:00:00Z"
+                "2026-12-16T08:00:00Z",
+                Map.of("ragent-postgres", "ragent-postgres")
         ));
         when(port.inspectProjectContainers(any(), eq(15))).thenReturn(List.of(
                 new ProjectProbePort.ContainerRuntimeInfo(

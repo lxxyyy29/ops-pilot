@@ -100,6 +100,12 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         List<String> cascadingSummaries = snap.cascadingNodes().stream()
                 .map(c -> c.name() + "（受上游阻塞：" + String.join("、", c.blockedBy()) + "）")
                 .toList();
+        Map<String, String> containerNamesByNodeId = new LinkedHashMap<>();
+        for (ComponentHealthStatus comp : snap.components()) {
+            if (comp.id() != null && comp.containerName() != null && !comp.containerName().isBlank()) {
+                containerNamesByNodeId.put(comp.id(), comp.containerName().trim());
+            }
+        }
         return new ProjectTopologyEvidence(
                 snap.projectId(),
                 snap.projectKey(),
@@ -110,7 +116,8 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                 rootIds,
                 rootNames,
                 cascadingSummaries,
-                snap.checkedAt()
+                snap.checkedAt(),
+                containerNamesByNodeId
         );
     }
 
@@ -637,8 +644,11 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         if (running) {
             return "RUNNING";
         }
-        if (oomKilled || exitCode == 137) {
-            return "OOM_OR_SIGKILL (ExitCode " + exitCode + ")";
+        if (oomKilled) {
+            return "OOM_KILLED (ExitCode " + exitCode + ")";
+        }
+        if (exitCode == 137) {
+            return "SIGKILL (ExitCode 137, OOM_UNCONFIRMED)";
         }
         if ("exited".equalsIgnoreCase(status) && exitCode == 0) {
             return "STOPPED_NORMALLY (ExitCode 0)";

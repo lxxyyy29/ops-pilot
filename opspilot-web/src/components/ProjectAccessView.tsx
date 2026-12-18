@@ -74,6 +74,8 @@ const PROJECT_TYPE_LABELS: Record<string, string> = {
 function formatContainerTag(raw: string): string {
   const upper = (raw || '').toUpperCase();
   if (upper.includes('RUNNING')) return '容器运行中 (Running)';
+  if (upper.includes('OOM_KILLED')) return `OOM 内存溢出被强杀 (${raw})`;
+  if (upper.includes('SIGKILL')) return `收到 SIGKILL 被强杀（OOM 未确认）(${raw})`;
   if (upper.includes('OOM') || upper.includes('137')) return '内存爆了被强杀 (OOM / ExitCode 137)';
   if (upper.includes('STOPPED_NORMALLY') || upper.includes('EXITCODE 0')) return '已手动停止 (ExitCode 0)';
   if (upper.includes('CRASH') || upper.includes('EXITCODE')) return `报错异常退出 (${raw})`;

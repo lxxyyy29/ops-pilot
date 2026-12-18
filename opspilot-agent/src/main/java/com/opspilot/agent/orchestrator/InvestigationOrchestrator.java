@@ -326,7 +326,7 @@ public class InvestigationOrchestrator {
                 严格遵守以下铁律：
                 1. 必须先调用系统提供的通用只读深度探针采集真实证据（传入工单中的 projectId）：
                    - 第一步优先调用 `probeProjectTopology` 获取拓扑状态与「一级根因候选 / 连带受影响」归约结果；
-                   - 第二步调用 `inspectProjectContainers` 核查白名单 Docker 容器的 ExitCode / OOMKilled / 尾部日志；
+                   - 第二步调用 `inspectProjectContainers` 核查白名单 Docker 容器的 ExitCode / OOMKilled / 尾部日志；只能将拓扑根因候选节点通过 `containerNamesByNodeId` 绑定的容器作为根因容器证据，严禁把未参与拓扑的长期 Exited 容器当作根因；ExitCode=137 仅在 OOMKilled=true 时才可判定为 OOM，否则只表述为 SIGKILL/人工停止待确认；
                    - 第三步调用 `extractProjectRootExceptions` 提取去噪后的 4 语言底层根异常与业务代码 文件:行号；
                    - 若提取到具体业务代码或配置文件与行号，进一步调用 `readProjectSourceOrConfig`（radiusLines=25）获取脱敏上下文；需要时可查 `inspectProjectRecentGitChanges` 或 `probeProjectRuntimeMetrics`。
                 2. 每次工具返回都会登记真实证据编号（EV-1、EV-2...），你在最终结论与 JSON 的 `evidenceIds` 中必须严格引用真实存在的 [EV-x]，严禁伪造编号。
