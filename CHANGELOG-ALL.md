@@ -78,6 +78,21 @@
 - 新增 `.github/workflows/ci.yml`：后端编译 + 免中间件单测、前端类型检查与构建、Windows 上 Tauri Rust `cargo check`。
 - 推送标签 `v0.2.0` 触发 `Release Desktop` 自动构建并发布 Windows 安装包（`.exe` / `.msi`）。
 
+## v0.2.2 容器假死检测与故障归因精度增强（2026-12-18）
+
+### 后端诊断修复（12306 故障注入测试驱动）
+- **Docker paused 容器假死检测**：新增绑定容器批量状态核验（`docker inspect`），拓扑节点绑定容器处于 `paused / exited / dead / created / restarting / removing` 时直接标记不可用，不再被 `docker-proxy` 的 TCP 假连通欺骗；paused 容器明确提示「进程被冻结，端口连通不代表服务可用」。
+- **容器退出态诊断增强**：`State.Paused` 识别为 `PAUSED (docker pause)`，`running` 语义修正为有效可用；裁决结论针对 paused 容器输出 `docker pause` 说明与 `MANUAL_CHECK` + `docker unpause` 建议，不再误写成「人工停止/正常退出（ExitCode=0）」。
+- **HTTP 健康探测语义修正**：健康探测超时 1200ms → 2500ms；`HttpTimeoutException` 单独输出「请求超时（>2500ms，服务可能假死或健康检查阻塞）」；HTTP 503 输出「服务在线但健康检查返回 HTTP 503（依赖处于 DOWN）」，不再误报为连接失败。
+- **运行态指标可达性修正**：Actuator 收到任意 HTTP 响应（包括 503）均视为 `actuatorReachable=true`，状态解析为 `DOWN`，探测超时提升至 5000ms。
+- **历史日志异常防污染**：Java 堆栈帧过滤新增 `org.redisson.`、`reactor.`、`io.projectreactor.`；拓扑/容器级裁决仅引用能与项目源码窗口对齐的根异常，无法对齐时摘要不引用且 `codeOrConfigLocation=null`，避免历史 Redis/NPE 异常被错绑到进程崩溃或 HTTP 500 工单。
+- **前端容器状态标签**：容器状态新增 `PAUSED` 展示「容器已暂停 (Paused · 冻结)」，危险态徽标。
+
+### 验证与发布
+- 新增/补充单测覆盖容器状态解析、paused 裁决、第三方栈帧过滤与历史异常抑制；前端 `npm run build` 通过。
+- 版本号同步至 `0.2.2`（`opspilot-web/package.json`、`opspilot-desktop/package.json`、`Cargo.toml`、`tauri.conf.json`）。
+- 推送标签 `v0.2.2` 触发 `Release Desktop` 自动构建并发布 Windows 安装包（`.exe` / `.msi`）。
+
 ## v0.2.1 故障诊断精度与桌面端修复（2026-12-18）
 
 ### 后端诊断修复
