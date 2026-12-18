@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.common.model.Result;
 import com.opspilot.common.trace.TraceContext;
 import com.opspilot.security.JwtAuthenticationFilter;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -66,8 +67,10 @@ public class SecurityConfig {
                         .accessDeniedHandler((req, resp, ex) -> writeJsonError(resp, 403, 40300, "当前角色无权执行该操作"))
                 )
                 .authorizeHttpRequests(auth -> auth
-                        // 放行健康检查、登录与带 HMAC 签名的告警 Webhook
-                        .requestMatchers("/actuator/health", "/actuator/health/**", "/api/auth/login").permitAll()
+                        // 错误分发与 SSE 异步完成分发已在首次请求鉴权过；放行避免 /error 被二次拦截成 401、避免 SSE 完成时报 AccessDenied
+                        .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
+                        // 放行健康检查、/error、登录与带 HMAC 签名的告警 Webhook
+                        .requestMatchers("/error", "/actuator/health", "/actuator/health/**", "/api/auth/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/alerts/ingest").permitAll()
 
                         // 只读查询与 SSE 流：VIEWER / ONCALL_SRE / ADMIN

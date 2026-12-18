@@ -440,6 +440,8 @@ export default function App() {
 
   const eventSeqRef = useRef(3000);
   const ticketIdSeqRef = useRef(104);
+  // 当前真实后端返回的工单 ID 集合：用于防止切到直连模式瞬间，演示工单 id 被拿去订阅真实 SSE 导致误判 401
+  const liveTicketIdsRef = useRef<Set<number>>(new Set());
   const timersRef = useRef<number[]>([]);
   const knownTicketIdsRef = useRef<Set<number>>(new Set());
   const backendOnlineNotifiedRef = useRef(false);
@@ -481,6 +483,7 @@ export default function App() {
         }
       }
       list.forEach((t) => known.add(t.id));
+      liveTicketIdsRef.current = new Set(list.map((t) => t.id));
       setTickets(list);
       setCacheStats(stats);
       setGovernanceStatus(gov);
@@ -587,6 +590,8 @@ export default function App() {
   // Live 模式下使用 fetchEventSource 订阅 SSE（携带 Authorization: Bearer 与 Last-Event-ID 断线回放）
   useEffect(() => {
     if (mode !== 'live' || !selectedTicketId) return;
+    // 刚切到直连模式时，选中项可能还是演示工单（如 101）；真实后端不存在该工单，不能拿它去订阅 SSE
+    if (!liveTicketIdsRef.current.has(selectedTicketId)) return;
     const token = getAuthToken();
     if (!token) {
       setLoginHint('请先登录以接入实时排障流');
@@ -655,6 +660,8 @@ export default function App() {
             }
           },
           onUnauthorized: () => {
+            // 只清理本次订阅所使用的令牌，避免旧的失败订阅把新登录的令牌清掉
+            if (getAuthToken() !== token) return;
             clearAuthToken();
             setAuthUser(null);
             setLoginHint('实时流认证失败或已过期，请重新登录');
