@@ -188,6 +188,11 @@ public class RcaVerdictSynthesizer {
                 .toList();
 
         // 仅 OOMKilled=true 才判定为 OOM；ExitCode=137 只说明收到 SIGKILL（可能为 docker stop 超时/人工强杀）
+        // paused 容器在 Docker 中 Running 仍可能为 true，但进程已冻结，需要优先识别为暂停而不是“正常停止”
+        ContainerRuntimeInfo pausedContainer = relatedDownContainers.stream()
+                .filter(c -> (c.diagnosisTag() != null && c.diagnosisTag().toUpperCase(Locale.ROOT).contains("PAUSED"))
+                        || "paused".equalsIgnoreCase(c.status()))
+                .findFirst().orElse(null);
         ContainerRuntimeInfo oomContainer = relatedDownContainers.stream()
                 .filter(ContainerRuntimeInfo::oomKilled)
                 .findFirst().orElse(null);
@@ -200,12 +205,18 @@ public class RcaVerdictSynthesizer {
         ContainerRuntimeInfo stoppedContainer = relatedDownContainers.stream()
                 .filter(c -> !c.oomKilled() && c.exitCode() == 0)
                 .findFirst().orElse(null);
-        ContainerRuntimeInfo primaryDownContainer = oomContainer != null
+        ContainerRuntimeInfo primaryDownContainer = pausedContainer != null
+                ? pausedContainer
+                : (oomContainer != null
                 ? oomContainer
                 : (sigkillContainer != null ? sigkillContainer
-                : (crashedContainer != null ? crashedContainer : stoppedContainer));
+                : (crashedContainer != null ? crashedContainer : stoppedContainer)));
 
         RootExceptionEvidence topException = safeExceptions.isEmpty() ? null : safeExceptions.get(0);
+        boolean topExceptionCorroborated = topException != null
+                && topException.sourceFile() != null && !topException.sourceFile().isBlank()
+                && snippet != null && snippet.relativePath() != null
+                && topException.sourceFile().equals(snippet.relativePath());
         CodeOrConfigLocation codeLoc = buildCodeLocation(topException, snippet);
 
         boolean hasDownRootNodes = topology != null
@@ -224,8 +235,36 @@ public class RcaVerdictSynthesizer {
             confidence = (primaryDownContainer != null && primaryDownContainer.found())
                     ? RcaVerdict.CONF_HIGH
                     : RcaVerdict.CONF_MEDIUM;
+            // 拓扑/容器级结论已足够明确时，只引用能对齐到项目源码窗口的根异常，
+            // 避免把日志尾部遗留的第三方库历史异常（如 Redisson/Netty）误当作本次根因证据。
+            RootExceptionEvidence supportingException = topExceptionCorroborated ? topException : null;
+            if (supportingException == null) {
+                codeLoc = null;
+            }
 
-            if (primaryDownContainer != null) {
+            if (pausedContainer != null && primaryDownContainer == pausedContainer) {
+                target = pausedContainer.containerName()
+                        + (hasDownRootNodes ? " / " + String.join("、", topology.rootCauseNodeNames()) : "");
+                StringBuilder s = new StringBuilder();
+                s.append("一级根因锁定为底层容器/节点 ").append(pausedContainer.containerName())
+                        .append(" 处于 docker pause 暂停状态（进程被冻结，端口可能仍可连接但无法响应请求）");
+                if (containerEvId != null) s.append("（依据 [").append(containerEvId).append("]）");
+                if (topologyEvId != null && hasDownRootNodes) {
+                    s.append("，拓扑归约确认一级根因节点为 ")
+                            .append(String.join("、", topology.rootCauseNodeNames()))
+                            .append("（依据 [").append(topologyEvId).append("]）");
+                }
+                if (supportingException != null && exceptionEvId != null) {
+                    s.append("；业务日志同步捕获底层根异常 ")
+                            .append(supportingException.exceptionType())
+                            .append("（依据 [").append(exceptionEvId).append("]）");
+                }
+                s.append("。");
+                summary = s.toString();
+                actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                actionSummary = "确认暂停原因后对容器 `" + pausedContainer.containerName()
+                        + "` 执行 docker unpause 解除冻结（或经 HITL 人工审批恢复），再复查上游服务是否恢复。";
+            } else if (primaryDownContainer != null) {
                 target = primaryDownContainer.containerName()
                         + (hasDownRootNodes ? " / " + String.join("、", topology.rootCauseNodeNames()) : "");
                 boolean oomKilled = primaryDownContainer.oomKilled();
@@ -249,9 +288,9 @@ public class RcaVerdictSynthesizer {
                             .append(String.join("、", topology.rootCauseNodeNames()))
                             .append("（依据 [").append(topologyEvId).append("]）");
                 }
-                if (topException != null && exceptionEvId != null) {
+                if (supportingException != null && exceptionEvId != null) {
                     s.append("；业务日志同步捕获底层根异常 ")
-                            .append(topException.exceptionType())
+                            .append(supportingException.exceptionType())
                             .append("（依据 [").append(exceptionEvId).append("]）");
                 }
                 s.append("。");
@@ -269,8 +308,8 @@ public class RcaVerdictSynthesizer {
                 s.append("拓扑依赖归约锁定一级根因节点为 ").append(target)
                         .append(" 不可达（在线 ").append(topology.upCount()).append("/").append(topology.totalCount())
                         .append("，依据 [").append(topologyEvId).append("]）");
-                if (topException != null && exceptionEvId != null) {
-                    s.append("，同时提取到根异常 ").append(topException.exceptionType())
+                if (supportingException != null && exceptionEvId != null) {
+                    s.append("，同时提取到根异常 ").append(supportingException.exceptionType())
                             .append("（依据 [").append(exceptionEvId).append("]）");
                 }
                 s.append("。");

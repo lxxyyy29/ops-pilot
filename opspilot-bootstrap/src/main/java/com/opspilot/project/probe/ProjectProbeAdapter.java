@@ -176,14 +176,17 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             }
             JsonNode state = node.path("State");
             String status = state.path("Status").asText("unknown");
-            boolean running = state.path("Running").asBoolean(false);
+            boolean rawRunning = state.path("Running").asBoolean(false);
+            boolean paused = state.path("Paused").asBoolean(false) || "paused".equalsIgnoreCase(status);
+            // paused 容器在 Docker 中 Running 仍为 true，但进程已被冻结、无法响应请求，按不可用语义暴露给上层
+            boolean running = rawRunning && !paused;
             int exitCode = state.path("ExitCode").asInt(0);
             boolean oomKilled = state.path("OOMKilled").asBoolean(false);
             int restartCount = node.path("RestartCount").asInt(0);
             String startedAt = state.path("StartedAt").asText("");
             String finishedAt = state.path("FinishedAt").asText("");
 
-            String tag = classifyContainerDiagnosis(running, status, exitCode, oomKilled);
+            String tag = classifyContainerDiagnosis(running, paused, status, exitCode, oomKilled);
             List<String> tailLogs = List.of();
             if (!running && logTailLines > 0) {
                 tailLogs = fetchDockerTailLogs(name, logTailLines);
@@ -412,16 +415,17 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             );
         }
 
-        boolean actuatorOk = false;
+        boolean actuatorReachable = false;
         String actuatorStatus = "UNKNOWN";
         String actuatorSummary = "";
         if (cfg.actuatorHealthUrl() != null && !cfg.actuatorHealthUrl().isBlank()) {
             try {
                 URI uri = securityValidator.validateRemoteHttpUrl(cfg.actuatorHealthUrl(), "actuatorHealthUrl");
                 HttpResponse<String> resp = httpClient.send(
-                        HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(2000)).GET().build(),
+                        HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(5000)).GET().build(),
                         HttpResponse.BodyHandlers.ofString());
-                actuatorOk = resp.statusCode() >= 200 && resp.statusCode() < 300;
+                // 收到任意 HTTP 响应都说明 Actuator 端口可达，即使健康状态是 503 DOWN
+                actuatorReachable = true;
                 String safeBody = redactor.redact(resp.body());
                 actuatorSummary = safeBody.length() > 400 ? safeBody.substring(0, 400) + "..." : safeBody;
                 try {
@@ -430,6 +434,7 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                     actuatorStatus = "HTTP_" + resp.statusCode();
                 }
             } catch (Exception ex) {
+                actuatorReachable = false;
                 actuatorStatus = "UNREACHABLE";
                 actuatorSummary = ex.getMessage();
             }
@@ -452,7 +457,7 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         }
 
         return new RuntimeMetricsEvidence(
-                true, cfg.actuatorHealthUrl(), actuatorOk, actuatorStatus, actuatorSummary,
+                true, cfg.actuatorHealthUrl(), actuatorReachable, actuatorStatus, actuatorSummary,
                 cfg.metricsUrl(), metricsOk, Map.copyOf(keyMetrics)
         );
     }
@@ -644,7 +649,10 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         return set;
     }
 
-    private static String classifyContainerDiagnosis(boolean running, String status, int exitCode, boolean oomKilled) {
+    static String classifyContainerDiagnosis(boolean running, boolean paused, String status, int exitCode, boolean oomKilled) {
+        if (paused) {
+            return "PAUSED (docker pause)";
+        }
         if (running) {
             return "RUNNING";
         }

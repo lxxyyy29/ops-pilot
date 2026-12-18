@@ -74,6 +74,7 @@ const PROJECT_TYPE_LABELS: Record<string, string> = {
 
 function formatContainerTag(raw: string): string {
   const upper = (raw || '').toUpperCase();
+  if (upper.includes('PAUSED')) return '容器已暂停 (Paused · 冻结)';
   if (upper.includes('RUNNING')) return '容器运行中 (Running)';
   if (upper.includes('OOM_KILLED')) return `OOM 内存溢出被强杀 (${raw})`;
   if (upper.includes('SIGKILL')) return `收到 SIGKILL 被强杀（OOM 未确认）(${raw})`;
@@ -575,7 +576,8 @@ export function ProjectAccessView({
           ? 'ops-badge-neutral'
           : cInfo.running
             ? 'ops-badge-ok'
-            : cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0)
+            : (cInfo.diagnosisTag?.toUpperCase().includes('PAUSED')
+              || cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0))
               ? 'ops-badge-danger'
               : 'ops-badge-warn';
         return (
@@ -1086,7 +1088,8 @@ export function ProjectAccessView({
                           className={`ops-badge ${
                             cInfo.running
                               ? 'ops-badge-ok'
-                              : cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0)
+                              : (cInfo.diagnosisTag?.toUpperCase().includes('PAUSED')
+                                || cInfo.oomKilled || cInfo.exitCode === 137 || (cInfo.found && cInfo.exitCode !== 0))
                                 ? 'ops-badge-danger'
                                 : 'ops-badge-warn'
                           }`}

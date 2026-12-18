@@ -46,6 +46,25 @@ class ProjectDeepProbeAndSandboxTest {
     private final SensitiveDataRedactor redactor = new SensitiveDataRedactor();
 
     @Test
+    void shouldIgnoreRedissonAndNettyFramesWhenBasePackageProvided() {
+        String redisFailureLog = """
+                org.springframework.data.redis.RedisSystemException: Unable to write command into connection!
+                \tat org.redisson.spring.data.connection.RedissonBaseReactive.lambda$read$5(RedissonBaseReactive.java:91)
+                \tat reactor.core.publisher.Mono.lambda$onErrorMap$28(Mono.java:3773)
+                Caused by: io.netty.channel.StacklessClosedChannelException: null
+                \tat io.netty.channel.AbstractChannel$AbstractUnsafe.write(AbstractChannel.java:860)
+                """;
+
+        List<RootExceptionEvidence> res = parserRegistry.parse(
+                redisFailureLog, "agg-run.log", "LOCAL_FILE", "org.opengoofy.index12306", 5);
+
+        assertThat(res).isNotEmpty();
+        assertThat(res.get(0).exceptionType()).contains("StacklessClosedChannelException");
+        assertThat(res.get(0).sourceFile()).isNull();
+        assertThat(res.get(0).lineNumber()).isNull();
+    }
+
+    @Test
     void shouldExtractFourLanguageRootExceptionsAndFilterNoise() {
         // 1. Java 嵌套 Caused by + Maven 噪音过滤
         String javaLog = """

@@ -34,7 +34,8 @@ public class JavaStackTraceParser implements StackTraceParser {
     private static final List<String> FRAMEWORK_PREFIXES = List.of(
             "java.", "javax.", "jakarta.", "jdk.", "sun.", "com.sun.",
             "org.springframework.", "org.apache.", "org.hibernate.", "org.mybatis.",
-            "com.baomidou.", "io.netty.", "com.zaxxer.", "org.junit.", "org.mockito."
+            "com.baomidou.", "io.netty.", "com.zaxxer.", "org.junit.", "org.mockito.",
+            "org.redisson.", "reactor.", "io.projectreactor."
     );
 
     @Override

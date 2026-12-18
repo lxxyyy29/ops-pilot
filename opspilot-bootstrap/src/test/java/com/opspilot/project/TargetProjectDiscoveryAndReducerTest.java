@@ -176,6 +176,26 @@ class TargetProjectDiscoveryAndReducerTest {
     }
 
     @Test
+    void containerStateGuardShouldParseDockerInspectAndDetectPausedContainers() {
+        Map<String, String> states = TargetProjectService.parseDockerContainerStates("""
+                /opspilot-12306-mysql|paused
+                /opspilot-12306-redis|running
+                (bad line without separator)
+                /opspilot-12306-rocketmq|exited
+                """);
+
+        assertThat(states)
+                .containsEntry("opspilot-12306-mysql", "paused")
+                .containsEntry("opspilot-12306-redis", "running")
+                .containsEntry("opspilot-12306-rocketmq", "exited");
+        assertThat(TargetProjectService.unavailableContainerDetail("paused"))
+                .contains("paused")
+                .contains("docker pause");
+        assertThat(TargetProjectService.unavailableContainerDetail("exited")).contains("exited");
+        assertThat(TargetProjectService.unavailableContainerDetail("running")).isNull();
+    }
+
+    @Test
     void topologyReducerShouldDistinguishRootCauseFromCascadingImpactAndHandleCycles() {
         TopologyRootCauseReducer reducer = new TopologyRootCauseReducer();
 

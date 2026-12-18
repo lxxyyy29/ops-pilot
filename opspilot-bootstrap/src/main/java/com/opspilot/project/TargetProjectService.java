@@ -15,6 +15,7 @@ import com.opspilot.project.TargetProjectModels.ProjectUpsertRequest;
 import com.opspilot.project.TargetProjectModels.RemediationWebhookConfig;
 import com.opspilot.project.TargetProjectModels.TopologyNode;
 import com.opspilot.project.TopologyRootCauseReducer.ReductionResult;
+import com.opspilot.project.probe.SafeCommandRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,6 +30,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -59,6 +61,7 @@ public class TargetProjectService {
     private final ProjectSecurityValidator securityValidator;
     private final TopologyRootCauseReducer rootCauseReducer;
     private final ObjectMapper objectMapper;
+    private final SafeCommandRunner commandRunner;
     private final String defaultRagentRootDir;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -77,12 +80,14 @@ public class TargetProjectService {
             ProjectSecurityValidator securityValidator,
             TopologyRootCauseReducer rootCauseReducer,
             ObjectMapper objectMapper,
+            SafeCommandRunner commandRunner,
             @Value("${opspilot.targets.ragent.root-dir:}") String defaultRagentRootDir) {
         this.projectMapper = projectMapper;
         this.opspilotJdbcTemplate = opspilotJdbcTemplate;
         this.securityValidator = securityValidator;
         this.rootCauseReducer = rootCauseReducer;
         this.objectMapper = objectMapper;
+        this.commandRunner = commandRunner;
         this.defaultRagentRootDir = defaultRagentRootDir;
     }
 
@@ -167,10 +172,12 @@ public class TargetProjectService {
     public ProjectStatusSnapshot inspectProjectStatus(Long id) {
         ProjectProfileDto profile = getProject(id);
         List<TopologyNode> nodes = profile.topology();
+        Map<String, String> containerStates = inspectBoundContainerStates(nodes);
 
         Map<String, CompletableFuture<ProbeOutcome>> futureMap = new LinkedHashMap<>();
         for (TopologyNode node : nodes) {
-            futureMap.put(node.id(), CompletableFuture.supplyAsync(() -> probeNode(node), probeExecutor));
+            futureMap.put(node.id(), CompletableFuture.supplyAsync(
+                    () -> probeNode(node, containerStates), probeExecutor));
         }
 
         Map<String, ProbeOutcome> outcomes = new LinkedHashMap<>();
@@ -200,29 +207,130 @@ public class TargetProjectService {
         );
     }
 
-    private ProbeOutcome probeNode(TopologyNode node) {
-        String protocol = node.protocol() == null ? "HTTP" : node.protocol().toUpperCase(Locale.ROOT);
-        if ("TCP".equals(protocol)) {
-            return probeTcp(node.endpoint());
+    /**
+     * 对绑定了 Docker 容器的拓扑节点做一次批量运行态核验：
+     * Docker 端口映射（docker-proxy）在容器 paused 时仍可能完成 TCP 三次握手，
+     * 单靠端口连通会把 docker pause 假死误判为 HEALTHY，因此需要用容器真实状态兜底。
+     */
+    private Map<String, String> inspectBoundContainerStates(List<TopologyNode> nodes) {
+        if (nodes == null || nodes.isEmpty()) {
+            return Map.of();
         }
-        return probeHttp(node.endpoint(), node.accept4xxAsAlive());
+        List<String> containerNames = new ArrayList<>();
+        for (TopologyNode node : nodes) {
+            String name = node.containerName();
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            try {
+                securityValidator.validateContainerName(name);
+                String trimmed = name.trim();
+                if (!containerNames.contains(trimmed)) {
+                    containerNames.add(trimmed);
+                }
+            } catch (Exception ex) {
+                log.debug("拓扑节点容器名未通过校验，跳过状态核验: node={}, container={}, err={}",
+                        node.id(), name, ex.getMessage());
+            }
+        }
+        if (containerNames.isEmpty()) {
+            return Map.of();
+        }
+        List<String> cmd = new ArrayList<>();
+        cmd.add("docker");
+        cmd.add("inspect");
+        cmd.add("--format");
+        cmd.add("{{.Name}}|{{.State.Status}}");
+        cmd.addAll(containerNames);
+        try {
+            SafeCommandRunner.CommandOutput out = commandRunner.run(
+                    cmd, null, 2500L, SafeCommandRunner.DEFAULT_MAX_BYTES);
+            return parseDockerContainerStates(out != null ? out.output() : null);
+        } catch (Exception ex) {
+            log.debug("批量查询容器状态失败，回退为纯端口探测: err={}", ex.getMessage());
+            return Map.of();
+        }
+    }
+
+    static Map<String, String> parseDockerContainerStates(String output) {
+        Map<String, String> states = new LinkedHashMap<>();
+        if (output == null || output.isBlank()) {
+            return states;
+        }
+        for (String rawLine : output.split("\\R")) {
+            String line = rawLine.trim();
+            int sep = line.indexOf('|');
+            if (sep <= 0 || sep >= line.length() - 1) {
+                continue;
+            }
+            String name = line.substring(0, sep).trim();
+            if (name.startsWith("/")) {
+                name = name.substring(1);
+            }
+            String status = line.substring(sep + 1).trim().toLowerCase(Locale.ROOT);
+            if (!name.isBlank() && !status.isBlank()) {
+                states.put(name, status);
+            }
+        }
+        return states;
+    }
+
+    static String unavailableContainerDetail(String state) {
+        if (state == null || state.isBlank()) {
+            return null;
+        }
+        return switch (state.trim().toLowerCase(Locale.ROOT)) {
+            case "paused" -> "容器处于暂停状态（paused · docker pause），进程被冻结，端口连通不代表服务可用";
+            case "exited" -> "容器已退出（exited），服务不可用";
+            case "dead" -> "容器处于 dead 状态，服务不可用";
+            case "created" -> "容器已创建但尚未启动（created）";
+            case "restarting" -> "容器正在重启（restarting），服务暂不可用";
+            case "removing" -> "容器正在被移除（removing）";
+            default -> null;
+        };
+    }
+
+    private ProbeOutcome probeNode(TopologyNode node, Map<String, String> containerStates) {
+        String protocol = node.protocol() == null ? "HTTP" : node.protocol().toUpperCase(Locale.ROOT);
+        long start = System.currentTimeMillis();
+        ProbeOutcome outcome = "TCP".equals(protocol)
+                ? probeTcp(node.endpoint())
+                : probeHttp(node.endpoint(), node.accept4xxAsAlive());
+        String containerName = node.containerName();
+        if (containerName != null && !containerName.isBlank()) {
+            String state = containerStates.get(containerName.trim());
+            String blockingDetail = unavailableContainerDetail(state);
+            if (blockingDetail != null) {
+                long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+                return new ProbeOutcome(false, elapsed, blockingDetail);
+            }
+        }
+        return outcome;
     }
 
     private ProbeOutcome probeHttp(String url, boolean accept4xxAsAlive) {
         long start = System.currentTimeMillis();
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofMillis(1200))
+                    .timeout(Duration.ofMillis(2500))
                     .GET()
                     .build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
             int code = resp.statusCode();
             boolean alive = (code >= 200 && code < 400) || (accept4xxAsAlive && code >= 400 && code < 500);
-            String detail = alive
-                    ? "服务在线（HTTP " + code + "，" + elapsed + "ms）"
-                    : "响应异常（HTTP " + code + "）";
+            String detail;
+            if (alive) {
+                detail = "服务在线（HTTP " + code + "，" + elapsed + "ms）";
+            } else if (code == 503) {
+                detail = "服务在线但健康检查返回 HTTP 503（依赖处于 DOWN）";
+            } else {
+                detail = "响应异常（HTTP " + code + "）";
+            }
             return new ProbeOutcome(alive, elapsed, detail);
+        } catch (HttpTimeoutException ex) {
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new ProbeOutcome(false, elapsed, "请求超时（>2500ms，服务可能假死或健康检查阻塞）");
         } catch (Exception ex) {
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
             return new ProbeOutcome(false, elapsed, "连接失败（服务未启动或端口未监听）");

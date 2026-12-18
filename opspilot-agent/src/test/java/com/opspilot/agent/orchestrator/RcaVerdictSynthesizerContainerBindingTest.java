@@ -2,6 +2,7 @@ package com.opspilot.agent.orchestrator;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.common.model.RcaVerdict;
+import com.opspilot.common.spi.ProjectProbePort;
 import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
 import com.opspilot.common.spi.ProjectProbePort.ProjectTopologyEvidence;
 import org.junit.jupiter.api.Test;
@@ -72,6 +73,63 @@ class RcaVerdictSynthesizerContainerBindingTest {
         assertThat(verdict.recommendedAction().summary())
                 .contains("OOMKilled=false")
                 .doesNotContain("调大容器");
+    }
+
+    @Test
+    void shouldDiagnosePausedContainerWithUnpauseActionInsteadOfStoppedNormally() {
+        ProjectTopologyEvidence topology = new ProjectTopologyEvidence(
+                14L, "index12306-local", "12306 铁路购票系统", "DEGRADED", 3, 4,
+                List.of("index12306-mysql"),
+                List.of("MySQL 购票库 (:3307)"),
+                List.of("12306 聚合服务 (:9005)（受上游阻塞：MySQL 购票库 (:3307)）"),
+                "2026-12-18T06:51:39Z",
+                Map.of("index12306-mysql", "opspilot-12306-mysql")
+        );
+        List<ContainerRuntimeInfo> containers = List.of(
+                new ContainerRuntimeInfo("opspilot-12306-mysql", true, "paused", false, 0, false, 0,
+                        "", "", "PAUSED (docker pause)", List.of())
+        );
+
+        RcaVerdict verdict = synthesizer.buildDeterministicProjectVerdict(
+                "12306 铁路购票系统", topology, "EV-1", containers, "EV-2",
+                List.of(), "EV-3", null, null, "MySQL 容器假死").verdict();
+
+        assertThat(verdict.primaryRootCause().target()).contains("opspilot-12306-mysql");
+        assertThat(verdict.primaryRootCause().summary())
+                .contains("docker pause")
+                .doesNotContain("正常退出状态");
+        assertThat(verdict.recommendedAction().type()).isEqualTo(RcaVerdict.ACTION_MANUAL_CHECK);
+        assertThat(verdict.recommendedAction().summary()).contains("unpause");
+        assertThat(verdict.codeOrConfigLocation()).isNull();
+    }
+
+    @Test
+    void shouldNotCiteStaleThirdPartyLibraryExceptionForDownRootNode() {
+        ProjectTopologyEvidence topology = new ProjectTopologyEvidence(
+                14L, "index12306-local", "12306 铁路购票系统", "DEGRADED", 3, 4,
+                List.of("index12306-aggregation"),
+                List.of("12306 聚合服务 (:9005)"),
+                List.of(),
+                "2026-12-18T06:49:33Z",
+                Map.of()
+        );
+        List<ProjectProbePort.RootExceptionEvidence> staleExceptions = List.of(
+                new ProjectProbePort.RootExceptionEvidence(
+                        "agg-run.log", "LOCAL_FILE", "JAVA",
+                        "io.netty.channel.StacklessClosedChannelException", "null",
+                        "org.redisson.spring.data.connection.RedissonBaseReactive.lambda$read$5",
+                        "org/redisson/spring/data/connection/RedissonBaseReactive.java", 91,
+                        List.of(), "Caused by: io.netty.channel.StacklessClosedChannelException: null")
+        );
+
+        RcaVerdict verdict = synthesizer.buildDeterministicProjectVerdict(
+                "12306 铁路购票系统", topology, "EV-1", List.of(), "EV-2",
+                staleExceptions, "EV-3", null, null, "聚合服务进程崩溃").verdict();
+
+        assertThat(verdict.primaryRootCause().summary())
+                .contains("12306 聚合服务")
+                .doesNotContain("StacklessClosedChannelException");
+        assertThat(verdict.codeOrConfigLocation()).isNull();
     }
 
     @Test
