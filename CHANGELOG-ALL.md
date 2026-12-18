@@ -56,3 +56,24 @@
 
 ### 验证结论
 见 `VERIFICATION-REPORT.md`：后端 `test-compile` 与 `package -DskipTests` 成功，17 个免中间件单测全过，`opspilot-web` `npm install && npm run build` 成功；依赖中间件的 Spring 集成测试、Docker 构建与 Tauri 打包需在就绪环境补验。
+
+## v0.2.0 桌面体验增强（2026-12-18）
+
+### 前端（`opspilot-web`）
+- **命令面板（Ctrl/⌘ + K）**：`CommandPalette.tsx`，支持关键词搜索页面 / 操作 / 工单，↑↓ 选择、Enter 执行、Esc 关闭；TopBar 增加触发按钮。
+- **全局快捷键**：`Alt + 1~4` 切换四个主导航页面；`Ctrl/⌘ + K` 呼出或关闭命令面板。
+- **原生系统通知**：`desktopBridge.ts`，桌面端走 Tauri 原生通知、浏览器走 Web Notification；直连模式下 HITL 待确认、根因报告生成、排障完成及新工单进入队列时提醒，设置中可开关（持久化）并主动申请权限。
+- **导出排障报告**：`utils/report.ts`，一键把当前工单的 RCA 结论、排障时间线与 HITL 审批记录导出为 Markdown 文件（排障台头部「导出报告」按钮 / 命令面板）。
+- **检查更新与关于**：设置弹窗新增「关于与更新」区块（当前版本、桌面端 / Web 端标识、查询 GitHub Releases 最新版并跳转下载、打开 GitHub 仓库、复制本地后端启动命令）。
+- **设置弹窗增强**：新增「系统通知」开关、「快捷键速查」；新增 `Theme` 配套样式（`.ops-kbd`、`.ops-palette-*`、`.ops-settings-*`）。
+- **后端健康轮询**：演示模式下每 20 秒低频探测后端 `/actuator/health`，首次检测到本地后端上线时提示可切换直连（页面隐藏时暂停探测）。
+
+### 桌面端（`opspilot-desktop`）
+- 新增 `tauri-plugin-window-state`：记住窗口位置、尺寸与最大化状态。
+- 新增 `tauri-plugin-opener`：GitHub / Release 等外链改用系统默认浏览器打开（capability 增加 `opener:default`）。
+- 新增 `tauri-plugin-global-shortcut`：全局快捷键 `Ctrl + Shift + O` 呼出 / 隐藏主窗口（被占用时静默忽略）。
+- 版本号同步至 `0.2.0`（`package.json`、`Cargo.toml`、`tauri.conf.json`、web `package.json`）。
+
+### CI 与发布
+- 新增 `.github/workflows/ci.yml`：后端编译 + 免中间件单测、前端类型检查与构建、Windows 上 Tauri Rust `cargo check`。
+- 推送标签 `v0.2.0` 触发 `Release Desktop` 自动构建并发布 Windows 安装包（`.exe` / `.msi`）。

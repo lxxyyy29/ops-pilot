@@ -1,23 +1,61 @@
-import { Alert, Button, Input, Modal } from 'antd';
-import { CheckCircle2, Globe, Server } from 'lucide-react';
+import { Alert, Button, Input, Modal, Switch } from 'antd';
+import {
+  BellRing,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Github,
+  Globe,
+  Info,
+  RefreshCw,
+  Server,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
+import {
+  APP_VERSION,
+  REPO_URL,
+  checkForUpdates,
+  isDesktopApp,
+  openExternalUrl,
+  type UpdateInfo,
+} from '../api/desktopBridge';
 import { checkBackendHealth, getApiBaseUrl, setApiBaseUrl } from '../api/opspilotApi';
 
 interface SettingsModalProps {
   open: boolean;
   onCancel: () => void;
   onSaved: (baseUrl: string, online: boolean) => void;
+  notifyOn?: boolean;
+  onToggleNotify?: (enabled: boolean) => void | Promise<void>;
+  onShowToast?: (msg: string) => void;
 }
 
-export function SettingsModal({ open, onCancel, onSaved }: SettingsModalProps) {
+const QUICK_START_COMMAND = 'docker compose up -d --build';
+
+export function SettingsModal({
+  open,
+  onCancel,
+  onSaved,
+  notifyOn = false,
+  onToggleNotify,
+  onShowToast,
+}: SettingsModalProps) {
   const [baseUrl, setBaseUrl] = useState('');
   const [testing, setTesting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [copiedCommand, setCopiedCommand] = useState(false);
 
   useEffect(() => {
     if (open) {
       setBaseUrl(getApiBaseUrl());
       setStatus(null);
+      setUpdateInfo(null);
+      setUpdateError(null);
+      setCopiedCommand(false);
     }
   }, [open]);
 
@@ -49,55 +87,223 @@ export function SettingsModal({ open, onCancel, onSaved }: SettingsModalProps) {
     }
   };
 
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateInfo(null);
+    setUpdateError(null);
+    try {
+      const info = await checkForUpdates(APP_VERSION);
+      setUpdateInfo(info);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleCopyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(QUICK_START_COMMAND);
+      setCopiedCommand(true);
+      onShowToast?.('已复制本地后端启动命令');
+      window.setTimeout(() => setCopiedCommand(false), 1800);
+    } catch {
+      onShowToast?.('复制失败，请手动选中命令复制');
+    }
+  };
+
   return (
     <Modal
       open={open}
       onCancel={onCancel}
       footer={null}
-      width={440}
+      width={520}
       destroyOnClose
       title={
         <div className="flex items-center gap-2 text-ink-1">
           <Server size={16} className="text-volt" aria-hidden="true" />
-          <span className="ops-display tracking-[0.02em]">后端连接设置</span>
+          <span className="ops-display tracking-[0.02em]">设置 · 后端连接与关于</span>
         </div>
       }
     >
-      <p className="text-[13px] leading-relaxed text-ink-3 mb-3">
-        留空时默认使用同源反代（Web / Nginx 推荐）；桌面端或跨机联调可填入完整后端地址。
-      </p>
+      <div className="ops-settings-body scroller">
+        <p className="text-[13px] leading-relaxed text-ink-3 m-0">
+          留空时默认使用同源反代（Web / Nginx 推荐）；桌面端或跨机联调可填入完整后端地址。
+        </p>
 
-      <div className="flex flex-col gap-3">
-        <div>
-          <label className="block text-[12px] text-ink-3 mb-1" htmlFor="opspilot-api-base">
-            API Base URL
-          </label>
-          <Input
-            id="opspilot-api-base"
-            prefix={<Globe size={14} className="text-ink-3" aria-hidden="true" />}
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="例如：http://127.0.0.1:8080 或 https://ops.example.com"
-          />
+        <div className="flex flex-col gap-3">
+          <div>
+            <label className="block text-[12px] text-ink-3 mb-1" htmlFor="opspilot-api-base">
+              API Base URL
+            </label>
+            <Input
+              id="opspilot-api-base"
+              prefix={<Globe size={14} className="text-ink-3" aria-hidden="true" />}
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="例如：http://127.0.0.1:8080 或 https://ops.example.com"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button size="small" onClick={() => setBaseUrl('')}>同源反代</Button>
+            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:8080')}>本地 :8080</Button>
+          </div>
+
+          {status && (
+            <Alert
+              type={status.ok ? 'success' : 'warning'}
+              showIcon
+              icon={status.ok ? <CheckCircle2 size={14} /> : undefined}
+              message={status.msg}
+            />
+          )}
+
+          <div className="flex items-center justify-end gap-2">
+            <Button onClick={handleTest} loading={testing}>测试连通性</Button>
+            <Button type="primary" onClick={handleSave} loading={testing}>保存并检测</Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button size="small" onClick={() => setBaseUrl('')}>同源反代</Button>
-          <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:8080')}>本地 :8080</Button>
+        <div className="ops-settings-divider" aria-hidden="true" />
+
+        <div className="ops-settings-block">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="ops-settings-title">
+                <BellRing size={14} className="text-volt shrink-0" aria-hidden="true" />
+                <span>系统通知</span>
+              </div>
+              <p className="ops-settings-desc">
+                直连模式下收到待确认人工审批 (HITL)、根因报告或新工单时，通过系统通知提醒你；桌面端使用 Windows 原生通知，演示模式不发送。
+              </p>
+            </div>
+            <Switch
+              size="small"
+              checked={notifyOn}
+              aria-label="系统通知开关"
+              onChange={(checked) => {
+                void onToggleNotify?.(checked);
+              }}
+            />
+          </div>
         </div>
 
-        {status && (
-          <Alert
-            type={status.ok ? 'success' : 'warning'}
-            showIcon
-            icon={status.ok ? <CheckCircle2 size={14} /> : undefined}
-            message={status.msg}
-          />
-        )}
+        <div className="ops-settings-divider" aria-hidden="true" />
 
-        <div className="flex items-center justify-end gap-2 mt-1">
-          <Button onClick={handleTest} loading={testing}>测试连通性</Button>
-          <Button type="primary" onClick={handleSave} loading={testing}>保存并检测</Button>
+        <div className="ops-settings-block">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <div className="ops-settings-title">
+                <Info size={14} className="text-volt shrink-0" aria-hidden="true" />
+                <span>关于与更新</span>
+              </div>
+              <p className="ops-settings-desc">
+                OpsPilot <span className="ops-mono text-ink-2">v{APP_VERSION}</span> ·{' '}
+                {isDesktopApp() ? '桌面客户端 (Tauri)' : 'Web / PWA 版本'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                size="small"
+                icon={<Github size={13} aria-hidden="true" />}
+                onClick={() => {
+                  void openExternalUrl(REPO_URL);
+                }}
+              >
+                GitHub
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<RefreshCw size={13} aria-hidden="true" />}
+                loading={checkingUpdate}
+                onClick={() => {
+                  void handleCheckUpdate();
+                }}
+              >
+                检查更新
+              </Button>
+            </div>
+          </div>
+
+          {updateInfo && (
+            <Alert
+              type={updateInfo.hasUpdate ? 'success' : 'info'}
+              showIcon
+              message={
+                updateInfo.hasUpdate
+                  ? `发现新版本 v${updateInfo.latest}（当前 v${updateInfo.current}）`
+                  : `当前已是最新版本（v${updateInfo.current}）`
+              }
+              description={
+                updateInfo.hasUpdate ? (
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span>GitHub Releases 已提供新版安装包。</span>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<ExternalLink size={12} aria-hidden="true" />}
+                      onClick={() => {
+                        void openExternalUrl(updateInfo.releaseUrl);
+                      }}
+                    >
+                      前往下载
+                    </Button>
+                  </div>
+                ) : undefined
+              }
+            />
+          )}
+          {updateError && (
+            <Alert type="warning" showIcon message={`检查更新失败：${updateError}`} />
+          )}
+
+          <div className="ops-settings-snippet">
+            <code className="ops-mono">{QUICK_START_COMMAND}</code>
+            <Button
+              size="small"
+              icon={copiedCommand ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+              onClick={() => {
+                void handleCopyCommand();
+              }}
+            >
+              {copiedCommand ? '已复制' : '复制本地后端启动命令'}
+            </Button>
+          </div>
+          <p className="ops-settings-desc m-0">
+            在仓库根目录执行上面命令可一键启动后端与中间件（需安装 Docker Desktop）；随后点右上角「直连后端」并登录。
+          </p>
+        </div>
+
+        <div className="ops-settings-divider" aria-hidden="true" />
+
+        <div className="ops-settings-block">
+          <div className="ops-settings-title">快捷键</div>
+          <ul className="ops-settings-shortcuts">
+            <li>
+              <span className="ops-settings-keys">
+                <kbd className="ops-kbd">Ctrl / ⌘</kbd>
+                <kbd className="ops-kbd">K</kbd>
+              </span>
+              <span>打开命令面板（搜索页面、工单或操作）</span>
+            </li>
+            <li>
+              <span className="ops-settings-keys">
+                <kbd className="ops-kbd">Alt</kbd>
+                <kbd className="ops-kbd">1–4</kbd>
+              </span>
+              <span>快速切换四个主导航页面</span>
+            </li>
+            <li>
+              <span className="ops-settings-keys">
+                <kbd className="ops-kbd">Ctrl</kbd>
+                <kbd className="ops-kbd">Shift</kbd>
+                <kbd className="ops-kbd">O</kbd>
+              </span>
+              <span>桌面端全局呼出或隐藏主窗口</span>
+            </li>
+          </ul>
         </div>
       </div>
     </Modal>

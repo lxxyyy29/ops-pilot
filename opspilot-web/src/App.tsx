@@ -1,15 +1,33 @@
 import { Input, Select } from 'antd';
 import {
   ArrowRight,
+  Bell,
   ChevronDown,
+  Download,
   Flame,
+  Github,
   Link2,
+  LogIn,
+  LogOut,
   Radar,
+  RefreshCw,
   RotateCcw,
   Search,
+  Settings,
+  Sparkles,
   Terminal,
+  Wifi,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  APP_VERSION,
+  REPO_URL,
+  checkForUpdates,
+  openExternalUrl,
+  requestNotificationPermission,
+  sendSystemNotification,
+} from './api/desktopBridge';
 import {
   checkBackendHealth,
   clearAuthToken,
@@ -20,6 +38,7 @@ import {
   type AuthUser,
 } from './api/opspilotApi';
 import { subscribeTicketSse } from './api/sseClient';
+import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
@@ -30,6 +49,7 @@ import { ResilienceView } from './components/ResilienceView';
 import { TicketQueuePanel } from './components/TicketQueuePanel';
 import { TopBar } from './components/TopBar';
 import { createInitialDemoSnapshot } from './demo/demoEngine';
+import { exportTicketReport } from './utils/report';
 import type {
   CacheStats,
   DiscoverDraftResponse,
@@ -304,6 +324,17 @@ export default function App() {
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginHint, setLoginHint] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // 系统通知开关（默认开启，持久化到 localStorage）
+  const [notifyOn, setNotifyOn] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('opspilot.notify');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
 
   const [simStatus, setSimStatus] = useState<SimulatorStatus>(initialDemo.simulatorStatus);
   const [cacheStats, setCacheStats] = useState<CacheStats>(initialDemo.cacheStats);
@@ -357,6 +388,21 @@ export default function App() {
     }
   }, [motionOn]);
 
+  const notifyOnRef = useRef(notifyOn);
+  useEffect(() => {
+    notifyOnRef.current = notifyOn;
+    try {
+      window.localStorage.setItem('opspilot.notify', notifyOn ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [notifyOn]);
+
+  const pushNotification = useCallback((title: string, body: string) => {
+    if (!notifyOnRef.current) return;
+    void sendSystemNotification(title, body);
+  }, []);
+
   // 光标聚光：指针经过面板 / 卡片时写入 --mx / --my，由 CSS 绘制极淡的跟随辉光（纯装饰，不拦截事件）
   useEffect(() => {
     if (typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches) return;
@@ -395,6 +441,8 @@ export default function App() {
   const eventSeqRef = useRef(3000);
   const ticketIdSeqRef = useRef(104);
   const timersRef = useRef<number[]>([]);
+  const knownTicketIdsRef = useRef<Set<number>>(new Set());
+  const backendOnlineNotifiedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -421,6 +469,18 @@ export default function App() {
         liveApi.getGovernanceStatus(),
       ]);
       setSimStatus(sim);
+      const known = knownTicketIdsRef.current;
+      if (known.size > 0) {
+        const fresh = list.filter((t) => !known.has(t.id));
+        if (fresh.length > 0) {
+          const first = fresh[0];
+          pushNotification(
+            'OpsPilot · 发现新故障工单',
+            `${first.ticketNo} · ${first.serviceName}（${first.severity} / ${first.faultDomain}）已进入排障队列`,
+          );
+        }
+      }
+      list.forEach((t) => known.add(t.id));
       setTickets(list);
       setCacheStats(stats);
       setGovernanceStatus(gov);
@@ -430,7 +490,7 @@ export default function App() {
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [pushNotification]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -465,6 +525,59 @@ export default function App() {
       timersRef.current.forEach((t) => window.clearTimeout(t));
     };
   }, [refreshLiveData]);
+
+  // 演示模式下低频探测本地后端是否上线，首次检测到上线时提示可切换直连
+  useEffect(() => {
+    if (mode === 'live') return;
+    let active = true;
+    const probe = async () => {
+      if (document.hidden) return;
+      const ok = await checkBackendHealth();
+      if (!active) return;
+      setBackendOnline((prev) => (prev === ok ? prev : ok));
+      if (ok && !backendOnlineNotifiedRef.current && !getAuthToken()) {
+        backendOnlineNotifiedRef.current = true;
+        showToast('检测到后端服务已上线，点击右上角「直连后端」登录体验');
+      }
+    };
+    const id = window.setInterval(() => {
+      void probe();
+    }, 20000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [mode, showToast]);
+
+  // 全局快捷键：Ctrl/⌘+K 命令面板，Alt+1~4 切换主导航
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (e.altKey && !mod && !e.shiftKey) {
+        const target: NavView | undefined =
+          e.key === '1'
+            ? 'command'
+            : e.key === '2'
+              ? 'chaos'
+              : e.key === '3'
+                ? 'resilience'
+                : e.key === '4'
+                  ? 'projects'
+                  : undefined;
+        if (target) {
+          e.preventDefault();
+          setActiveView(target);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+  }, []);
 
   const selectedTicketStatus =
     tickets.find((t) => t.id === selectedTicketId)?.status ?? null;
@@ -514,6 +627,22 @@ export default function App() {
               if (list.some((item) => item.id === newEvent.id)) return prev;
               return { ...prev, [selectedTicketId]: [...list, newEvent] };
             });
+            if (newEvent.eventType === 'hitl_card') {
+              pushNotification(
+                'OpsPilot · 需要你人工确认',
+                `工单 #${selectedTicketId} 的高危修复动作等待你审批后执行`,
+              );
+            } else if (newEvent.eventType === 'rca_report') {
+              pushNotification(
+                'OpsPilot · 根因定位完成',
+                `工单 #${selectedTicketId} 已生成根因报告，可前往查看结论`,
+              );
+            } else if (newEvent.eventType === 'done') {
+              pushNotification(
+                'OpsPilot · 排障已完成',
+                `工单 #${selectedTicketId} 的自动排障流程已结束`,
+              );
+            }
             if (
               newEvent.eventType === 'hitl_card' ||
               newEvent.eventType === 'verify_result' ||
@@ -547,7 +676,7 @@ export default function App() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [mode, selectedTicketId, isSelectedTicketTerminal, authUser, refreshLiveData, refreshLiveActions]);
+  }, [mode, selectedTicketId, isSelectedTicketTerminal, authUser, refreshLiveData, refreshLiveActions, pushNotification]);
 
   // Live 模式下在治理视图定时拉取遥测
   useEffect(() => {
@@ -1693,6 +1822,246 @@ export default function App() {
     },
   ];
 
+  const handleManualRefresh = () => {
+    if (mode === 'live') {
+      refreshLiveData()
+        .then(() => {
+          if (selectedTicketId) refreshLiveActions(selectedTicketId);
+          showToast('已刷新实时数据');
+        })
+        .catch(() => {
+          showToast('刷新实时数据失败，请检查后端连接');
+        });
+    } else {
+      showToast('当前是演示模式，点右上角「注入演示故障」即可直接体验');
+    }
+  };
+
+  const handleExportCurrentTicket = () => {
+    if (!selectedTicket) {
+      showToast('当前没有可导出的工单');
+      return;
+    }
+    exportTicketReport(selectedTicket, selectedEvents, selectedActions);
+    showToast(`已导出工单 ${selectedTicket.ticketNo} 的排障报告 (Markdown)`);
+  };
+
+  const handleToggleNotify = async (enabled: boolean) => {
+    if (!enabled) {
+      setNotifyOn(false);
+      showToast('已关闭系统通知');
+      return;
+    }
+    const granted = await requestNotificationPermission();
+    if (!granted) {
+      setNotifyOn(false);
+      showToast('系统未授予通知权限，已保持关闭');
+      return;
+    }
+    setNotifyOn(true);
+    showToast('已开启系统通知：HITL 待确认、根因报告与新工单会提醒你');
+  };
+
+  const handleQuickCheckUpdate = async () => {
+    try {
+      const info = await checkForUpdates(APP_VERSION);
+      if (info.hasUpdate) {
+        showToast(`发现新版本 v${info.latest}（当前 v${APP_VERSION}），可在「后端连接设置」中前往下载`);
+      } else {
+        showToast(`当前已是最新版本 v${APP_VERSION}`);
+      }
+    } catch (err) {
+      showToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleLogout = () => {
+    liveApi.logout();
+    setAuthUser(null);
+    setMode('demo');
+    showToast('已退出登录并切回演示模式');
+  };
+
+  const paletteCommands: CommandPaletteItem[] = [
+    // 页面导航
+    {
+      id: 'nav:command',
+      group: '页面导航',
+      title: '智能排障台',
+      hint: '工单队列 · RCA · HITL',
+      keywords: 'command 排障 工单 根因 控制台',
+      icon: <Terminal size={14} aria-hidden="true" />,
+      onSelect: () => setActiveView('command'),
+    },
+    {
+      id: 'nav:chaos',
+      group: '页面导航',
+      title: '故障模拟实验室',
+      hint: 'DB / APP / Redis / MQ',
+      keywords: 'chaos 故障 模拟 实验室 注入',
+      icon: <Flame size={14} aria-hidden="true" />,
+      onSelect: () => setActiveView('chaos'),
+    },
+    {
+      id: 'nav:resilience',
+      group: '页面导航',
+      title: '系统安全防护',
+      hint: '熔断 · 限流 · 缓存防穿透',
+      keywords: 'resilience 熔断 限流 缓存 防护 安全',
+      icon: <Radar size={14} aria-hidden="true" />,
+      onSelect: () => setActiveView('resilience'),
+    },
+    {
+      id: 'nav:projects',
+      group: '页面导航',
+      title: '我的项目监控',
+      hint: '项目接入 · 拓扑根因',
+      keywords: 'projects 项目 监控 拓扑 接入',
+      icon: <Link2 size={14} aria-hidden="true" />,
+      onSelect: () => setActiveView('projects'),
+    },
+    // 运行模式
+    {
+      id: 'mode:demo',
+      group: '运行模式',
+      title: '切换到演示模式',
+      hint: mode === 'demo' ? '当前已是演示模式' : '无需后端即可体验',
+      keywords: 'demo 演示 离线 沙盒',
+      icon: <Sparkles size={14} aria-hidden="true" />,
+      disabled: mode === 'demo',
+      onSelect: () => {
+        void handleChangeMode('demo');
+      },
+    },
+    {
+      id: 'mode:live',
+      group: '运行模式',
+      title: '切换到直连后端',
+      hint: mode === 'live' ? '当前已直连后端' : '需先启动本地后端并登录',
+      keywords: 'live 直连 后端 实时 真实',
+      icon: <Wifi size={14} aria-hidden="true" />,
+      disabled: mode === 'live',
+      onSelect: () => {
+        void handleChangeMode('live');
+      },
+    },
+    // 常用操作
+    {
+      id: 'action:refresh',
+      group: '常用操作',
+      title: '刷新数据',
+      hint: mode === 'live' ? '重新拉取工单与遥测' : '演示模式提示',
+      keywords: 'refresh reload 刷新 同步 重载',
+      icon: <RefreshCw size={14} aria-hidden="true" />,
+      onSelect: handleManualRefresh,
+    },
+    {
+      id: 'action:export',
+      group: '常用操作',
+      title: '导出当前工单排障报告',
+      hint: selectedTicket ? `${selectedTicket.ticketNo} · Markdown` : '当前未选中工单',
+      keywords: 'export report download 导出 报告 markdown 下载',
+      icon: <Download size={14} aria-hidden="true" />,
+      disabled: !selectedTicket,
+      onSelect: handleExportCurrentTicket,
+    },
+    {
+      id: 'action:notify',
+      group: '常用操作',
+      title: notifyOn ? '关闭系统通知' : '开启系统通知',
+      hint: 'HITL 待确认 / 根因报告 / 新工单提醒',
+      keywords: 'notification notify 通知 提醒 桌面 系统',
+      icon: <Bell size={14} aria-hidden="true" />,
+      onSelect: () => {
+        void handleToggleNotify(!notifyOn);
+      },
+    },
+    {
+      id: 'action:motion',
+      group: '常用操作',
+      title: motionOn ? '关闭界面动效' : '开启界面动效',
+      hint: '动效总开关',
+      keywords: 'motion animation 动效 动画 关闭 开启',
+      icon: <Zap size={14} aria-hidden="true" />,
+      onSelect: () => setMotionOn((prev) => !prev),
+    },
+    // 设置与关于
+    {
+      id: 'settings:open',
+      group: '设置与关于',
+      title: '打开设置 · 后端连接',
+      hint: 'Base URL / 通知 / 更新 / 快捷键',
+      keywords: 'settings config 设置 配置 后端 连接',
+      icon: <Settings size={14} aria-hidden="true" />,
+      onSelect: () => setSettingsOpen(true),
+    },
+    {
+      id: 'auth:login',
+      group: '设置与关于',
+      title: authUser ? `退出登录（${authUser.username} · ${authUser.role}）` : '登录直连后端',
+      hint: authUser ? '退出并切回演示模式' : '使用 JWT 登录',
+      keywords: 'login logout auth 登录 退出 账号 认证',
+      icon: authUser ? <LogOut size={14} aria-hidden="true" /> : <LogIn size={14} aria-hidden="true" />,
+      onSelect: () => {
+        if (authUser) {
+          handleLogout();
+        } else {
+          setLoginHint(null);
+          setLoginModalOpen(true);
+        }
+      },
+    },
+    {
+      id: 'about:update',
+      group: '设置与关于',
+      title: '检查更新',
+      hint: `当前 v${APP_VERSION}`,
+      keywords: 'update upgrade version 更新 升级 版本',
+      icon: <RefreshCw size={14} aria-hidden="true" />,
+      onSelect: () => {
+        void handleQuickCheckUpdate();
+      },
+    },
+    {
+      id: 'about:github',
+      group: '设置与关于',
+      title: '打开 GitHub 仓库',
+      hint: 'github.com/lxxyyy29/ops-pilot',
+      keywords: 'github repo 仓库 开源 star 源码',
+      icon: <Github size={14} aria-hidden="true" />,
+      onSelect: () => {
+        void openExternalUrl(REPO_URL);
+      },
+    },
+  ];
+
+  if (selectedTicket && selectedTicket.status === 'PENDING_APPROVAL') {
+    paletteCommands.push({
+      id: 'action:approve',
+      group: '常用操作',
+      title: `处理待确认审批：${selectedTicket.ticketNo}`,
+      hint: '高危修复动作等待人工确认 (HITL)',
+      keywords: 'approve hitl 审批 确认 待确认',
+      icon: <Bell size={14} aria-hidden="true" />,
+      onSelect: () => setActiveView('command'),
+    });
+  }
+
+  tickets.slice(0, 12).forEach((ticket) => {
+    paletteCommands.push({
+      id: `ticket:${ticket.id}`,
+      group: '工单快速跳转',
+      title: `${ticket.ticketNo} · ${ticket.serviceName}`,
+      hint: `${ticket.status} · ${ticket.faultDomain} · ${ticket.severity}`,
+      keywords: `ticket 工单 ${ticket.ticketNo} ${ticket.serviceName} ${ticket.faultDomain}`,
+      icon: <Terminal size={14} aria-hidden="true" />,
+      onSelect: () => {
+        setSelectedTicketId(ticket.id);
+        setActiveView('command');
+      },
+    });
+  });
+
   return (
     <div className="ops-shell">
       <p className="sr-only" role="status" aria-live="polite">
@@ -1851,26 +2220,11 @@ export default function App() {
           setLoginModalOpen(true);
         }}
         onOpenSettings={() => setSettingsOpen(true)}
-        onLogout={() => {
-          liveApi.logout();
-          setAuthUser(null);
-          setMode('demo');
-          showToast('已退出登录并切回演示模式');
-        }}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onLogout={handleLogout}
         onToggleMotion={() => setMotionOn((prev) => !prev)}
         onChangeMode={handleChangeMode}
-        onRefresh={() => {
-          if (mode === 'live') {
-            refreshLiveData()
-              .then(() => {
-                if (selectedTicketId) refreshLiveActions(selectedTicketId);
-                showToast('已刷新实时数据');
-              })
-              .catch(() => {});
-          } else {
-            showToast('当前是演示模式，点右上角「注入演示故障」即可直接体验');
-          }
-        }}
+        onRefresh={handleManualRefresh}
       />
 
       <main className="ops-workspace">
@@ -2089,6 +2443,9 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         onCancel={() => setSettingsOpen(false)}
+        notifyOn={notifyOn}
+        onToggleNotify={handleToggleNotify}
+        onShowToast={showToast}
         onSaved={async (savedBase, online) => {
           setSettingsOpen(false);
           setBackendOnline(online);
@@ -2122,6 +2479,12 @@ export default function App() {
           await refreshLiveData().catch(() => {});
           showToast(`已登录 ${user.username}（${user.role}）并切换至直连模式`);
         }}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        items={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
       />
 
       {toast && (

@@ -7,7 +7,7 @@
 - **后端安全层（`opspilot-bootstrap`）**：无状态 JWT 登录（`POST /api/auth/login`、`GET /api/auth/me`）、`VIEWER < ONCALL_SRE < ADMIN` RBAC 权限矩阵、`CorsConfigurationSource` 环境变量化、告警 Webhook `X-OpsPilot-Signature` HMAC-SHA256 校验、HITL 审批人从 JWT 解析（不再信任 `X-Operator`）、Long 精准序列化（安全整数保持 number，19 位雪花 ID 输出 string）。
 - **前端（`opspilot-web`）**：登录弹窗、连接设置弹窗、`fetchEventSource` 替代原生 `EventSource`（携带 `Authorization` 与 `Last-Event-ID`）、PWA Manifest + Service Worker（`/api/`、`/actuator/` 走 `NetworkOnly`）、Vite 分包（vendor-antd / vendor-react / vendor-icons / vendor-misc）。
 - **网关与编排**：`opspilot-bootstrap/Dockerfile` 与 `opspilot-web/Dockerfile` 多阶段构建、`docker/nginx/nginx.conf`（SPA 回退、API 反代、SSE 关闭缓冲）、根目录 `.dockerignore`、`docker/rocketmq/broker-docker.conf`（容器内 `brokerIP1 = rmq-broker`）。
-- **桌面端（`opspilot-desktop`）**：Tauri 2.0 工程，系统托盘、单实例、关闭最小化到托盘、原生通知；详见 `opspilot-desktop/README.md`。
+- **桌面端（`opspilot-desktop`）**：Tauri 2.0 工程，系统托盘、单实例、关闭最小化到托盘、原生通知、窗口状态记忆、外链在系统浏览器打开、全局快捷键 `Ctrl+Shift+O` 呼出/隐藏主窗口；应用内提供命令面板（`Ctrl/⌘+K`）、工单排障报告 Markdown 导出、检查更新与系统通知提醒；详见 `opspilot-desktop/README.md`。
 
 ## 二、Windows 本地启动（PowerShell）
 

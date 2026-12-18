@@ -45,7 +45,7 @@ export interface LoginResult {
 const API_BASE_STORAGE_KEY = 'opspilot_api_base_url';
 
 /** 桌面端（Tauri WebView）无法用同源相对路径访问后端，未手动配置时默认指向本机 8080 后端 */
-function isTauriRuntime(): boolean {
+export function isTauriRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as Record<string, unknown>;
   return '__TAURI_INTERNALS__' in w || '__TAURI__' in w;

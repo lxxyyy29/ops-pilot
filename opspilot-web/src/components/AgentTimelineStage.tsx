@@ -8,12 +8,14 @@ import {
   Code2,
   Copy,
   Crosshair,
+  Download,
   Lock,
   ShieldCheck,
   WifiOff,
   XCircle,
 } from 'lucide-react';
 import { Fragment, useCallback, useId, useMemo, useState, type CSSProperties } from 'react';
+import { exportTicketReport } from '../utils/report';
 import type { EvidenceEntry, OpsTicket, OpsTicketAction, OpsTicketEvent, RcaVerdict } from '../types/opspilot';
 import { AnimatedNumber } from './AnimatedNumber';
 import { JsonTerminalBlock } from './JsonTerminalBlock';
@@ -467,17 +469,31 @@ export function AgentTimelineStage({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="ops-btn-ghost shrink-0"
-          disabled={events.length < 2 || replaying}
-          onClick={onSimulateDisconnectReplay}
-          aria-label="测试断网续传 (SSE)"
-          title="测试网络断开重连后，是否会自动补齐漏掉的排查消息（SSE Last-Event-ID 断线续传）"
-        >
-          <WifiOff size={13} aria-hidden="true" />
-          <span>{replaying ? '正在补发...' : '测试断网续传 (SSE)'}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            className="ops-btn-ghost shrink-0"
+            disabled={events.length === 0 && actions.length === 0 && !ticket.rcaSummary && !ticket.rcaVerdictJson}
+            onClick={() => exportTicketReport(ticket, events, actions)}
+            aria-label="导出排障报告 (Markdown)"
+            title="把当前工单的 RCA 结论、排障时间线与 HITL 记录导出为 Markdown 报告"
+          >
+            <Download size={13} aria-hidden="true" />
+            <span>导出报告</span>
+          </button>
+
+          <button
+            type="button"
+            className="ops-btn-ghost shrink-0"
+            disabled={events.length < 2 || replaying}
+            onClick={onSimulateDisconnectReplay}
+            aria-label="测试断网续传 (SSE)"
+            title="测试网络断开重连后，是否会自动补齐漏掉的排查消息（SSE Last-Event-ID 断线续传）"
+          >
+            <WifiOff size={13} aria-hidden="true" />
+            <span>{replaying ? '正在补发...' : '测试断网续传 (SSE)'}</span>
+          </button>
+        </div>
       </div>
 
       {/* 5 阶段线性轨道 */}

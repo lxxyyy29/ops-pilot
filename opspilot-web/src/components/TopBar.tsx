@@ -1,4 +1,4 @@
-import { Activity, LogIn, LogOut, RefreshCw, Settings, UserCheck } from 'lucide-react';
+import { Activity, LogIn, LogOut, RefreshCw, Search, Settings, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AuthUser } from '../api/opspilotApi';
 
@@ -12,6 +12,7 @@ interface TopBarProps {
   onOpenLogin?: () => void;
   onLogout?: () => void;
   onOpenSettings?: () => void;
+  onOpenPalette?: () => void;
   onToggleMotion: () => void;
   onChangeMode: (mode: 'live' | 'demo') => void;
   onRefresh: () => void;
@@ -39,11 +40,14 @@ export function TopBar({
   onOpenLogin,
   onLogout,
   onOpenSettings,
+  onOpenPalette,
   onToggleMotion,
   onChangeMode,
   onRefresh,
 }: TopBarProps) {
   const [clockText, setClockText] = useState(() => formatClock(new Date()));
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -75,8 +79,22 @@ export function TopBar({
         </span>
       </div>
 
-      {/* Right telemetry controls: mode status lamp + auth chip + square ghost refresh + local clock */}
+      {/* Right telemetry controls: command palette + mode status lamp + auth chip + square ghost refresh + local clock */}
       <div className="ops-topbar-actions flex items-center gap-2.5 shrink-0">
+        {onOpenPalette && (
+          <button
+            type="button"
+            className="ops-palette-trigger"
+            onClick={onOpenPalette}
+            aria-label="打开命令面板"
+            title="命令面板：搜索页面、工单或操作"
+          >
+            <Search size={13} aria-hidden="true" />
+            <span className="ops-palette-trigger-label">命令</span>
+            <kbd className="ops-kbd ops-palette-trigger-kbd">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
+          </button>
+        )}
+
         <div className="ops-mode-capsule" role="group" aria-label="运行模式切换">
           <button
             type="button"
