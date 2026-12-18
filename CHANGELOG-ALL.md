@@ -77,3 +77,18 @@
 ### CI 与发布
 - 新增 `.github/workflows/ci.yml`：后端编译 + 免中间件单测、前端类型检查与构建、Windows 上 Tauri Rust `cargo check`。
 - 推送标签 `v0.2.0` 触发 `Release Desktop` 自动构建并发布 Windows 安装包（`.exe` / `.msi`）。
+
+## v0.2.1 故障诊断精度与桌面端修复（2026-12-18）
+
+### 后端诊断修复
+- **拓扑根因容器精确绑定**：`ProjectTopologyEvidence` 新增 `containerNamesByNodeId`，只允许把一级根因节点绑定的容器作为根因容器证据，避免把长期 Exited 的 `ragent-redis` 错绑到 MCP / Ragent 主服务 / Ollama 故障。
+- **ExitCode=137 不再一律判 OOM**：仅 `OOMKilled=true` 才判定为 OOM；其余 137 标记为 `SIGKILL (ExitCode 137, OOM_UNCONFIRMED)`，并在结论与建议中说明需核对是否人工停止 / `docker stop` 超时。
+- **健康态诊断拦截**：新增错误码 `PROJECT_HEALTHY(10007)`，项目拓扑 HEALTHY 时手动诊断直接返回 400，不再生成假工单。
+- **日志源升级**：默认档案与旧档案自动迁移为当前运行日志 `backend-run.log / backend-run.err.log / mcp-run.log / mcp-run.err.log`，不再读取过期历史日志；预置 `ragent-redis` 节点修正为宿主机 Redis 进程提示。
+- **依赖受损级联标记**：在线节点若依赖链中存在离线节点（如 Neo4j 宕机时的 LightRAG），标为 `CASCADING_IMPACT` 并携带 `blockedBy`，RCA 连带影响与前端状态标签同步展示「在线 · 依赖受损」。
+- **终态重复诊断合并**：同一故障指纹在 10 分钟窗口内命中近期终态工单时复用原工单并返回 `deduplicated=true`。
+
+### 前端与桌面端
+- 项目监控页新增「运行态指标（Actuator / Prometheus）」面板，未配置时展示明确配置引导；拓扑表/卡片区分「正常在线」与「在线 · 依赖受损」。
+- 版本号同步至 `0.2.1`（`opspilot-web/package.json`、`opspilot-desktop/package.json`、`Cargo.toml`、`tauri.conf.json`）。
+- 推送标签 `v0.2.1` 触发 `Release Desktop` 自动构建并发布 Windows 安装包（`.exe` / `.msi`）。
