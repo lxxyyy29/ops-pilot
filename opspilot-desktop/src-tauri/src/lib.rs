@@ -60,7 +60,7 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "退出 OpsPilot", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
-            TrayIconBuilder::new()
+            let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
                 .tooltip("OpsPilot · 智能排障驾驶舱")
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -81,8 +81,11 @@ pub fn run() {
                     {
                         show_main_window(tray.app_handle());
                     }
-                })
-                .build(app)?;
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
