@@ -76,6 +76,8 @@ public class SecurityConfig {
                         // 放行健康检查、/error、登录与带 HMAC 签名的告警 Webhook
                         .requestMatchers("/error", "/actuator/health", "/actuator/health/**", "/api/auth/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/alerts/ingest").permitAll()
+                        // IM 卡片内审批回调（内部强制校验渠道密钥签名 + 时间戳防重放 + 审批人白名单 + 双表 CAS）
+                        .requestMatchers(HttpMethod.POST, "/api/notify/callbacks/**").permitAll()
 
                         // 只读查询与 SSE 流：VIEWER / ONCALL_SRE / ADMIN
                         .requestMatchers(HttpMethod.GET,
@@ -94,6 +96,7 @@ public class SecurityConfig {
                         // HITL 审批、手动诊断、项目维护与知识库写入：ONCALL_SRE / ADMIN
                         .requestMatchers(HttpMethod.POST,
                                 "/api/tickets/*/actions/*/decision",
+                                "/api/tickets/*/postmortem/push",
                                 "/api/projects/discover",
                                 "/api/projects",
                                 "/api/projects/*/diagnose",

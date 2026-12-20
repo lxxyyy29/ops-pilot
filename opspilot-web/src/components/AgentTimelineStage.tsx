@@ -1,4 +1,4 @@
-import { Input, Spin, Tabs } from 'antd';
+import { Alert, Button, Input, Modal, Spin, Tabs } from 'antd';
 import {
   AlertTriangle,
   Bot,
@@ -9,20 +9,24 @@ import {
   Copy,
   Crosshair,
   Download,
+  FileText,
   Lock,
+  Send,
   ShieldCheck,
   WifiOff,
   XCircle,
 } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { liveApi } from '../api/opspilotApi';
-import { exportTicketReport } from '../utils/report';
+import { downloadTextFile, exportTicketReport } from '../utils/report';
 import type {
+  EvidenceChangeView,
   EvidenceEntry,
   EvidenceSignalView,
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  PostmortemReport,
   RcaVerdict,
 } from '../types/opspilot';
 import { AnimatedNumber } from './AnimatedNumber';
@@ -325,12 +329,37 @@ export function AgentTimelineStage({
   const [highlightedEvId, setHighlightedEvId] = useState<string | null>(null);
   const [copiedTicketNo, setCopiedTicketNo] = useState(false);
   const [linkedSignals, setLinkedSignals] = useState<EvidenceSignalView[]>([]);
+  const [recentChanges, setRecentChanges] = useState<EvidenceChangeView[]>([]);
   const [signalsLoading, setSignalsLoading] = useState(false);
+  const [postmortemOpen, setPostmortemOpen] = useState(false);
+  const [postmortemLoading, setPostmortemLoading] = useState(false);
+  const [postmortemReport, setPostmortemReport] = useState<PostmortemReport | null>(null);
+  const [postmortemMsg, setPostmortemMsg] = useState<string | null>(null);
+  const [postmortemErr, setPostmortemErr] = useState<string | null>(null);
+  const [postmortemPushing, setPostmortemPushing] = useState(false);
   const formIdPrefix = useId();
+
+  const handleOpenPostmortem = useCallback(async () => {
+    if (!ticket?.ticketNo || mode !== 'live') return;
+    setPostmortemOpen(true);
+    setPostmortemLoading(true);
+    setPostmortemMsg(null);
+    setPostmortemErr(null);
+    try {
+      const report = await liveApi.getTicketPostmortem(ticket.ticketNo);
+      setPostmortemReport(report);
+    } catch (e) {
+      setPostmortemErr(e instanceof Error ? e.message : '生成复盘报告失败');
+      setPostmortemReport(null);
+    } finally {
+      setPostmortemLoading(false);
+    }
+  }, [ticket?.ticketNo, mode]);
 
   useEffect(() => {
     if (mode !== 'live' || !ticket?.ticketNo) {
       setLinkedSignals([]);
+      setRecentChanges([]);
       return;
     }
     let cancelled = false;
@@ -340,11 +369,13 @@ export function AgentTimelineStage({
       .then((bundle) => {
         if (!cancelled) {
           setLinkedSignals(Array.isArray(bundle.signals) ? bundle.signals : []);
+          setRecentChanges(Array.isArray(bundle.recentChanges) ? bundle.recentChanges : []);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setLinkedSignals([]);
+          setRecentChanges([]);
         }
       })
       .finally(() => {
@@ -522,6 +553,19 @@ export function AgentTimelineStage({
             <Download size={13} aria-hidden="true" />
             <span>导出报告</span>
           </button>
+
+          {mode === 'live' && (
+            <button
+              type="button"
+              className="ops-btn-ghost shrink-0"
+              onClick={() => void handleOpenPostmortem()}
+              aria-label="一键复盘报告 (Postmortem)"
+              title="生成过证据防线校验的复盘报告，支持下载 Markdown 或推送至 IM 渠道"
+            >
+              <FileText size={13} aria-hidden="true" />
+              <span>一键复盘</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1046,6 +1090,73 @@ export function AgentTimelineStage({
               ))
             )}
 
+            {/* 疑似变更关联（P1-2：故障前 30 分钟内同服务代码提交 / CI 发布） */}
+            {(mode === 'live' && recentChanges.length > 0) && (
+              <article className="ops-evidence-card">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="ops-eyebrow">SUSPECTED CHANGES</span>
+                    <h3 className="m-0 text-[14px] font-semibold text-ink-1">
+                      疑似变更（故障前 30 分钟 · {recentChanges.length} 条）
+                    </h3>
+                  </div>
+                  <span className="ops-mono-chip">GET /api/evidence/tickets/{ticket.ticketNo}/changes</span>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {recentChanges.map((chg) => (
+                    <div
+                      key={chg.id}
+                      className="rounded-[8px] border border-amber-400/25 bg-surface-2 px-3 py-2 flex flex-col gap-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="ops-mono-chip">{chg.kind}</span>
+                          {chg.commitSha && <span className="ops-mono-chip">{chg.commitSha}</span>}
+                          {chg.version && <span className="ops-badge ops-badge-info">{chg.version}</span>}
+                          {chg.deployStatus && (
+                            <span
+                              className={`ops-badge ${
+                                chg.deployStatus.toLowerCase().includes('fail') ||
+                                chg.deployStatus.toLowerCase().includes('rollback')
+                                  ? 'ops-badge-warn'
+                                  : 'ops-badge-ok'
+                              }`}
+                            >
+                              {chg.deployStatus}
+                            </span>
+                          )}
+                          {chg.env && <span className="ops-badge">{chg.env}</span>}
+                        </div>
+                        <span className="ops-mono text-[11px] text-amber-300">
+                          {chg.minutesBeforeTicket !== null && chg.minutesBeforeTicket >= 0
+                            ? `故障前 ${chg.minutesBeforeTicket} 分钟`
+                            : chg.signalTime || chg.createTime || '—'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-ink-1 leading-relaxed">{chg.summary}</div>
+                      <div className="flex items-center gap-3 text-[11px] text-ink-3 flex-wrap">
+                        {chg.author && <span>变更人：{chg.author}</span>}
+                        {chg.branch && <span className="ops-mono">分支：{chg.branch}</span>}
+                        {chg.url && (
+                          <a href={chg.url} target="_blank" rel="noreferrer" className="text-volt hover:underline">
+                            查看变更链接
+                          </a>
+                        )}
+                      </div>
+                      {chg.changedFiles && chg.changedFiles.length > 0 && (
+                        <details className="ops-log-disclosure">
+                          <summary>变更文件（{chg.changedFiles.length}）</summary>
+                          <div className="mt-1 ops-mono text-[11px] text-ink-2 break-all">
+                            {chg.changedFiles.join(' · ')}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </article>
+            )}
+
             {/* 外部接入关联信号（来自只读证据 API，已剔除内部指纹与告警原文） */}
             {(mode === 'live' && (signalsLoading || linkedSignals.length > 0)) && (
               <article className="ops-evidence-card">
@@ -1117,6 +1228,110 @@ export function AgentTimelineStage({
           </div>
         </details>
       </div>
+
+      <Modal
+        open={postmortemOpen}
+        onCancel={() => setPostmortemOpen(false)}
+        width={760}
+        title={
+          <div className="flex items-center gap-2">
+            <FileText size={16} className="text-volt" />
+            <span>一键复盘报告 (Postmortem) · {ticket.ticketNo}</span>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[11px] text-slate-400">
+              所有 [EV-x] 均经台账校验，伪造编号已拦截；不含告警原文与内部指纹。
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="small"
+                icon={<Copy size={12} />}
+                disabled={!postmortemReport}
+                onClick={() => {
+                  if (!postmortemReport) return;
+                  navigator.clipboard?.writeText(postmortemReport.markdown).then(
+                    () => setPostmortemMsg('已复制复盘 Markdown'),
+                    () => setPostmortemErr('复制失败，请手动选中复制'),
+                  );
+                }}
+              >
+                复制
+              </Button>
+              <Button
+                size="small"
+                icon={<Download size={12} />}
+                disabled={!postmortemReport}
+                onClick={() => {
+                  if (!postmortemReport) return;
+                  downloadTextFile(`postmortem-${postmortemReport.ticketNo}.md`, postmortemReport.markdown);
+                }}
+              >
+                下载 .md
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<Send size={12} />}
+                loading={postmortemPushing}
+                disabled={!postmortemReport}
+                onClick={async () => {
+                  if (!postmortemReport) return;
+                  setPostmortemPushing(true);
+                  setPostmortemMsg(null);
+                  setPostmortemErr(null);
+                  try {
+                    const results = await liveApi.pushTicketPostmortem(postmortemReport.ticketNo);
+                    if (results.length === 0) {
+                      setPostmortemMsg('暂无已启用的通知渠道订阅 EXECUTION_RESULT');
+                    } else {
+                      const ok = results.filter((r) => r.success).length;
+                      setPostmortemMsg(`已推送至 ${ok}/${results.length} 个通知渠道`);
+                    }
+                  } catch (e) {
+                    setPostmortemErr(e instanceof Error ? e.message : '推送失败（需要 ONCALL_SRE/ADMIN 权限）');
+                  } finally {
+                    setPostmortemPushing(false);
+                  }
+                }}
+              >
+                推送到 IM 渠道
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          {postmortemLoading && (
+            <div className="py-8 flex justify-center">
+              <Spin tip="正在生成并校验证据台账..." />
+            </div>
+          )}
+          {postmortemErr && <Alert type="error" showIcon message={postmortemErr} />}
+          {postmortemMsg && <Alert type="success" showIcon message={postmortemMsg} />}
+          {postmortemReport && (
+            <>
+              <div className="flex items-center gap-2 flex-wrap text-xs">
+                <span className={postmortemReport.evidenceVerified ? 'ops-badge ops-badge-ok' : 'ops-badge ops-badge-warn'}>
+                  {postmortemReport.evidenceVerified ? '证据防线通过' : '含待确认项 / 已拦截无效引用'}
+                </span>
+                <span className="ops-badge">有效证据 {postmortemReport.validEvidenceIds.length} 条</span>
+                {postmortemReport.blockedInvalidRefs.length > 0 && (
+                  <span className="ops-badge ops-badge-danger">
+                    拦截伪造：{postmortemReport.blockedInvalidRefs.join(', ')}
+                  </span>
+                )}
+                <span className="ops-badge">疑似变更 {postmortemReport.suspectedChangeCount} 条</span>
+                <span className="ops-badge">关联信号 {postmortemReport.linkedSignalCount} 条</span>
+              </div>
+              <pre className="m-0 max-h-[420px] overflow-auto rounded border border-white/10 bg-black/40 p-3 text-[12px] font-mono text-slate-200 whitespace-pre-wrap leading-relaxed">
+                {postmortemReport.markdown}
+              </pre>
+            </>
+          )}
+        </div>
+      </Modal>
     </section>
   );
 }

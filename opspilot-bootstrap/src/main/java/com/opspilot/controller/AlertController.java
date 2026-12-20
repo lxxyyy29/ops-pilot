@@ -14,6 +14,8 @@ import com.opspilot.common.trace.TraceContext;
 import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
 import com.opspilot.project.TargetProjectService;
 import com.opspilot.security.WebhookSignatureVerifier;
+import com.opspilot.service.TopologyAlertAggregator;
+import com.opspilot.service.TopologyAlertAggregator.AggregationMatch;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
@@ -46,6 +48,7 @@ public class AlertController {
     private final TargetProjectService targetProjectService;
     private final WebhookSignatureVerifier signatureVerifier;
     private final Validator validator;
+    private final TopologyAlertAggregator topologyAlertAggregator;
 
     public AlertController(
             AlertIngestService alertIngestService,
@@ -53,11 +56,23 @@ public class AlertController {
             @Autowired(required = false) TargetProjectService targetProjectService,
             WebhookSignatureVerifier signatureVerifier,
             Validator validator) {
+        this(alertIngestService, objectMapper, targetProjectService, signatureVerifier, validator, null);
+    }
+
+    @Autowired
+    public AlertController(
+            AlertIngestService alertIngestService,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) TargetProjectService targetProjectService,
+            WebhookSignatureVerifier signatureVerifier,
+            Validator validator,
+            @Autowired(required = false) TopologyAlertAggregator topologyAlertAggregator) {
         this.alertIngestService = alertIngestService;
         this.objectMapper = objectMapper;
         this.targetProjectService = targetProjectService;
         this.signatureVerifier = signatureVerifier;
         this.validator = validator;
+        this.topologyAlertAggregator = topologyAlertAggregator;
     }
 
     public record AlertIngestRequest(
@@ -119,6 +134,26 @@ public class AlertController {
                 enrichedPayload.putIfAbsent("projectKey", profile.projectKey());
                 enrichedPayload.putIfAbsent("displayName", profile.displayName());
                 enrichedPayload.putIfAbsent("projectType", profile.projectType());
+
+                // P1-3 拓扑感知告警聚合：上游根因节点已有活跃工单时，将下游连带告警并入同一工单
+                if (topologyAlertAggregator != null) {
+                    AggregationMatch agg = topologyAlertAggregator.tryAggregate(profile, request.serviceName());
+                    if (agg != null) {
+                        TraceContext.bindTicket(agg.rootTicketId(), agg.rootTicketNo());
+                        Map<String, Object> data = new LinkedHashMap<>();
+                        data.put("ticketId", agg.rootTicketId());
+                        data.put("ticketNo", agg.rootTicketNo());
+                        data.put("deduplicated", true);
+                        data.put("aggregatedBy", "TOPOLOGY_CASCADE");
+                        data.put("rootCauseService", agg.rootServiceName());
+                        data.put("cascadingService", agg.cascadingServiceName());
+                        data.put("alertCount", agg.updatedAlertCount());
+                        data.put("targetProjectId", profile.id());
+                        data.put("projectKey", profile.projectKey());
+                        data.put("streamUrl", "/api/tickets/" + agg.rootTicketId() + "/stream");
+                        return Result.ok(data);
+                    }
+                }
             }
 
             String payloadJson = serializePayload(enrichedPayload);

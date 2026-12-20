@@ -40,6 +40,7 @@ import {
 import { subscribeTicketSse } from './api/sseClient';
 import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette';
 import { LoginModal } from './components/LoginModal';
+import { OnboardingWizardModal, shouldAutoOpenOnboarding } from './components/OnboardingWizardModal';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
@@ -324,6 +325,7 @@ export default function App() {
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginHint, setLoginHint] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => shouldAutoOpenOnboarding());
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   // 系统通知开关（默认开启，持久化到 localStorage）
@@ -2227,6 +2229,7 @@ export default function App() {
           setLoginModalOpen(true);
         }}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenOnboarding={() => setOnboardingOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
         onLogout={handleLogout}
         onToggleMotion={() => setMotionOn((prev) => !prev)}
@@ -2448,6 +2451,16 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <OnboardingWizardModal
+        open={onboardingOpen}
+        mode={mode}
+        authUser={authUser}
+        onClose={() => setOnboardingOpen(false)}
+        onJumpToView={(view) => setActiveView(view)}
+        onSwitchMode={(nextMode) => handleChangeMode(nextMode)}
+        onShowToast={showToast}
+      />
 
       <SettingsModal
         open={settingsOpen}

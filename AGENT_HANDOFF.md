@@ -12,10 +12,38 @@
   - 只读 MCP 服务：`tools/opspilot-mcp/server.py`（`1.1.0`），支持 `OPSPILOT_API_KEY` 与 `OPSPILOT_TOKEN`，暴露 `get_evidence` / `list_tickets` / `get_signals`（零写工具），兼容 UTF-8 BOM 与非法 JSON `-32700`
   - 前端接入中心（白话中文 + 括号术语）：`AgentTimelineStage` 展示工单关联外部信号；`SignalAndKeyHub` 嵌入 `ProjectAccessView`（「项目监控与拓扑」｜「通用信号接入」｜「AI 凭证与审计」），保持 `Alt+1~4` 不变
   - CI 与文档：`.github/workflows/ci.yml` 已纳入全部 4 个新单测类；`docker-compose.yml` 镜像同步 `opspilot-web:1.1.0`；`Cargo.lock` 已同步 `1.1.0`
-- **已验证**：CI 非 Spring 单元测 `38/38` 通过；`opspilot-web` `npm run build`（含 PWA `sw.js`）通过；MCP 握手/`tools/list`/`ping`/BOM/非法 JSON/缺凭证提示通过。
+- **已验证（2026-12-20 P0-1 实测补充）**：
+  - CI 非 Spring 单元测 `38/38` 通过；`opspilot-web` `npm run build`（含 PWA `sw.js`）通过；MCP 握手/`tools/list`/`ping`/BOM/非法 JSON/缺凭证提示通过。
+  - **Docker 全栈实跑通过**：7 容器全部健康（后端启动 `11.89s`，`/actuator/health`=`UP`；冷构建 `478s`）。稳态内存合计 **`1,679 MiB / 3,392 MiB`**（后端 `630.8/768 MiB`、RMQ broker `447/768 MiB`、MySQL `394.9/512 MiB`、RMQ namesrv `150.6/384 MiB`、PG `40.3/512 MiB`、Redis `8.2/320 MiB`、web `7.5/128 MiB`）。注：默认 `80` 端口被 Windows 系统进程占用，临时以 `OPSPILOT_WEB_PORT=18088` 启动。
+  - **端到端验证通过**：首页 `200`、未授权证据接口 `401`、`VIEWER` 上报 `403`、未知格式 `400`；5 格式（`health/jsonlog/otlp traces/prometheus/docker`）真实落库；`examples/demo-service/app.py` 接入通过；MCP `server.py`（`OPSPILOT_BASE` + `OPSPILOT_API_KEY`）实连后端调用 `list_tickets`/`get_signals`/`get_evidence` 均 `code=0` 且无 `alertFingerprint`/`alertPayload` 泄露。临时 Key 与测试信号已清理。
+  - **Spring 集成测试实跑**：共 `91` 项（common `5` + rag `2` + agent `13` + bootstrap `71`）。已修复 `ProjectThreeTriggersIntegrationTest` 因未置 `SecurityContext` 导致的 `AuthenticationCredentialsNotFoundException` 并复测通过；除 2 项需真实 LLM Key（`MinimalVerticalSliceE2ETest`）与 3 项因 `broker-docker.conf`（`brokerIP1=rmq-broker`）导致宿主机直连失败的 RocketMQ 用例（`RocketMqTxAndLeaseTest`、`VerticalSliceIntegrationTest`）外，其余全部通过。
+  - **CI 升级**：`.github/workflows/ci.yml` 新增 `integration`（全 4 中间件 + `broker.conf`）与 `real-llm-eval`（非 PR 触发，需 Secret；缺 Secret 告警跳过，`workflow_dispatch` 可设 `require_real_eval=true` 强失败）两个 job，YAML 校验通过。
+  - **困难版评测已就绪**：抽出生产/评测共用 `InvestigationPrompts.java`，新增 `AIOps50ScenarioHardEvalTest`（50 题困难 RAG + 16 题真实 LLM 端到端 RCA），编译通过；因 `.env` 中 `OPSPILOT_LLM_API_KEY` 与 `OPSPILOT_EMBEDDING_API_KEY` 仍为 `replace-with...` 占位符，诚实跳过未生成假报告。
+  - **P0-2 多渠道 IM 通知 + 卡片内零信任审批（2026-12-20 已落地代码与单测）**：
+  - `opspilot-common`：`NotifyEventType` + `NotificationChannel` SPI（与 `SignalAdapter` 同构，零网络依赖）。
+  - `opspilot-bootstrap/notify/`：5 适配器（`feishu` / `dingtalk` / `wecom` / `slack` / `webhook`）、`NotifyCrypto`（AES-256-GCM 密钥落库 + 常量时间验签 + ±5min 防重放）、`NotifySchemaInitializer`（+ `docker/mysql/init/03-notify-channel.sql`）、`NotifyChannelService`（CRUD + SSRF 校验 + 空白名单 fail-closed）、`NotificationDispatchService`（独立有界线程池 2/100 + 单渠道独立重试 2 次 + 投递审计表 `ops_notify_delivery`）。
+  - API：`NotifyChannelController`（`/api/admin/notify-channels/**`，`ADMIN`）与 `NotifyCallbackController`（`POST /api/notify/callbacks/{type}/{channelId}`，`permitAll()` + 五道零信任防线，复用 `HitlActionService.decide` 双表 CAS）；`SseTicketEventPublisher` 已非侵入接线（保留 3 参兼容构造）。
+  - 前端：`NotifyChannelPanel.tsx` 嵌入 `ProjectAccessView` 第 4 页签「通知渠道 (IM · 卡片审批)」。
+  - 验证：CI 非 Spring 单元测 **`43/43` 通过**（新增 `NotifyChannelsAndCallbackTest` 5 项，已入 `.github/workflows/ci.yml`）；`opspilot-web` `npm run build`（含 PWA `sw.js`）通过。**已重建 Docker 镜像（`46s`）并完成 P0-2 实测闭环（39/39 通过）**：后端启动 `12.0s`、建表校验通过、`401/403` 鉴权与 `169.254.169.254` SSRF 拦截（`400`）、`ops_notify_channel` AES-256-GCM `v1:...` 密文落库、出站 HMAC-SHA256 验签、死渠道独立重试 2 次隔离、卡片回调五道防线（错渠道 `403` / 伪造签名 `401` / 过期重放 `401` / 非白名单 `403` / 白名单 `REJECT` `200` 忽略伪造 `toolName` + `approver=im:webhook:sre_alice` + 释放 `active_fingerprint` / 重复点击 `409`）、异步 `EXECUTION_RESULT` 含 `EV-1` 且零泄露原文与指纹。测试数据已清理。
+  - **P0-3 一条命令演示档 + 首次启动 3 步向导（2026-12-20 已落地并实测）**：
+    - `docker-compose.demo.yml`（覆盖文件，不动原 `docker-compose.yml` 与 RocketMQ：`127.0.0.1:18088` 避开 80 冲突、`OPSPILOT_SIMULATOR_ENABLED=true`、`OPSPILOT_DEMO_ENABLED=true`、内置 `demo-service` `:18080`）。
+    - `DemoSeedRunner`（仅 `opspilot.demo.enabled=true` 生效）：幂等预置 `OPS-DEMO-001`（待审批，4 事件 + 3 关联信号 + 固化审批单）与 `OPS-DEMO-002`（已闭环，`CheckoutController.java:112`），实测修复种子晚于 `@PostConstruct` 布隆过滤器预热导致的 `400` 误拦（启动同步调用 `registerTicketNo`）。
+    - 前端 `OnboardingWizardModal.tsx`（3 步：选格式 → 复制 curl → 实时检测第一条信号与工单）+ `TopBar` 指南针图标重开入口；`docs/五分钟接入.md` 已同步。
+    - 实测：`docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build` 启动 `58s`（后端 `11.4s`），重启零重复（`demo_tickets=2`/`demo_signals=3`），`GET /api/evidence/tickets/OPS-DEMO-001`（`events=4, signals=3`）与 `OPS-DEMO-002` 均 `200`，`demo-service /health` `UP`；前端 `npm run build` `7.17s` 通过；8 容器合计稳态内存约 `1.01 GiB`。
+  - **P1-2 变更关联（2026-12-20 已落地并实测）**：
+    - `ChangeSignalAdapter`（`source=change`，第 6 类适配器，自动注册）：兼容 GitHub Push / GitLab Push / Jenkins·CI 发布 / 通用 JSON；正常 `INFO`，失败/回滚 `WARN`（不污染报错证据）；仅白名单属性（`commitSha/version/author/env/branch/deployStatus/url/changedFiles≤10`，过滤非 `http(s)` URL）。
+    - `OpsSignalMapper.selectRecentChangesByService` + `EvidenceController`（`EvidenceBundle.recentChanges` 故障前 30min +1min 时钟缓冲，以及 `GET /api/evidence/tickets/{ticketNo}/changes?windowMinutes=5..1440`）；MCP `get_evidence` 自动透传。
+    - 前端 `AgentTimelineStage.tsx` 证据页签新增「疑似变更（故障前 30 分钟）」卡片；`docs/五分钟接入.md` 已补 `change` 说明。
+    - 验证：CI 非 Spring 单测 **`45/45` 通过**（`SignalAdapterTest` 9 项 + `EvidenceControllerTest`）；`opspilot-web` `npm run build`（`15.81s`）通过；Docker 实测 `sources` 含 `change`（6 适配器）、`POST /api/ingest/change` 落库成功且故障后变更不误关联（`count=0`）、故障前 4 分钟变更精确命中（`sha=deadbeef1234`, `minBefore=4`, `author=alice`, `files=application.yml,OrderService.java`）并已清理。
+  - **P1-1 一键复盘报告 + P1-3 拓扑感知告警聚合 + P1-4 MCP v1.2.0 子 agent（2026-12-20 全部落地并实测）**：
+    - **P1-1**：`PostmortemService`（过证据防线：剔除并记录伪造 `[EV-x]`，无台账证据标 `[待确认：缺少台账证据]`，严禁泄露 `alertPayload`/`alertFingerprint`，输出结构化 JSON + Markdown 含概览/影响/根因/疑似变更/时间线/HITL/关联信号/Action Items）+ `PostmortemController`（`GET /api/evidence/tickets/{ticketNo}/postmortem` `VIEWER+`，`POST /api/tickets/{ticketNo}/postmortem/push` `ONCALL_SRE/ADMIN` 复用 `NotificationDispatchService` 推 IM）+ 前端 `AgentTimelineStage.tsx` 「一键复盘」弹窗（预览/复制/下载 `.md`/推送 IM）。
+    - **P1-3**：`TopologyAlertAggregator`（带环保护 BFS 沿 `dependsOn` 找传递上游活跃工单，15min 窗内下游告警直接并入上游根因工单累加 `alert_count` 并写 `TopologyAggregator` 事件；已接入 `AlertController`）。
+    - **P1-4**：`tools/opspilot-mcp/server.py` 升至 **`1.2.0`**，默认严格只读 **7 工具**（`get_evidence` / `get_rca_verdict` / `get_recent_changes` / `search_runbook` / `generate_postmortem` / `list_tickets` / `get_signals`），可选 `OPSPILOT_MCP_ALLOW_TRIGGER=true` 暴露受控 `start_investigation`（仍零审批/零修复）；新增 `--http --host 127.0.0.1 --port 8765` Streamable HTTP 模式（`POST /mcp` + 可选 `OPSPILOT_MCP_HTTP_TOKEN` Bearer 校验）；`docs/五分钟接入.md` 已补 Cursor/Claude Code/Antigravity 配置。
+    - **验证**：CI 非 Spring 单测 **`49/49` 通过**（14 测试类，新增 `PostmortemServiceTest` 与 `TopologyAlertAggregatorTest`，已入 `.github/workflows/ci.yml`）；`opspilot-web` `npm run build`（`15.19s`）通过；`.gitignore` 补 `*.tsbuildinfo`；Docker 演示栈重建后 **24/24 全链路实测通过**（P1-1 鉴权/防泄密/IM 推送回执、P1-3 `gw→order→db` 两跳传递折叠 `alertCount: 1→2→3`、P1-4 stdio 四工具连真 MySQL+PG16 及 HTTP `/mcp` `401/200`）。测试数据已清理。
 - **未验证 / 真实待办**：
-  - 未跑：Docker Desktop 未启动 → Spring 集成测试与 `docker compose up -d --build` 实跑未验证；本机 `tauri build` 未跑（走 GitHub `release.yml` 云端打包）。
-  - 仍待做：OTLP Metrics 适配器、K8s Events 适配器、API Key 配额/限流策略、付费意愿验证（找 3 个团队试用）；确认 GitHub Actions `v1.1.0` 流水线与 Release 安装包状态。
+  - 未跑：真实 LLM + 真实 Embedding 的 `AIOps50ScenarioHardEvalTest` 与 `MinimalVerticalSliceE2ETest`（待填入真实 Key 后执行并补齐 `docs/benchmark-hard-report.md`）；`RocketMqTxAndLeaseTest` 与 `VerticalSliceIntegrationTest` 待在 `broker.conf`（`127.0.0.1`）或 CI `integration` job 下实跑验证；本机 `tauri build` 未跑（走 GitHub `release.yml` 云端打包）。
+  - 待确认修复清单（未改生产配置）：① 默认 `OPSPILOT_WEB_PORT=80` 易冲突且绑 `0.0.0.0`；② `broker-docker.conf`(`rmq-broker`) 与 README §5 宿主机直连 `mvn test`/`spring-boot:run` 冲突；③ `opspilot-backend` 稳态内存占 `82.1%`（630.8/768 MiB）、MySQL `77.1%`（394.9/512 MiB），高并发有 OOM 余量风险；④ `Dockerfile` 冷构建无缓存挂载耗时 `478s`；⑤ `HybridSearchService` `SAME_DOMAIN_BOOST=0.05` 大于双路满额 RRF（`0.0328`），且无超纲拒答阈值（待真实向量评测确认影响）。
+  - 仍待做：P0-2 多渠道 IM 通知与卡片内审批、P0-3 一条命令演示档与首次向导、OTLP Metrics/K8s Events 适配器、API Key 配额/限流策略、付费意愿验证。
 - 下方各轮记录保留作历史追踪，**如与本段冲突，以本段为准**。
 
 ## 项目主体

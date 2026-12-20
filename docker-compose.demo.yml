@@ -1,0 +1,24 @@
+# OpsPilot 一条命令演示档覆盖文件（不改动原 docker-compose.yml 与 RocketMQ 架构）
+# 启动命令：docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+# 访问地址：http://127.0.0.1:18088 （避开 Windows 默认 80 端口冲突）
+services:
+  opspilot-backend:
+    environment:
+      # 开启可控故障靶场与幂等演示工单/信号种子（仅演示档生效）
+      OPSPILOT_SIMULATOR_ENABLED: "true"
+      OPSPILOT_DEMO_ENABLED: "true"
+
+  opspilot-web:
+    ports: !override
+      - "127.0.0.1:${OPSPILOT_WEB_PORT:-18088}:80"
+
+  demo-service:
+    image: python:3.12-slim
+    container_name: opspilot-demo-service
+    restart: unless-stopped
+    volumes:
+      - ./examples/demo-service/app.py:/app/app.py:ro
+    command: ["python", "/app/app.py"]
+    ports:
+      - "127.0.0.1:18080:18080"
+    mem_limit: 96m

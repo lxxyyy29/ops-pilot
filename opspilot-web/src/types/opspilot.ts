@@ -444,6 +444,23 @@ export interface EvidenceSignalView {
   createTime: string | null;
 }
 
+export interface EvidenceChangeView {
+  id: number;
+  kind: string;
+  commitSha: string | null;
+  version: string | null;
+  author: string | null;
+  env: string | null;
+  branch: string | null;
+  deployStatus: string | null;
+  summary: string;
+  changedFiles: string[];
+  url: string | null;
+  signalTime: string | null;
+  createTime: string | null;
+  minutesBeforeTicket: number | null;
+}
+
 export interface EvidenceBundle {
   ticketNo: string;
   serviceName: string;
@@ -461,6 +478,7 @@ export interface EvidenceBundle {
     createTime: string | null;
   }>;
   signals: EvidenceSignalView[];
+  recentChanges?: EvidenceChangeView[];
   updateTime: string | null;
 }
 
@@ -515,4 +533,91 @@ export interface ApiAuditRecord {
   statusCode: number | null;
   costMs: number;
   createTime: string | null;
+}
+
+export interface NotifyChannelTypeInfo {
+  type: string;
+  displayName: string;
+  supportsInteractiveApproval: boolean;
+  supportsWebhookSecret: boolean;
+  capabilityHint: string;
+}
+
+export interface NotifyChannelView {
+  id: number;
+  channelName: string;
+  channelType: string;
+  webhookUrlMasked: string;
+  hasWebhookSecret: boolean;
+  hasCallbackSecret: boolean;
+  interactiveEnabled: boolean;
+  enabled: boolean;
+  subscribedEvents: string[];
+  projectKey: string | null;
+  approverAllowlist: string | null;
+  callbackPath: string | null;
+  successCount: number;
+  failedCount: number;
+  createTime: string | null;
+  updateTime: string | null;
+}
+
+export interface NotifyChannelUpsertRequest {
+  channelName: string;
+  channelType: string;
+  webhookUrl: string;
+  webhookSecret?: string;
+  callbackSecret?: string;
+  interactiveEnabled: boolean;
+  enabled: boolean;
+  subscribedEvents: string[];
+  projectKey?: string;
+  approverAllowlist?: string;
+}
+
+export interface NotifyDeliveryRecord {
+  id: number;
+  channelId: number;
+  channelName: string | null;
+  channelType: string | null;
+  ticketId: number | null;
+  eventType: string;
+  status: 'SUCCESS' | 'FAILED' | string;
+  httpStatus: number | null;
+  attempts: number;
+  errorMsg: string | null;
+  costMs: number;
+  createTime: string | null;
+}
+
+export interface NotifyDeliveryResult {
+  channelId: number;
+  channelName: string;
+  channelType: string;
+  success: boolean;
+  httpStatus: number | null;
+  attempts: number;
+  errorMsg: string | null;
+  costMs: number;
+}
+
+export interface PostmortemReport {
+  ticketNo: string;
+  serviceName: string | null;
+  severity: string | null;
+  status: string | null;
+  diagnosisMode: string | null;
+  durationMinutes: number | null;
+  alertCount: number;
+  evidenceVerified: boolean;
+  validEvidenceIds: string[];
+  blockedInvalidRefs: string[];
+  rootCauseNotes: string[];
+  impactScope: string[];
+  actionItems: string[];
+  linkedSignalCount: number;
+  suspectedChangeCount: number;
+  hitlActionCount: number;
+  generatedAt: string;
+  markdown: string;
 }

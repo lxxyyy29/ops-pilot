@@ -10,9 +10,15 @@ import type {
   FaultDomain,
   GovernanceStatus,
   HitlDecisionResult,
+  NotifyChannelTypeInfo,
+  NotifyChannelUpsertRequest,
+  NotifyChannelView,
+  NotifyDeliveryRecord,
+  NotifyDeliveryResult,
   OpsTicket,
   OpsTicketAction,
   OpsTicketEvent,
+  PostmortemReport,
   ProjectDeepStatus,
   ProjectDiagnoseResult,
   ProjectProfile,
@@ -394,4 +400,48 @@ export const liveApi = {
     }),
   listApiAudit: (limit = 50) =>
     requestJson<ApiAuditRecord[]>(`/api/admin/api-keys/audit?limit=${limit}`),
+
+  // P0-2 多渠道 IM 通知与卡片内审批配置（仅 ADMIN）
+  listNotifyChannelTypes: () =>
+    requestJson<NotifyChannelTypeInfo[]>('/api/admin/notify-channels/types'),
+  listNotifyChannels: () =>
+    requestJson<NotifyChannelView[]>('/api/admin/notify-channels'),
+  createNotifyChannel: (payload: NotifyChannelUpsertRequest) =>
+    requestJson<NotifyChannelView>('/api/admin/notify-channels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateNotifyChannel: (id: number, payload: NotifyChannelUpsertRequest) =>
+    requestJson<NotifyChannelView>(`/api/admin/notify-channels/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  setNotifyChannelEnabled: (id: number, enabled: boolean) =>
+    requestJson<{ id: number; enabled: boolean }>(
+      `/api/admin/notify-channels/${id}/enabled?enabled=${enabled}`,
+      { method: 'PUT' },
+    ),
+  deleteNotifyChannel: (id: number) =>
+    requestJson<{ deleted: boolean; id: number }>(`/api/admin/notify-channels/${id}`, {
+      method: 'DELETE',
+    }),
+  sendNotifyChannelTest: (id: number) =>
+    requestJson<NotifyDeliveryResult>(`/api/admin/notify-channels/${id}/test`, {
+      method: 'POST',
+    }),
+  listNotifyDeliveries: (params?: { channelId?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.channelId) qs.set('channelId', String(params.channelId));
+    qs.set('limit', String(params?.limit ?? 50));
+    return requestJson<NotifyDeliveryRecord[]>(`/api/admin/notify-channels/deliveries?${qs.toString()}`);
+  },
+
+  // P1-1 一键复盘报告（过证据防线校验）与推送 IM
+  getTicketPostmortem: (ticketNo: string) =>
+    requestJson<PostmortemReport>(`/api/evidence/tickets/${encodeURIComponent(ticketNo)}/postmortem`),
+  pushTicketPostmortem: (ticketNo: string) =>
+    requestJson<NotifyDeliveryResult[]>(
+      `/api/tickets/${encodeURIComponent(ticketNo)}/postmortem/push`,
+      { method: 'POST' },
+    ),
 };

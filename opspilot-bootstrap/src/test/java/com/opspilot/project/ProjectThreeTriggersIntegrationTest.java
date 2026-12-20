@@ -22,6 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -100,6 +103,13 @@ class ProjectThreeTriggersIntegrationTest {
         Long patrolTicketId = null;
 
         try {
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(
+                            "it-oncall-sre",
+                            "N/A",
+                            List.of(new SimpleGrantedAuthority("ROLE_ONCALL_SRE"))
+                    )
+            );
             // ==================== 1. 入口一：手动一键深度诊断（同步执行 + 无密钥优雅降级产出 RcaVerdict） ====================
             Result<ProjectDiagnoseResult> diagResp = targetProjectController.diagnose(
                     project.id(),
@@ -177,6 +187,7 @@ class ProjectThreeTriggersIntegrationTest {
             assertThat(disabledPatrol.triggered()).isFalse();
             assertThat(disabledPatrol.overallStatus()).isEqualTo("SKIPPED_DISABLED");
         } finally {
+            SecurityContextHolder.clearContext();
             // 释放测试建出的活跃工单指纹并清理测试项目
             closeActiveTicketQuietly(webhookTicketId);
             closeActiveTicketQuietly(patrolTicketId);

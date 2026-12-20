@@ -88,4 +88,42 @@ class SignalAdapterTest {
         assertEquals("INFO", out.get(1).severity());
         assertEquals("api", out.get(0).serviceName());
     }
+
+    @Test void changeGitHubPushAndGitLabPush() {
+        String gh = "{\"ref\":\"refs/heads/main\",\"repository\":{\"name\":\"order-svc\"},"
+            + "\"commits\":[{\"id\":\"abcdef1234567890\",\"message\":\"feat: tighten pool\\ndetails\","
+            + "\"author\":{\"name\":\"alice\"},\"url\":\"https://github.com/org/repo/commit/abc\","
+            + "\"modified\":[\"OrderService.java\"],\"timestamp\":\"2026-12-20T10:00:00Z\"}]}";
+        var outGh = new ChangeSignalAdapter(mapper).parse(gh);
+        assertEquals(1, outGh.size());
+        assertEquals("change", outGh.get(0).source());
+        assertEquals("order-svc", outGh.get(0).serviceName());
+        assertEquals("INFO", outGh.get(0).severity());
+        assertEquals("git_commit", outGh.get(0).attributes().get("kind"));
+        assertEquals("abcdef123456", outGh.get(0).attributes().get("commitSha"));
+        assertEquals("main", outGh.get(0).attributes().get("branch"));
+        assertEquals("OrderService.java", outGh.get(0).attributes().get("changedFiles"));
+
+        String gl = "{\"ref\":\"refs/heads/release\",\"project\":{\"name\":\"pay-svc\"},"
+            + "\"commits\":[{\"id\":\"11223344556677\",\"message\":\"hotfix npe\","
+            + "\"author\":{\"name\":\"bob\"},\"added\":[\"Pay.java\"]}]}";
+        var outGl = new ChangeSignalAdapter(mapper).parse(gl);
+        assertEquals(1, outGl.size());
+        assertEquals("pay-svc", outGl.get(0).serviceName());
+        assertEquals("bob", outGl.get(0).attributes().get("author"));
+    }
+
+    @Test void changeCiDeployFailureAndGenericArray() {
+        String ci = "{\"service\":\"checkout-svc\",\"buildNumber\":\"42\",\"version\":\"v2.3.1\","
+            + "\"status\":\"FAILURE\",\"env\":\"prod\",\"author\":\"jenkins\",\"url\":\"javascript:alert(1)\"}";
+        var outCi = new ChangeSignalAdapter(mapper).parse(ci);
+        assertEquals(1, outCi.size());
+        assertEquals("WARN", outCi.get(0).severity());
+        assertEquals("ci_deploy", outCi.get(0).attributes().get("kind"));
+        assertEquals("v2.3.1", outCi.get(0).attributes().get("version"));
+        assertNull(outCi.get(0).attributes().get("url")); // 非 http(s) URL 必须丢弃
+
+        String bad = "{}\nnot-json";
+        assertEquals(0, new ChangeSignalAdapter(mapper).parse(bad).size());
+    }
 }

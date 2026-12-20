@@ -43,6 +43,7 @@ import type {
 import type { AuthUser } from '../api/opspilotApi';
 import { AnimatedNumber } from './AnimatedNumber';
 import { PageHeader } from './PageHeader';
+import { NotifyChannelPanel } from './NotifyChannelPanel';
 import { ApiKeyAuditPanel, SignalsIngestPanel } from './SignalAndKeyHub';
 import { TopologyReductionSvg } from './TopologyReductionSvg';
 import { DashboardEmptyState, TopologyTableSkeleton } from './UiStates';
@@ -150,7 +151,7 @@ export function ProjectAccessView({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
 
-  const [hubTab, setHubTab] = useState<'topology' | 'signals' | 'keys'>('topology');
+  const [hubTab, setHubTab] = useState<'topology' | 'signals' | 'keys' | 'notify'>('topology');
   const [modalOpen, setModalOpen] = useState(false);
   const [deployEnv, setDeployEnv] = useState<'local' | 'remote'>('local');
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -735,6 +736,15 @@ export function ProjectAccessView({
         >
           AI 凭证与审计 (API Key · MCP)
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={hubTab === 'notify'}
+          className={hubTab === 'notify' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          onClick={() => setHubTab('notify')}
+        >
+          通知渠道 (IM · 卡片审批)
+        </button>
       </div>
 
       {hubTab === 'signals' && (
@@ -743,6 +753,10 @@ export function ProjectAccessView({
 
       {hubTab === 'keys' && (
         <ApiKeyAuditPanel mode={mode} authUser={authUser} />
+      )}
+
+      {hubTab === 'notify' && (
+        <NotifyChannelPanel mode={mode} authUser={authUser} />
       )}
 
       {hubTab === 'topology' && (

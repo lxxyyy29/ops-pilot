@@ -9,8 +9,10 @@ import com.opspilot.alert.mapper.OpsTicketMapper;
 import com.opspilot.common.enums.TicketEventType;
 import com.opspilot.common.enums.TicketStatus;
 import com.opspilot.common.spi.TicketEventPublisher;
+import com.opspilot.notify.NotificationDispatchService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -36,15 +38,26 @@ public class SseTicketEventPublisher implements TicketEventPublisher {
     private final OpsTicketEventMapper eventMapper;
     private final OpsTicketMapper ticketMapper;
     private final ObjectMapper objectMapper;
+    private final NotificationDispatchService notificationDispatchService;
     private final ConcurrentHashMap<Long, CopyOnWriteArrayList<SseEmitter>> registry = new ConcurrentHashMap<>();
 
     public SseTicketEventPublisher(
             OpsTicketEventMapper eventMapper,
             OpsTicketMapper ticketMapper,
             ObjectMapper objectMapper) {
+        this(eventMapper, ticketMapper, objectMapper, null);
+    }
+
+    @Autowired
+    public SseTicketEventPublisher(
+            OpsTicketEventMapper eventMapper,
+            OpsTicketMapper ticketMapper,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) NotificationDispatchService notificationDispatchService) {
         this.eventMapper = eventMapper;
         this.ticketMapper = ticketMapper;
         this.objectMapper = objectMapper;
+        this.notificationDispatchService = notificationDispatchService;
     }
 
     @Override
@@ -61,6 +74,18 @@ public class SseTicketEventPublisher implements TicketEventPublisher {
 
         Long eventId = entity.getId();
         broadcast(ticketId, eventId, eventType.getCode(), payloadJson);
+        if (notificationDispatchService != null
+                && (eventType == TicketEventType.STATE_CHANGE
+                || eventType == TicketEventType.RCA_REPORT
+                || eventType == TicketEventType.HITL_CARD
+                || eventType == TicketEventType.VERIFY_RESULT)) {
+            try {
+                OpsTicket ticket = ticketMapper.selectById(ticketId);
+                notificationDispatchService.dispatchForTicketEvent(ticket, eventType, payloadJson);
+            } catch (Exception ex) {
+                log.debug("触发多渠道异步通知异常（忽略，不影响 SSE 主链）: ticketId={}, err={}", ticketId, ex.getMessage());
+            }
+        }
         return eventId;
     }
 

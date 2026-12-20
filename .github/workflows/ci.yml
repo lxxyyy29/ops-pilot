@@ -6,6 +6,12 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      require_real_eval:
+        description: "若未配置 LLM/Embedding Secret 则直接失败（默认仅警告跳过）"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -32,8 +38,203 @@ jobs:
       - name: Run non-Spring unit tests
         run: >
           mvn -B -pl opspilot-bootstrap -am test
-          -Dtest=ExecutorIsolationTest,TargetProjectDiscoveryAndReducerTest,ProjectDeepProbeAndSandboxTest,ProjectRemediationAdapterTest,JwtTokenServiceTest,WebhookSignatureVerifierTest,JacksonConfigTest,EvidenceControllerTest,SignalAdapterTest,SignalIngestServiceTest,ApiKeyServiceTest
+          -Dtest=ExecutorIsolationTest,TargetProjectDiscoveryAndReducerTest,ProjectDeepProbeAndSandboxTest,ProjectRemediationAdapterTest,JwtTokenServiceTest,WebhookSignatureVerifierTest,JacksonConfigTest,EvidenceControllerTest,SignalAdapterTest,SignalIngestServiceTest,ApiKeyServiceTest,NotifyChannelsAndCallbackTest,PostmortemServiceTest,TopologyAlertAggregatorTest
           -Dsurefire.failIfNoSpecifiedTests=false
+
+  integration:
+    name: Backend · Spring integration tests (MySQL/PG/Redis/RMQ)
+    runs-on: ubuntu-latest
+    needs: [backend]
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Start middlewares (mirror local schema & broker.conf)
+        run: |
+          docker run -d --name ci-mysql -p 127.0.0.1:13306:3306 \
+            -e MYSQL_ROOT_PASSWORD=opspilot_mysql_dev -e TZ=Asia/Shanghai \
+            -v "$PWD/docker/mysql/init:/docker-entrypoint-initdb.d:ro" \
+            mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+
+          docker run -d --name ci-pg -p 127.0.0.1:15432:5432 \
+            -e POSTGRES_DB=opspilot_rag -e POSTGRES_USER=opspilot -e POSTGRES_PASSWORD=opspilot_pg_dev \
+            -v "$PWD/docker/postgres/init:/docker-entrypoint-initdb.d:ro" \
+            pgvector/pgvector:pg16
+
+          docker run -d --name ci-redis -p 127.0.0.1:16379:6379 \
+            redis:7-alpine redis-server --requirepass opspilot_redis_dev --maxmemory 256mb --maxmemory-policy volatile-lru
+
+          docker run -d --name ci-rmq-namesrv --network host \
+            -e JAVA_OPT_EXT="-Xms128m -Xmx256m -Xmn64m" \
+            apache/rocketmq:5.3.0 sh mqnamesrv
+
+          docker run -d --name ci-rmq-broker --network host \
+            -e NAMESRV_ADDR=127.0.0.1:9876 \
+            -e JAVA_OPT_EXT="-Xms256m -Xmx512m -Xmn128m" \
+            -v "$PWD/docker/rocketmq/broker.conf:/home/rocketmq/rocketmq-5.3.0/conf/broker.conf:ro" \
+            apache/rocketmq:5.3.0 sh mqbroker -n 127.0.0.1:9876 -c /home/rocketmq/rocketmq-5.3.0/conf/broker.conf
+
+          echo "Waiting for MySQL, PostgreSQL, Redis and RocketMQ..."
+          for i in $(seq 1 40); do
+            if docker exec ci-mysql mysql -uroot -popspilot_mysql_dev -e "SELECT 1 FROM opspilot.ops_ticket LIMIT 0; SELECT 1 FROM opspilot_sim.sim_order LIMIT 0;" >/dev/null 2>&1 \
+              && docker exec ci-pg psql -U opspilot -d opspilot_rag -c "SELECT 1 FROM ops_knowledge_doc LIMIT 0;" >/dev/null 2>&1 \
+              && docker exec ci-redis redis-cli -a opspilot_redis_dev ping 2>/dev/null | grep -q PONG \
+              && docker logs ci-rmq-broker 2>&1 | grep -q "boot success"; then
+              echo "All middlewares ready on attempt $i"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker logs --tail 30 ci-mysql || true
+          docker logs --tail 30 ci-pg || true
+          docker logs --tail 30 ci-rmq-broker || true
+          exit 1
+
+      - name: Run Spring integration tests
+        env:
+          OPSPILOT_MYSQL_HOST: 127.0.0.1
+          OPSPILOT_MYSQL_PORT: "13306"
+          OPSPILOT_MYSQL_USER: root
+          OPSPILOT_MYSQL_PASSWORD: opspilot_mysql_dev
+          OPSPILOT_PG_HOST: 127.0.0.1
+          OPSPILOT_PG_PORT: "15432"
+          OPSPILOT_PG_DB: opspilot_rag
+          OPSPILOT_PG_USER: opspilot
+          OPSPILOT_PG_PASSWORD: opspilot_pg_dev
+          OPSPILOT_REDIS_HOST: 127.0.0.1
+          OPSPILOT_REDIS_PORT: "16379"
+          OPSPILOT_REDIS_PASSWORD: opspilot_redis_dev
+          OPSPILOT_ROCKETMQ_NAMESRV: 127.0.0.1:9876
+          OPSPILOT_SIMULATOR_ENABLED: "true"
+        run: >
+          mvn -B -pl opspilot-bootstrap -am test
+          -Dtest=AlertStormAndBloomCacheTest,DataSourceIsolationTest,FaultSimulatorAndProbeTest,GovernanceRateLimitAndCircuitBreakerTest,HitlZeroTrustAndVerifierIntegrationTest,MultiDomainDagAndFourSimIntegrationTest,OnionRagAndAuditIntegrationTest,PgVectorHybridRagTest,ProjectThreeTriggersIntegrationTest,ProjectToolsOnionIntegrationTest,ProjectHitlRemediationAndVerifierIntegrationTest,TargetProjectIntegrationTest,TicketStateMachineAndSseTest,RocketMqTxAndLeaseTest,VerticalSliceIntegrationTest
+          -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: Cleanup middlewares
+        if: always()
+        run: docker rm -f ci-mysql ci-pg ci-redis ci-rmq-broker ci-rmq-namesrv || true
+
+  real-llm-eval:
+    name: Eval · Hard 50-scenario RAG + Real LLM RCA
+    runs-on: ubuntu-latest
+    needs: [backend]
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 25
+    steps:
+      - name: Check real LLM / Embedding secrets
+        id: secrets_check
+        env:
+          LLM_KEY: ${{ secrets.OPSPILOT_LLM_API_KEY }}
+          EMB_KEY: ${{ secrets.OPSPILOT_EMBEDDING_API_KEY }}
+          REQUIRE_STRICT: ${{ inputs.require_real_eval || 'false' }}
+        run: |
+          if [ -z "$LLM_KEY" ] || [ -z "$EMB_KEY" ] || [[ "$LLM_KEY" == replace-with* ]] || [[ "$EMB_KEY" == replace-with* ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置 OPSPILOT_LLM_API_KEY 或 OPSPILOT_EMBEDDING_API_KEY Secret，跳过真实大模型困难评测。"
+            if [ "$REQUIRE_STRICT" = "true" ]; then
+              exit 1
+            fi
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.secrets_check.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        if: steps.secrets_check.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Start middlewares for real eval
+        if: steps.secrets_check.outputs.ready == 'true'
+        run: |
+          docker run -d --name eval-mysql -p 127.0.0.1:13306:3306 \
+            -e MYSQL_ROOT_PASSWORD=opspilot_mysql_dev -e TZ=Asia/Shanghai \
+            -v "$PWD/docker/mysql/init:/docker-entrypoint-initdb.d:ro" \
+            mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+
+          docker run -d --name eval-pg -p 127.0.0.1:15432:5432 \
+            -e POSTGRES_DB=opspilot_rag -e POSTGRES_USER=opspilot -e POSTGRES_PASSWORD=opspilot_pg_dev \
+            -v "$PWD/docker/postgres/init:/docker-entrypoint-initdb.d:ro" \
+            pgvector/pgvector:pg16
+
+          docker run -d --name eval-redis -p 127.0.0.1:16379:6379 \
+            redis:7-alpine redis-server --requirepass opspilot_redis_dev --maxmemory 256mb --maxmemory-policy volatile-lru
+
+          docker run -d --name eval-rmq-namesrv --network host \
+            -e JAVA_OPT_EXT="-Xms128m -Xmx256m -Xmn64m" \
+            apache/rocketmq:5.3.0 sh mqnamesrv
+
+          docker run -d --name eval-rmq-broker --network host \
+            -e NAMESRV_ADDR=127.0.0.1:9876 \
+            -e JAVA_OPT_EXT="-Xms256m -Xmx512m -Xmn128m" \
+            -v "$PWD/docker/rocketmq/broker.conf:/home/rocketmq/rocketmq-5.3.0/conf/broker.conf:ro" \
+            apache/rocketmq:5.3.0 sh mqbroker -n 127.0.0.1:9876 -c /home/rocketmq/rocketmq-5.3.0/conf/broker.conf
+
+          for i in $(seq 1 40); do
+            if docker exec eval-mysql mysql -uroot -popspilot_mysql_dev -e "SELECT 1 FROM opspilot.ops_ticket LIMIT 0;" >/dev/null 2>&1 \
+              && docker exec eval-pg psql -U opspilot -d opspilot_rag -c "SELECT 1 FROM ops_knowledge_doc LIMIT 0;" >/dev/null 2>&1 \
+              && docker exec eval-redis redis-cli -a opspilot_redis_dev ping 2>/dev/null | grep -q PONG \
+              && docker logs eval-rmq-broker 2>&1 | grep -q "boot success"; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Run 50-scenario hard RAG + real LLM RCA eval
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          OPSPILOT_LLM_API_KEY: ${{ secrets.OPSPILOT_LLM_API_KEY }}
+          OPSPILOT_LLM_BASE_URL: ${{ secrets.OPSPILOT_LLM_BASE_URL || 'https://api.deepseek.com/v1' }}
+          OPSPILOT_LLM_MODEL: ${{ secrets.OPSPILOT_LLM_MODEL || 'deepseek-chat' }}
+          OPSPILOT_EMBEDDING_API_KEY: ${{ secrets.OPSPILOT_EMBEDDING_API_KEY }}
+          OPSPILOT_EMBEDDING_BASE_URL: ${{ secrets.OPSPILOT_EMBEDDING_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1' }}
+          OPSPILOT_EMBEDDING_MODEL: ${{ secrets.OPSPILOT_EMBEDDING_MODEL || 'text-embedding-v3' }}
+          OPSPILOT_MYSQL_HOST: 127.0.0.1
+          OPSPILOT_MYSQL_PORT: "13306"
+          OPSPILOT_MYSQL_USER: root
+          OPSPILOT_MYSQL_PASSWORD: opspilot_mysql_dev
+          OPSPILOT_PG_HOST: 127.0.0.1
+          OPSPILOT_PG_PORT: "15432"
+          OPSPILOT_PG_DB: opspilot_rag
+          OPSPILOT_PG_USER: opspilot
+          OPSPILOT_PG_PASSWORD: opspilot_pg_dev
+          OPSPILOT_REDIS_HOST: 127.0.0.1
+          OPSPILOT_REDIS_PORT: "16379"
+          OPSPILOT_REDIS_PASSWORD: opspilot_redis_dev
+          OPSPILOT_ROCKETMQ_NAMESRV: 127.0.0.1:9876
+        run: >
+          mvn -B -pl opspilot-bootstrap -am test
+          -Dtest=AIOps50ScenarioHardEvalTest
+          -Dopspilot.eval.require-remote=true
+          -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: Upload hard benchmark report
+        if: always() && steps.secrets_check.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-hard-report
+          path: docs/benchmark-hard-report.md
+          if-no-files-found: warn
+
+      - name: Cleanup eval middlewares
+        if: always() && steps.secrets_check.outputs.ready == 'true'
+        run: docker rm -f eval-mysql eval-pg eval-redis eval-rmq-broker eval-rmq-namesrv || true
 
   web:
     name: Web · typecheck & build

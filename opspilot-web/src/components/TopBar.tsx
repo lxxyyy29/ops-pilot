@@ -1,4 +1,4 @@
-import { Activity, LogIn, LogOut, RefreshCw, Search, Settings, UserCheck } from 'lucide-react';
+import { Activity, Compass, LogIn, LogOut, RefreshCw, Search, Settings, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AuthUser } from '../api/opspilotApi';
 
@@ -12,6 +12,7 @@ interface TopBarProps {
   onOpenLogin?: () => void;
   onLogout?: () => void;
   onOpenSettings?: () => void;
+  onOpenOnboarding?: () => void;
   onOpenPalette?: () => void;
   onToggleMotion: () => void;
   onChangeMode: (mode: 'live' | 'demo') => void;
@@ -40,6 +41,7 @@ export function TopBar({
   onOpenLogin,
   onLogout,
   onOpenSettings,
+  onOpenOnboarding,
   onOpenPalette,
   onToggleMotion,
   onChangeMode,
@@ -182,6 +184,18 @@ export function TopBar({
           <i />
           <i />
         </span>
+
+        {onOpenOnboarding && (
+          <button
+            type="button"
+            className="ops-icon-btn"
+            onClick={onOpenOnboarding}
+            aria-label="打开快速上手向导"
+            title="5 分钟快速上手向导"
+          >
+            <Compass size={14} aria-hidden="true" />
+          </button>
+        )}
 
         {onOpenSettings && (
           <button

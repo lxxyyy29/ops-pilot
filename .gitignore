@@ -42,6 +42,7 @@ Thumbs.db
 # Frontend / Desktop build
 node_modules/
 dist/
+*.tsbuildinfo
 *.bak
 *.bak-*
 src-tauri/target/
