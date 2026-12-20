@@ -123,7 +123,7 @@ export function TopologyReductionSvg({
     <section className="ops-topo-frame" aria-label="依赖拓扑根因归约图">
       {busy && <div className="ops-topo-scan" aria-hidden="true" />}
       {/* 顶栏眉题与图例 */}
-      <div className="px-4 py-3 border-b border-line-1 flex items-center justify-between gap-3 flex-wrap bg-[rgba(13,15,18,0.72)]">
+      <div className="px-4 py-3 border-b border-line-1 flex items-center justify-between gap-3 flex-wrap bg-surface/80">
         <div className="flex items-center gap-4 flex-wrap">
           <span className="ops-eyebrow text-ink-2">DEPENDENCY TOPOLOGY REDUCTION</span>
           <div className="flex items-center gap-3 ops-mono text-[11px]">
@@ -154,8 +154,8 @@ export function TopologyReductionSvg({
           <title>{ariaSummary}</title>
           <defs>
             <linearGradient id="opsTopoEdgeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#FF5B33" />
-              <stop offset="100%" stopColor="#FFB224" />
+              <stop offset="0%" stopColor="#F2583E" />
+              <stop offset="100%" stopColor="#F5A524" />
             </linearGradient>
             <marker
               id="opsTopoArrow"
@@ -166,7 +166,7 @@ export function TopologyReductionSvg({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#FFB224" />
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#F5A524" />
             </marker>
           </defs>
 
@@ -174,24 +174,24 @@ export function TopologyReductionSvg({
           <text
             x="28"
             y="29"
-            fill="#FF5B33"
-            fontFamily="var(--font-mono)"
-            fontSize="10.5"
+            fill="#F2583E"
+            fontFamily="var(--font-sans)"
+            fontSize="11.5"
             fontWeight="600"
-            letterSpacing="2"
+            letterSpacing="0.04em"
           >
-            ROOT CAUSE · 真正源头
+            真正源头 · Root Cause
           </text>
           <text
             x="492"
             y="29"
-            fill="#FFB224"
-            fontFamily="var(--font-mono)"
-            fontSize="10.5"
+            fill="#F5A524"
+            fontFamily="var(--font-sans)"
+            fontSize="11.5"
             fontWeight="600"
-            letterSpacing="2"
+            letterSpacing="0.04em"
           >
-            CASCADED · 被连累服务
+            被连累服务 · Cascaded
           </text>
 
           {/* 中央传播标尺 */}
@@ -210,20 +210,20 @@ export function TopologyReductionSvg({
               <path
                 d={edge.d}
                 fill="none"
-                stroke="rgba(255, 178, 36, 0.16)"
+                stroke="rgba(245, 165, 36, 0.14)"
                 strokeWidth="2"
               />
               <path
                 d={edge.d}
                 fill="none"
                 stroke="url(#opsTopoEdgeGrad)"
-                strokeWidth="1.6"
+                strokeWidth="1.4"
                 markerEnd="url(#opsTopoArrow)"
                 className="ops-topo-edge"
               />
-              <circle cx={edge.x1} cy={edge.y1} r="3.5" fill="#FF5B33" />
-              <circle cx={edge.x2} cy={edge.y2} r="3" fill="#08090B" stroke="#FFB224" strokeWidth="1.5" />
-              <circle r="2.6" fill="#FFE3A1" className="ops-topo-packet">
+              <circle cx={edge.x1} cy={edge.y1} r="3" fill="#F2583E" />
+              <circle cx={edge.x2} cy={edge.y2} r="3" fill="#0C0C0F" stroke="#F5A524" strokeWidth="1.5" />
+              <circle r="2.2" fill="#FCD37D" className="ops-topo-packet">
                 <animateMotion
                   dur="2.6s"
                   begin={`${(edgeIdx % 4) * 0.55}s`}
@@ -246,37 +246,25 @@ export function TopologyReductionSvg({
           {layout.leftNodes.map((node) => (
             <g key={node.comp.id} transform={`translate(${node.x}, ${node.y})`}>
               <rect
-                x="-4"
-                y="-4"
-                width={node.w + 8}
-                height={node.h + 8}
-                rx="13"
-                fill="none"
-                stroke="rgba(255, 91, 51, 0.45)"
-                strokeWidth="1"
-                className="ops-topo-halo"
-              />
-              <rect
                 width={node.w}
                 height={node.h}
                 rx="10"
-                fill="rgba(255, 91, 51, 0.08)"
-                stroke="rgba(255, 91, 51, 0.55)"
+                fill="#141418"
+                stroke="rgba(242, 88, 62, 0.38)"
                 strokeWidth="1"
               />
               <rect
                 x="0"
-                y="14"
+                y="16"
                 width="3"
-                height={node.h - 28}
+                height={node.h - 32}
                 rx="1.5"
-                fill="#FF5B33"
-                className="ops-topo-root-bar"
+                fill="#F2583E"
               />
               <text
                 x="16"
                 y="27"
-                fill="#F4F2EC"
+                fill="#EDEDEF"
                 fontFamily="var(--font-sans)"
                 fontSize="13"
                 fontWeight="600"
@@ -286,17 +274,17 @@ export function TopologyReductionSvg({
               <text
                 x="16"
                 y="47"
-                fill="#8E918C"
+                fill="#8A8A93"
                 fontFamily="var(--font-mono)"
                 fontSize="11"
               >
                 {extractPortOrEndpoint(node.comp.endpoint)}
               </text>
-              <circle cx="20" cy="65" r="3" fill="#FF5B33" />
+              <circle cx="20" cy="65" r="2.8" fill="#F2583E" />
               <text
                 x="30"
                 y="68.5"
-                fill="#FF5B33"
+                fill="#F2583E"
                 fontFamily="var(--font-mono)"
                 fontSize="10.5"
               >
@@ -320,7 +308,7 @@ export function TopologyReductionSvg({
                 x="170"
                 y="40"
                 textAnchor="middle"
-                fill="#8E918C"
+                fill="#8A8A93"
                 fontFamily="var(--font-sans)"
                 fontSize="12"
               >
@@ -334,23 +322,22 @@ export function TopologyReductionSvg({
                   width={node.w}
                   height={node.h}
                   rx="10"
-                  fill="rgba(255, 178, 36, 0.08)"
-                  stroke="rgba(255, 178, 36, 0.50)"
+                  fill="#141418"
+                  stroke="rgba(245, 165, 36, 0.34)"
                   strokeWidth="1"
                 />
                 <rect
                   x="0"
-                  y="14"
+                  y="16"
                   width="3"
-                  height={node.h - 28}
+                  height={node.h - 32}
                   rx="1.5"
-                  fill="#FFB224"
-                  className="ops-topo-cascade-bar"
+                  fill="#F5A524"
                 />
                 <text
                   x="16"
                   y="27"
-                  fill="#F4F2EC"
+                  fill="#EDEDEF"
                   fontFamily="var(--font-sans)"
                   fontSize="13"
                   fontWeight="600"
@@ -360,17 +347,17 @@ export function TopologyReductionSvg({
                 <text
                   x="16"
                   y="47"
-                  fill="#8E918C"
+                  fill="#8A8A93"
                   fontFamily="var(--font-mono)"
                   fontSize="11"
                 >
                   {extractPortOrEndpoint(node.comp.endpoint)}
                 </text>
-                <circle cx="20" cy="65" r="3" fill="#FFB224" />
+                <circle cx="20" cy="65" r="2.8" fill="#F5A524" />
                 <text
                   x="30"
                   y="68.5"
-                  fill="#FFB224"
+                  fill="#F5A524"
                   fontFamily="var(--font-mono)"
                   fontSize="10.5"
                 >
@@ -389,7 +376,7 @@ export function TopologyReductionSvg({
 
       {/* 无障碍文本摘要与可折叠文字明细（完整保留原文字信息） */}
       <p className="sr-only">{ariaSummary}</p>
-      <details className="border-t border-line-1 bg-[rgba(13,15,18,0.65)]">
+      <details className="border-t border-line-1 bg-surface/60">
         <summary className="px-4 py-2 text-[11.5px] ops-mono text-ink-3 hover:text-ink-1 cursor-pointer select-none list-none flex items-center gap-2">
           <span>查看文字版归约明细（源头 {rootCauses.length} · 连累 {cascadingNodes.length}）</span>
         </summary>

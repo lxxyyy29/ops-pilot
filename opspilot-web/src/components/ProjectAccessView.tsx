@@ -708,12 +708,12 @@ export function ProjectAccessView({
         }
       />
 
-      <div className="flex items-center gap-2 flex-wrap" role="tablist" aria-label="接入中心分区">
+      <div className="ops-segmented-tabs" role="tablist" aria-label="接入中心分区">
         <button
           type="button"
           role="tab"
           aria-selected={hubTab === 'topology'}
-          className={hubTab === 'topology' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          className={`ops-segmented-tab ${hubTab === 'topology' ? 'is-active' : ''}`}
           onClick={() => setHubTab('topology')}
         >
           项目监控与拓扑
@@ -722,7 +722,7 @@ export function ProjectAccessView({
           type="button"
           role="tab"
           aria-selected={hubTab === 'signals'}
-          className={hubTab === 'signals' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          className={`ops-segmented-tab ${hubTab === 'signals' ? 'is-active' : ''}`}
           onClick={() => setHubTab('signals')}
         >
           日志 / 变更信号接入
@@ -731,7 +731,7 @@ export function ProjectAccessView({
           type="button"
           role="tab"
           aria-selected={hubTab === 'keys'}
-          className={hubTab === 'keys' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          className={`ops-segmented-tab ${hubTab === 'keys' ? 'is-active' : ''}`}
           onClick={() => setHubTab('keys')}
         >
           AI 凭证与审计 (MCP)
@@ -740,7 +740,7 @@ export function ProjectAccessView({
           type="button"
           role="tab"
           aria-selected={hubTab === 'notify'}
-          className={hubTab === 'notify' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          className={`ops-segmented-tab ${hubTab === 'notify' ? 'is-active' : ''}`}
           onClick={() => setHubTab('notify')}
         >
           IM 通知与群卡片审批
@@ -975,7 +975,7 @@ export function ProjectAccessView({
               type="button"
               className={`px-2.5 py-1 rounded-[6px] cursor-pointer border-0 inline-flex items-center gap-1 text-xs transition-colors ${
                 viewMode === 'table'
-                  ? 'bg-[rgba(200,247,81,0.10)] text-volt font-medium'
+                  ? 'bg-surface-3 text-ink-1 font-medium shadow-[0_1px_2px_rgba(0,0,0,0.35)]'
                   : 'bg-transparent text-ink-3 hover:text-ink-1'
               }`}
               aria-pressed={viewMode === 'table'}
@@ -989,7 +989,7 @@ export function ProjectAccessView({
               type="button"
               className={`px-2.5 py-1 rounded-[6px] cursor-pointer border-0 inline-flex items-center gap-1 text-xs transition-colors ${
                 viewMode === 'cards'
-                  ? 'bg-[rgba(200,247,81,0.10)] text-volt font-medium'
+                  ? 'bg-surface-3 text-ink-1 font-medium shadow-[0_1px_2px_rgba(0,0,0,0.35)]'
                   : 'bg-transparent text-ink-3 hover:text-ink-1'
               }`}
               aria-pressed={viewMode === 'cards'}

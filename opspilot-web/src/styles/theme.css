@@ -2,55 +2,58 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   OpsPilot · TACTICAL OBSIDIAN (战术黑曜) Design System
-   - Carbon Instrument Console · Bone White Ink · Electric Volt · Vermilion Flame
-   - Two-tier Radius: Panel 14px / Control 10px / Chip 6px
-   - Swiss Typography: Space Grotesk Variable + JetBrains Mono Variable
+   OpsPilot · GRAPHITE Design System (v4)
+   - References: Linear (surface ladder, restraint) · Vercel Geist (hairlines, type)
+     · Raycast (command UI) · incident.io / Datadog (semantic status discipline)
+   - Radius: Panel 12px / Control 8px / Chip 6px
+   - Type: Inter Variable + native CJK + JetBrains Mono (IDs / code / numbers only)
    ========================================================================== */
 
 :root {
   color-scheme: dark;
 
-  /* Surfaces */
-  --bg-canvas: #07080A;
-  --bg-sidebar: #0A0C0F;
-  --bg-surface: #0D0F12;
-  --bg-surface-2: #12151A;
-  --bg-surface-3: #171B21;
-  --bg-surface-hover: #1C2129;
-  --bg-code: #08090B;
+  /* Surfaces · Graphite ladder (Linear / Vercel style: elevation by lightness, not glow) */
+  --bg-canvas: #09090B;
+  --bg-sidebar: #0B0B0D;
+  --bg-surface: #111114;
+  --bg-surface-2: #16161A;
+  --bg-surface-3: #1C1C21;
+  --bg-surface-hover: #202026;
+  --bg-code: #0C0C0F;
 
-  /* Borders */
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  /* Borders · hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Ink */
-  --text-primary: #F4F2EC;
-  --text-secondary: #C9CAC4;
-  --text-muted: #8E918C;
-  --text-faint: #5C615F;
+  /* Ink · soft off-white to avoid halation */
+  --text-primary: #EDEDEF;
+  --text-secondary: #B4B4BC;
+  --text-muted: #8A8A93;
+  --text-faint: #62626B;
 
-  /* Accents (Semantic Discipline) */
+  /* Accents · brand volt used sparingly; status hues slightly desaturated */
   --accent-volt: #C8F751;
-  --accent-volt-ink: #0A0C07;
-  --accent-volt-wash: rgba(200, 247, 81, 0.10);
-  --accent-amber: #FFB224;
-  --accent-amber-wash: rgba(255, 178, 36, 0.10);
-  --accent-flame: #FF5B33;
-  --accent-flame-wash: rgba(255, 91, 51, 0.10);
-  --accent-mint: #59E3A1;
-  --accent-mint-wash: rgba(89, 227, 161, 0.10);
+  --accent-volt-ink: #0B0D06;
+  --accent-volt-wash: rgba(200, 247, 81, 0.09);
+  --accent-amber: #F5A524;
+  --accent-amber-wash: rgba(245, 165, 36, 0.10);
+  --accent-flame: #F2583E;
+  --accent-flame-wash: rgba(242, 88, 62, 0.10);
+  --accent-mint: #3FCF8E;
+  --accent-mint-wash: rgba(63, 207, 142, 0.10);
 
-  /* Typography */
-  --font-display: "Space Grotesk Variable", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-sans: "Space Grotesk Variable", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* Typography · Inter for Latin/digits, native CJK (PingFang / YaHei UI), mono only for IDs/code */
+  --font-display: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "Cascadia Code", Consolas, monospace;
 
   /* Geometry & Motion */
-  --radius-panel: 14px;
-  --radius-control: 10px;
+  --radius-panel: 12px;
+  --radius-control: 8px;
   --radius-chip: 6px;
+  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px -18px rgba(0, 0, 0, 0.8);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 48px -12px rgba(0, 0, 0, 0.8);
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   /* Scrollbars hidden across dark tactical UI; wheel/trackpad/keyboard stay active.
@@ -2957,759 +2960,941 @@
   }
 }
 
-/* ==================== Premium Polish v3 · Obsidian Lab 质感增补层 ==================== */
+/* ==================== Graphite v4 · 精修层（替代 v3 Obsidian Lab 质感层） ====================
+   参照 Linear / Vercel Geist / Raycast / incident.io：
+   - 用表面明度阶梯 + 1px 发丝线表达层级，去掉网格、颗粒、极光、流光字、周期扫光与发光描边
+   - 品牌 Volt 只用于主操作、选中态与实时信号；状态色只表达状态
+   - 中文正文不用等宽大写；等宽字体只留给编号 / 代码 / 数值 */
 
-/* ---- 1. 环境光：细网格 + 双色氛围 + 胶片颗粒 ---- */
+/* ---- 1. 画布：纯净石墨 + 顶部极淡环境光 ---- */
+html,
 body,
 #root,
 .ops-shell {
-  background-color: #050608;
+  background-color: var(--bg-canvas);
+}
+
+html {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
 }
 
 .ops-shell::before {
-  background-image:
-    radial-gradient(62% 44% at 80% -8%, rgba(200, 247, 81, 0.075), transparent 70%),
-    radial-gradient(46% 40% at 10% 108%, rgba(89, 227, 161, 0.045), transparent 72%),
-    linear-gradient(to right, rgba(255, 255, 255, 0.026) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.026) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
-  mask-image: radial-gradient(125% 92% at 60% 0%, #000 0%, rgba(0, 0, 0, 0.7) 48%, transparent 95%);
-  -webkit-mask-image: radial-gradient(125% 92% at 60% 0%, #000 0%, rgba(0, 0, 0, 0.7) 48%, transparent 95%);
+  background-image: radial-gradient(70% 48% at 50% -12%, rgba(255, 255, 255, 0.035), transparent 70%);
+  background-size: 100% 100%;
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
-.ops-shell::after {
-  inset: -26% 0 auto 0;
-  block-size: 78vh;
-  background:
-    radial-gradient(34% 44% at 74% 8%, rgba(200, 247, 81, 0.10), transparent 70%),
-    radial-gradient(32% 40% at 46% 0%, rgba(89, 227, 161, 0.06), transparent 72%);
-}
-
+.ops-shell::after,
+.ops-brand-mark::after,
 body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  pointer-events: none;
-  opacity: 0.055;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 180px 180px;
-  mix-blend-mode: overlay;
+  content: none;
+  animation: none;
 }
 
-/* ---- 2. 页头与标题：细线刻度 + 流光渐变字 ---- */
+::selection {
+  background: rgba(200, 247, 81, 0.24);
+  color: #ffffff;
+}
+
+/* ---- 2. 通用排版：小标签去大写宽字距，改为克制的小号字 ---- */
+.ops-eyebrow {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--text-muted);
+}
+
+.ops-mono {
+  letter-spacing: 0;
+}
+
+.ops-field-label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
+.ops-domain-code {
+  border-color: var(--border-default);
+  background: rgba(255, 255, 255, 0.03);
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.ops-mono-chip {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-subtle);
+  letter-spacing: 0;
+}
+
+/* ---- 3. 页头：去流光字与刻度线，标题更紧凑 ---- */
 .ops-page-header {
-  padding: 26px 0 18px;
-  border-bottom: 1px solid transparent;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.05) 34%, transparent 78%) left bottom / 100% 1px no-repeat;
+  padding: 22px 0 16px;
+  border-bottom: none;
+  background: none;
+  align-items: center;
 }
 
 .ops-page-header .ops-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  color: #9aa093;
-  letter-spacing: 0.2em;
-}
-
-.ops-page-header .ops-eyebrow::before {
-  content: "";
-  inline-size: 22px;
-  block-size: 1px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--accent-volt), rgba(200, 247, 81, 0));
-  box-shadow: 0 0 10px rgba(200, 247, 81, 0.6);
-  flex-shrink: 0;
+  display: none;
 }
 
 .ops-page-title {
-  margin-top: 8px;
-  font-size: 32px;
+  margin: 0;
+  font-size: 22px;
   font-weight: 600;
-  line-height: 1.12;
-  letter-spacing: -0.032em;
-  background-image: linear-gradient(
-    100deg,
-    #f8f7f2 0%,
-    #ffffff 16%,
-    #dff29f 30%,
-    #ffffff 44%,
-    #f2f1eb 58%,
-    #ffffff 74%,
-    #d9f196 88%,
-    #f7f6f1 100%
-  );
-  background-size: 220% 100%;
-  background-position: 0% 50%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  animation: none;
   text-wrap: balance;
 }
 
 .ops-page-lead {
-  margin-top: 8px;
+  margin-top: 4px;
   font-size: 13px;
   line-height: 1.6;
-  letter-spacing: 0.01em;
-  color: #8f948b;
+  letter-spacing: 0;
+  color: var(--text-muted);
+  max-inline-size: 72ch;
+  text-wrap: pretty;
 }
 
-/* ---- 3. 侧边栏（仅桌面）：渐变轨道 + 发光导航 ---- */
+/* ---- 4. 侧边栏（桌面）：Linear 式安静导航 ---- */
 @media (min-width: 1025px) {
   .ops-sidebar {
-    padding: 18px 12px 14px;
-    background:
-      radial-gradient(110% 42% at 0% 0%, rgba(200, 247, 81, 0.055), transparent 62%),
-      linear-gradient(180deg, #090b0e 0%, #07080a 55%, #060709 100%);
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.02), 12px 0 40px -30px rgba(0, 0, 0, 0.9);
+    padding: 14px 10px 12px;
+    gap: 18px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    box-shadow: none;
   }
 
   .ops-brand {
-    padding: 2px 8px 14px;
-    margin-bottom: 2px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    gap: 10px;
+    padding: 4px 8px 4px;
+    margin: 0;
+    border-bottom: none;
   }
 
   .ops-brand-mark {
-    inline-size: 34px;
-    block-size: 34px;
-    border: 1px solid rgba(200, 247, 81, 0.42);
-    background: radial-gradient(circle at 30% 22%, rgba(200, 247, 81, 0.22), rgba(11, 13, 16, 0.92) 68%);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.18),
-      0 0 0 4px rgba(200, 247, 81, 0.05),
-      0 10px 24px -10px rgba(200, 247, 81, 0.45);
+    inline-size: 30px;
+    block-size: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(200, 247, 81, 0.28);
+    background: linear-gradient(180deg, #17181c, #0f1012);
+    color: var(--accent-volt);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
   .ops-brand-name {
-    font-size: 17.5px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    background-image: linear-gradient(180deg, #ffffff 0%, #c9cdc4 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    -webkit-text-fill-color: transparent;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    color: var(--text-primary);
+    background: none;
+    -webkit-text-fill-color: currentColor;
   }
 
   .ops-brand-sub {
-    margin-top: 3px;
-    font-size: 9px;
-    letter-spacing: 0.22em;
-    color: #7d8279;
+    margin-top: 1px;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-faint);
   }
 
   .ops-nav-list {
     position: relative;
-    gap: 6px;
-    padding-top: 20px;
+    gap: 2px;
+    padding-top: 24px;
   }
 
   .ops-nav-list::before {
-    content: "MODULES · 模块";
+    content: "工作台";
     position: absolute;
     top: 2px;
     left: 10px;
-    font-family: var(--font-mono);
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.22em;
-    color: #5f655f;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: var(--text-faint);
     pointer-events: none;
   }
 
   .ops-nav-item {
-    padding: 11px 12px 11px 15px;
+    min-block-size: 0;
+    padding: 8px 10px;
+    gap: 2px;
     border: 1px solid transparent;
-    border-radius: 12px;
-    transition:
-      color 200ms var(--ease-out),
-      background 240ms var(--ease-out),
-      border-color 240ms var(--ease-out),
-      box-shadow 260ms var(--ease-out);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
   }
 
   .ops-nav-item::before {
-    top: 10px;
-    bottom: 10px;
-    inline-size: 3px;
-    border-radius: 3px;
-    background: linear-gradient(180deg, #e6ffa6 0%, var(--accent-volt) 45%, rgba(200, 247, 81, 0.15) 100%);
-    box-shadow: 0 0 12px rgba(200, 247, 81, 0.65);
+    display: none;
   }
 
   .ops-nav-item:hover {
     color: var(--text-primary);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
-    border-color: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.035);
+    border-color: transparent;
   }
 
   .ops-nav-item.active {
-    background:
-      linear-gradient(90deg, rgba(200, 247, 81, 0.13) 0%, rgba(200, 247, 81, 0.035) 46%, transparent 88%),
-      linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
-    border-color: rgba(200, 247, 81, 0.16);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 28px -18px rgba(200, 247, 81, 0.55);
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-subtle);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+
+  .ops-nav-item .ops-nav-icon {
+    color: var(--text-faint);
+  }
+
+  .ops-nav-item:hover .ops-nav-icon {
+    color: var(--text-secondary);
   }
 
   .ops-nav-item.active .ops-nav-icon {
-    color: #dbff86;
-    filter: drop-shadow(0 0 6px rgba(200, 247, 81, 0.6));
+    color: var(--accent-volt);
+    filter: none;
   }
 
   .ops-nav-title {
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    font-size: 13.5px;
+    font-weight: 500;
+    letter-spacing: 0;
   }
 
   .ops-nav-desc {
-    font-size: 10.8px;
-    color: #7e837b;
+    padding-left: 24px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ops-nav-item.active .ops-nav-desc,
+  .ops-nav-item:hover .ops-nav-desc {
+    color: var(--text-muted);
   }
 
   .ops-sidebar-footer {
-    border-top: 1px solid rgba(255, 255, 255, 0.055);
-    padding-top: 12px;
+    border-top: none;
+    padding-top: 8px;
   }
 
   .ops-sidebar-footer .ops-disclosure {
-    border-color: rgba(255, 255, 255, 0.06);
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.022);
+    border-color: var(--border-subtle);
+    border-radius: 8px;
+    background: transparent;
   }
 
   .ops-sidebar-footer .ops-disclosure > summary {
-    min-block-size: 34px;
-    padding: 8px 10px;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    letter-spacing: 0.04em;
-    color: #969b92;
+    min-block-size: 32px;
+    padding: 6px 10px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    letter-spacing: 0;
+    color: var(--text-muted);
   }
 }
 
-/* ---- 4. 顶栏：毛玻璃 + 高光胶囊 ---- */
+/* ---- 5. 顶栏：毛玻璃 + 统一 30px 控件高度 ---- */
 .ops-topbar {
-  background: rgba(7, 8, 10, 0.72);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  border-bottom: 1px solid transparent;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06), 0 16px 40px -28px rgba(0, 0, 0, 0.95);
-}
-
-.ops-breadcrumb > span:first-child {
-  color: #8c9188;
-  letter-spacing: 0.1em;
-}
-
-.ops-breadcrumb > span:first-child::before {
-  content: "";
-  display: inline-block;
-  inline-size: 5px;
-  block-size: 5px;
-  margin-right: 7px;
-  border-radius: 1.5px;
-  vertical-align: 1px;
-  background: var(--accent-volt);
-  box-shadow: 0 0 8px rgba(200, 247, 81, 0.85);
-}
-
-.ops-mode-capsule {
-  background: rgba(8, 10, 12, 0.72);
-  border-color: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), inset 0 -1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.ops-mode-opt {
-  transition:
-    color 180ms var(--ease-out),
-    background 200ms var(--ease-out),
-    border-color 200ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
-}
-
-.ops-mode-opt.active-demo {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
-  border-color: rgba(255, 255, 255, 0.15);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 8px -2px rgba(0, 0, 0, 0.5);
-}
-
-.ops-mode-opt.active-live {
-  background: linear-gradient(180deg, rgba(200, 247, 81, 0.24), rgba(200, 247, 81, 0.09));
-  border-color: rgba(200, 247, 81, 0.36);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 18px -4px rgba(200, 247, 81, 0.5);
-  text-shadow: 0 0 14px rgba(200, 247, 81, 0.4);
-}
-
-.ops-lamp-live {
-  background: #d7ff75;
-  box-shadow: 0 0 8px rgba(200, 247, 81, 0.9), 0 0 0 3px rgba(200, 247, 81, 0.14);
-}
-
-.ops-lamp-live.offline {
-  background: transparent;
+  background: rgba(9, 9, 11, 0.78);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-bottom: 1px solid var(--border-subtle);
   box-shadow: none;
 }
 
+.ops-breadcrumb {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  letter-spacing: 0;
+  gap: 8px;
+}
+
+.ops-breadcrumb > span:first-child {
+  color: var(--text-muted);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ops-breadcrumb > span:first-child::before {
+  content: none;
+}
+
+.ops-topbar-actions {
+  gap: 8px;
+}
+
+.ops-mode-capsule {
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
+}
+
+.ops-mode-opt {
+  min-block-size: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-shadow: none;
+}
+
+.ops-mode-opt.active-demo {
+  background: var(--bg-surface-3);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.ops-mode-opt.active-live {
+  background: var(--accent-volt-wash);
+  border-color: rgba(200, 247, 81, 0.24);
+  color: var(--accent-volt);
+  box-shadow: none;
+  text-shadow: none;
+}
+
 .ops-mode-opt.active-demo .ops-lamp-hollow {
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+}
+
+.ops-lamp-live {
+  background: var(--accent-volt);
+  box-shadow: none;
+}
+
+.ops-lamp-live.is-standby {
+  background: var(--accent-mint);
+  opacity: 0.68;
+  animation: none !important;
+}
+
+.ops-lamp-live.is-dim {
+  background: transparent;
+  border: 1.5px solid var(--text-faint);
+  animation: none !important;
 }
 
 .ops-icon-btn {
-  background: rgba(255, 255, 255, 0.025);
-  border-color: rgba(255, 255, 255, 0.07);
-  transition:
-    background 200ms var(--ease-out),
-    border-color 200ms var(--ease-out),
-    color 200ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
 }
 
 .ops-icon-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 18px -8px rgba(0, 0, 0, 0.7);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: transparent;
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.ops-topbar .ops-btn-ghost,
+.ops-topbar-actions > button.rounded-full {
+  min-block-size: 30px;
 }
 
 .ops-motion-toggle {
-  background: rgba(255, 255, 255, 0.02);
-  border-color: rgba(255, 255, 255, 0.07);
+  block-size: 30px;
+  padding: 0 9px;
+  gap: 6px;
+  border-radius: 8px;
+  border-color: transparent;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  letter-spacing: 0;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.ops-motion-toggle:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: transparent;
+  color: var(--text-primary);
 }
 
 .ops-motion-toggle.is-on {
-  background: linear-gradient(180deg, rgba(200, 247, 81, 0.2), rgba(200, 247, 81, 0.07));
-  border-color: rgba(200, 247, 81, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 16px -5px rgba(200, 247, 81, 0.45);
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
 }
 
 .ops-motion-toggle.is-on .ops-motion-dot {
-  box-shadow: 0 0 8px rgba(200, 247, 81, 0.9);
+  box-shadow: none;
+}
+
+.ops-motion-toggle-label {
+  display: none;
+}
+
+@media (min-width: 1280px) {
+  .ops-motion-toggle-label {
+    display: inline;
+  }
 }
 
 .ops-clock {
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  color: #8e938a;
-  border-left-color: rgba(255, 255, 255, 0.07);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--text-faint);
+  border-left-color: var(--border-subtle);
 }
 
-/* ---- 5. 面板与卡片：多层黑曜玻璃 + 光标聚光 ---- */
-.ops-panel {
-  background-color: #0d1014;
-  background-image:
-    radial-gradient(320px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.055), transparent 68%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0, rgba(255, 255, 255, 0.008) 110px, rgba(255, 255, 255, 0) 240px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 24%, rgba(255, 255, 255, 0) 58%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 255, 255, 0.085);
-  border-radius: 16px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 1px 2px rgba(0, 0, 0, 0.55),
-    0 34px 70px -44px rgba(0, 0, 0, 1);
-}
-
-.ops-panel-amber-top {
-  border-top: 2px solid var(--accent-amber);
+/* ---- 6. 面板与卡片：平面石墨 + 发丝线 + 柔和投影 ---- */
+.ops-panel,
+.ops-chaos-card,
+.ops-guard-card,
+.ops-guard-banner {
+  background-color: var(--bg-surface);
+  background-image: none;
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
 }
 
 .ops-panel-header {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0));
-  border-bottom-color: rgba(255, 255, 255, 0.055);
+  background: none;
+  border-bottom-color: var(--border-subtle);
+}
+
+.ops-panel-header .ops-eyebrow,
+.ops-guard-card .ops-eyebrow,
+.ops-chaos-card .ops-eyebrow,
+.ops-topo-frame .ops-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
 }
 
 .ops-query-bar {
-  background-color: rgba(12, 14, 18, 0.86);
-  background-image:
-    radial-gradient(300px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.05), transparent 70%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.008)),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.05) 30%, rgba(255, 255, 255, 0) 60%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 16px 38px -26px rgba(0, 0, 0, 0.95);
+  background-color: var(--bg-surface);
+  background-image: none;
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  padding: 6px 8px;
+}
+
+.ops-query-bar .ant-select-selector,
+.ops-query-bar .ant-input-affix-wrapper {
+  background-color: rgba(255, 255, 255, 0.025) !important;
+  border-color: var(--border-subtle) !important;
+  box-shadow: none !important;
+}
+
+.ops-query-bar .ant-select-selector:hover,
+.ops-query-bar .ant-input-affix-wrapper:hover {
+  border-color: var(--border-default) !important;
+}
+
+.ops-query-bar .ant-select-focused .ant-select-selector,
+.ops-query-bar .ant-input-affix-wrapper-focused {
+  border-color: rgba(200, 247, 81, 0.55) !important;
+  box-shadow: 0 0 0 2px rgba(200, 247, 81, 0.12) !important;
+}
+
+/* Segmented sub-tabs (Linear / Vercel style: quiet neutral pill bar, zero competing neon) */
+.ops-segmented-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-code);
+}
+
+.ops-segmented-tab {
+  flex: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 6px 12px;
+  min-block-size: 30px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.ops-segmented-tab:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ops-segmented-tab.is-active {
+  color: var(--text-primary);
+  background: var(--bg-surface-3);
+  border-color: var(--border-default);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .ops-chip {
-  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  min-block-size: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-muted);
 }
 
-.ops-chip.active {
-  color: #dcff8c;
-  background: linear-gradient(180deg, rgba(200, 247, 81, 0.17), rgba(200, 247, 81, 0.06));
-  border-color: rgba(200, 247, 81, 0.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 18px -6px rgba(200, 247, 81, 0.5);
-}
-
-.ops-chaos-card {
-  background-color: #0e1115;
-  background-image:
-    radial-gradient(420px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.07), transparent 68%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0, rgba(255, 255, 255, 0.008) 120px, rgba(255, 255, 255, 0) 260px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.09) 26%, rgba(255, 255, 255, 0) 60%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 255, 255, 0.085);
-  border-radius: 16px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 1px 2px rgba(0, 0, 0, 0.5),
-    0 28px 56px -36px rgba(0, 0, 0, 0.95);
-  transition: border-color 240ms var(--ease-out), box-shadow 300ms var(--ease-out), transform 300ms var(--ease-out);
-}
-
-.ops-chaos-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 32px 64px -30px rgba(0, 0, 0, 0.95),
-    0 0 0 1px rgba(255, 255, 255, 0.03);
-}
-
-.ops-chaos-card.hot {
-  background-image:
-    radial-gradient(460px circle at var(--mx, -999px) var(--my, -999px), rgba(255, 91, 51, 0.1), transparent 68%),
-    linear-gradient(180deg, rgba(255, 91, 51, 0.09) 0, rgba(255, 255, 255, 0) 140px),
-    linear-gradient(90deg, rgba(255, 190, 160, 0.55) 0%, rgba(255, 120, 80, 0.12) 28%, rgba(255, 255, 255, 0) 60%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 91, 51, 0.42);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 140, 100, 0.2),
-    0 24px 54px -30px rgba(0, 0, 0, 0.9),
-    0 0 46px -22px rgba(255, 91, 51, 0.4);
-}
-
-.ops-chaos-card.hot:hover {
-  border-color: rgba(255, 91, 51, 0.62);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 140, 100, 0.24),
-    0 32px 64px -28px rgba(0, 0, 0, 0.95),
-    0 0 56px -20px rgba(255, 91, 51, 0.5);
-}
-
-.ops-guard-banner {
-  background-color: #0d1014;
-  background-image:
-    radial-gradient(560px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.055), transparent 68%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 90px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.08) 24%, rgba(255, 255, 255, 0) 58%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 255, 255, 0.085);
-  border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 24px 50px -38px rgba(0, 0, 0, 0.95);
-}
-
-.ops-guard-card {
-  background-color: #0e1115;
-  background-image:
-    radial-gradient(420px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.06), transparent 68%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 110px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.08) 26%, rgba(255, 255, 255, 0) 60%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 255, 255, 0.085);
-  border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 24px 50px -38px rgba(0, 0, 0, 0.95);
-  transition: border-color 240ms var(--ease-out), box-shadow 300ms var(--ease-out), transform 300ms var(--ease-out);
-}
-
-.ops-guard-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 26px 54px -30px rgba(0, 0, 0, 0.95);
-}
-
-.ops-guard-card.hot {
-  border-color: rgba(255, 91, 51, 0.42);
-}
-
-.ops-hitl-card {
-  background-color: #121214;
-  background-image:
-    radial-gradient(460px circle at var(--mx, -999px) var(--my, -999px), rgba(255, 178, 36, 0.1), transparent 68%),
-    linear-gradient(180deg, rgba(255, 178, 36, 0.085) 0, rgba(255, 178, 36, 0) 160px),
-    linear-gradient(90deg, rgba(255, 218, 140, 0.62) 0%, rgba(255, 178, 36, 0.14) 28%, rgba(255, 255, 255, 0) 60%);
-  background-size: auto, auto, 100% 1px;
-  background-repeat: no-repeat;
-  border-color: rgba(255, 178, 36, 0.48);
-  border-radius: 16px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 214, 130, 0.22),
-    0 26px 60px -30px rgba(0, 0, 0, 0.85),
-    0 0 55px -22px rgba(255, 178, 36, 0.5);
-}
-
-.ops-evidence-card {
-  background-color: #101318;
-  background-image:
-    radial-gradient(360px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.055), transparent 70%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 100px);
-  border-color: rgba(255, 255, 255, 0.075);
-  border-radius: 14px;
-  transition: border-color 220ms var(--ease-out), box-shadow 260ms var(--ease-out);
-}
-
-.ops-evidence-card:hover {
-  border-color: rgba(200, 247, 81, 0.24);
-  box-shadow: 0 18px 44px -28px rgba(0, 0, 0, 0.9);
-}
-
-.ops-topo-frame {
-  background-color: #08090b;
-  background-image:
-    radial-gradient(520px circle at var(--mx, -999px) var(--my, -999px), rgba(200, 247, 81, 0.06), transparent 70%),
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-  background-size: auto, 32px 32px, 32px 32px;
-  border-color: rgba(255, 255, 255, 0.07);
-  border-radius: 16px;
-}
-
-/* ---- 6. 按钮质感：金属渐变 + 周期扫光 ---- */
-.ops-btn-volt {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  border-color: rgba(255, 255, 255, 0.22);
-  background: linear-gradient(180deg, #ddff80 0%, #c9f552 48%, #b7e237 100%);
-  letter-spacing: 0.01em;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.62),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.2),
-    0 1px 2px rgba(0, 0, 0, 0.5),
-    0 8px 22px -10px rgba(200, 247, 81, 0.55);
-  transition: box-shadow 220ms var(--ease-out), filter 200ms var(--ease-out), transform 160ms var(--ease-out);
-}
-
-.ops-btn-volt::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(108deg, transparent 32%, rgba(255, 255, 255, 0.62) 48%, transparent 64%);
-  transform: translateX(-130%);
-}
-
-.ops-btn-volt:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ddff80 0%, #c9f552 48%, #b7e237 100%);
-  filter: brightness(1.06);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.2),
-    0 10px 28px -8px rgba(200, 247, 81, 0.7),
-    0 0 0 1px rgba(200, 247, 81, 0.3);
-}
-
-.ops-btn-ghost {
-  background: rgba(255, 255, 255, 0.028);
-  border-color: rgba(255, 255, 255, 0.085);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  transition:
-    background 200ms var(--ease-out),
-    border-color 200ms var(--ease-out),
-    color 200ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
-}
-
-.ops-btn-ghost:hover:not(:disabled):not(.ops-btn-ghost-danger) {
-  background: rgba(255, 255, 255, 0.065);
-  border-color: rgba(255, 255, 255, 0.19);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 20px -12px rgba(0, 0, 0, 0.8);
-}
-
-.ops-btn-volt-link {
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  transition: color 180ms var(--ease-out), text-shadow 200ms var(--ease-out);
-}
-
-.ops-btn-volt-link:hover:not(:disabled) {
-  text-shadow: 0 0 16px rgba(200, 247, 81, 0.45);
-}
-
-/* ---- 7. 工单队列：渐变选中轨 ---- */
-.ops-ticket-row {
-  padding: 13px 14px 13px 17px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
-  transition: background-color 180ms var(--ease-out);
-}
-
-.ops-ticket-row::before {
-  inline-size: 3px;
-  background: linear-gradient(180deg, #e6ffa6 0%, var(--accent-volt) 50%, rgba(200, 247, 81, 0.25) 100%);
-  box-shadow: 0 0 12px rgba(200, 247, 81, 0.55);
-}
-
-.ops-ticket-row:hover {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.012) 60%, transparent 100%);
-}
-
-.ops-ticket-row.selected {
-  background:
-    linear-gradient(90deg, rgba(200, 247, 81, 0.15) 0%, rgba(200, 247, 81, 0.04) 48%, rgba(200, 247, 81, 0) 90%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), inset 0 0 26px -12px rgba(200, 247, 81, 0.35);
-}
-
-/* ---- 8. 排障舞台：进度轨道与步骤轨道精修 ---- */
-.ops-stage-track {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0.004)), #0e1014;
-  border-bottom-color: rgba(255, 255, 255, 0.055);
-}
-
-.ops-stage-step:not(:last-child)::after {
-  background: rgba(255, 255, 255, 0.085);
-}
-
-.ops-stage-step.done:not(:last-child)::after {
-  background: linear-gradient(90deg, var(--accent-volt) 0%, rgba(200, 247, 81, 0.35) 70%, rgba(200, 247, 81, 0.12) 100%);
-  box-shadow: 0 0 10px rgba(200, 247, 81, 0.35);
-}
-
-.ops-stage-dot {
-  border-color: rgba(255, 255, 255, 0.28);
-  background: #101317;
-}
-
-.ops-stage-dot.done {
-  border-color: transparent;
-  background: radial-gradient(circle at 34% 28%, #eeffbe 0%, #c8f751 55%, #9fd22b 100%);
-  box-shadow: 0 0 10px rgba(200, 247, 81, 0.55);
-}
-
-.ops-stage-dot.current {
-  border: 1.5px solid #d5fb70;
-  background: #0f1310;
-  box-shadow: 0 0 0 4px rgba(200, 247, 81, 0.13), 0 0 18px rgba(200, 247, 81, 0.5);
-}
-
-.ops-stage-step.done .ops-stage-label {
-  color: #c3c6be;
-}
-
-.ops-stage-step.current .ops-stage-label {
-  color: #d8fc7a;
-  text-shadow: 0 0 14px rgba(200, 247, 81, 0.4);
-}
-
-.ops-stream-progress {
+.ops-chip:hover {
   background: rgba(255, 255, 255, 0.05);
 }
 
-.ops-stream-progress-fill {
-  background: linear-gradient(90deg, rgba(200, 247, 81, 0.4) 0%, #d9ff7e 62%, #f0ffc4 100%);
-  box-shadow: 0 0 12px rgba(200, 247, 81, 0.55);
+.ops-chip.active {
+  color: var(--text-primary);
+  background: var(--bg-surface-3);
+  border-color: var(--border-default);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
-.ops-log-row {
-  border-radius: 12px;
-  transition: background 200ms var(--ease-out);
+.ops-chaos-card,
+.ops-guard-card {
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
 }
 
-.ops-log-row:hover {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.028), rgba(255, 255, 255, 0.01) 55%, transparent);
+.ops-chaos-card:hover,
+.ops-guard-card:hover {
+  transform: none;
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-panel);
 }
 
-.ops-log-time {
-  transition: color 180ms var(--ease-out);
+.ops-chaos-card.hot,
+.ops-guard-card.hot {
+  background-image: linear-gradient(180deg, rgba(242, 88, 62, 0.06), transparent 120px);
+  border-color: rgba(242, 88, 62, 0.32);
+  box-shadow: var(--shadow-panel);
 }
 
-.ops-log-row:hover .ops-log-time {
-  color: #a9aea5;
+.ops-chaos-card.hot:hover,
+.ops-guard-card.hot:hover {
+  border-color: rgba(242, 88, 62, 0.48);
+  box-shadow: var(--shadow-panel);
 }
 
-.ops-tabs-strip {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0));
+.ops-chaos-card.hot::before {
+  background: linear-gradient(90deg, transparent, rgba(242, 88, 62, 0.8), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  block-size: 1px;
 }
 
-/* ---- 9. 故障实验台：刻字序号 + 渐变读数 ---- */
+.ops-chaos-card.hot::after {
+  content: none;
+}
+
 .ops-outline-num {
-  font-size: 44px;
-  letter-spacing: -0.05em;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.02) 92%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.14);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  -webkit-text-stroke: 0;
+  -webkit-text-fill-color: currentColor;
+  align-self: flex-start;
+  margin-top: 3px;
+}
+
+.ops-chaos-card:hover .ops-outline-num {
+  opacity: 1;
 }
 
 .ops-chaos-card.hot .ops-outline-num {
-  background: linear-gradient(180deg, rgba(255, 138, 96, 0.34) 0%, rgba(255, 91, 51, 0.04) 95%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-stroke-color: rgba(255, 128, 88, 0.32);
+  background: var(--accent-flame-wash);
+  border-color: rgba(242, 88, 62, 0.3);
+  color: var(--accent-flame);
+  -webkit-text-fill-color: currentColor;
 }
 
 .ops-chaos-readout {
-  font-size: 42px;
+  font-family: var(--font-sans);
+  font-size: 32px;
   font-weight: 600;
-  letter-spacing: -0.04em;
-  background-image: linear-gradient(180deg, #ffffff 0%, #e2e4dc 48%, #a7aba2 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.4));
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  filter: none;
 }
 
 .ops-chaos-card.hot .ops-chaos-readout {
-  background-image: linear-gradient(180deg, #ffe0c8 0%, #ff8d62 52%, #ff5b33 100%);
-  filter: drop-shadow(0 6px 22px rgba(255, 91, 51, 0.35));
+  color: var(--accent-flame);
+  background: none;
+  filter: none;
 }
 
 .ops-gauge-track {
   block-size: 4px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.06);
 }
 
-/* ---- 10. 浮层：Toast 与场景菜单毛玻璃 ---- */
+.ops-gauge-fill.is-hot,
+.ops-lane-fill.is-flow {
+  background-image: none;
+  animation: none !important;
+}
+
+.ops-ring-ticks {
+  animation: none !important;
+  opacity: 0.45;
+}
+
+.ops-ring-progress.is-closed,
+.ops-ring-progress.is-open {
+  filter: none;
+}
+
+/* HITL 授权卡：去警示斜纹，用琥珀发丝线 + 顶部柔光表达“等待你确认” */
+.ops-hitl-card {
+  background-color: var(--bg-surface-2);
+  background-image: linear-gradient(180deg, rgba(245, 165, 36, 0.07), transparent 140px);
+  border: 1px solid rgba(245, 165, 36, 0.34);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 1px 0 rgba(255, 214, 140, 0.08) inset, 0 16px 40px -24px rgba(0, 0, 0, 0.9);
+}
+
+.ops-hitl-stripe {
+  display: none;
+}
+
+.ops-hitl-inner {
+  padding: 18px 20px;
+}
+
+.ops-evidence-card,
+.ops-diagnosis-sheet {
+  background-color: var(--bg-surface-2);
+  background-image: none;
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.ops-evidence-card:hover {
+  border-color: var(--border-default);
+  box-shadow: none;
+}
+
+.ops-evidence-card.highlighted {
+  border-color: rgba(200, 247, 81, 0.45);
+}
+
+.ops-topo-frame {
+  background-color: var(--bg-code);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.ops-topo-packet {
+  filter: none;
+}
+
+.ops-table-wrap {
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-panel);
+}
+
+.ops-antd-table .ant-table-thead > tr > th {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+}
+
+.ops-disclosure {
+  background: rgba(255, 255, 255, 0.015);
+  border-color: var(--border-subtle);
+}
+
+.ops-disclosure > summary {
+  font-size: 12.5px;
+}
+
+.ops-disclosure > summary::before {
+  color: var(--text-faint);
+}
+
+.ops-disclosure[open] > summary::before,
+.ops-disclosure > summary:hover::before {
+  color: var(--text-secondary);
+}
+
+/* ---- 7. 按钮：扁平实色主按钮，无渐变、无扫光 ---- */
+.ops-btn-volt {
+  position: relative;
+  min-block-size: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--accent-volt);
+  color: var(--accent-volt-ink);
+  font-weight: 600;
+  letter-spacing: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgba(0, 0, 0, 0.4);
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.ops-btn-volt::after {
+  content: none;
+  animation: none;
+}
+
+.ops-btn-volt:hover:not(:disabled) {
+  background: #D4FA6E;
+  filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.ops-btn-ghost {
+  min-block-size: 34px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  border-color: var(--border-default);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.ops-btn-ghost:hover:not(:disabled):not(.ops-btn-ghost-danger) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.ops-btn-flame {
+  min-block-size: 34px;
+  border-radius: 8px;
+  border-color: rgba(242, 88, 62, 0.36);
+  color: #FF7A62;
+}
+
+.ops-btn-flame:hover:not(:disabled) {
+  background: var(--accent-flame-wash);
+  border-color: rgba(242, 88, 62, 0.55);
+}
+
+.ops-btn-text {
+  min-block-size: 34px;
+  border-radius: 8px;
+}
+
+.ops-btn-volt-link {
+  min-block-size: 34px;
+  border-radius: 8px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.ops-btn-volt-link:hover:not(:disabled) {
+  text-shadow: none;
+}
+
+/* ---- 8. 工单队列：灰阶选中 + 细品牌轨 ---- */
+.ops-ticket-row {
+  padding: 12px 14px 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ops-ticket-row::before {
+  inline-size: 2px;
+  top: 10px;
+  bottom: 10px;
+  border-radius: 2px;
+  background: var(--accent-volt);
+  box-shadow: none;
+}
+
+.ops-ticket-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ops-ticket-row.selected {
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: none;
+}
+
+.ops-ticket-row.fresh::after {
+  background: linear-gradient(100deg, transparent 18%, rgba(200, 247, 81, 0.08) 46%, transparent 72%);
+}
+
+/* ---- 9. 排障舞台：步骤轨道、进度、时间线 ---- */
+.ops-stage-track {
+  background: transparent;
+  border-bottom-color: var(--border-subtle);
+}
+
+.ops-stage-step:not(:last-child)::after {
+  background: var(--border-default);
+}
+
+.ops-stage-step.done:not(:last-child)::after {
+  background: rgba(200, 247, 81, 0.55);
+  box-shadow: none;
+}
+
+.ops-stage-dot {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.ops-stage-dot.done {
+  border-color: var(--accent-volt);
+  background: var(--accent-volt);
+  box-shadow: none;
+}
+
+.ops-stage-dot.current {
+  border: 2px solid var(--accent-volt);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 4px rgba(200, 247, 81, 0.12);
+}
+
+.ops-stage-step.done .ops-stage-label {
+  color: var(--text-secondary);
+}
+
+.ops-stage-step.current .ops-stage-label {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-shadow: none;
+}
+
+.ops-stream-progress {
+  background: var(--border-subtle);
+}
+
+.ops-stream-progress-fill {
+  background: var(--accent-volt);
+  box-shadow: none;
+}
+
+.ops-stream-progress-fill::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+}
+
+.ops-log-row {
+  border-radius: 8px;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.ops-log-row:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ops-log-row:hover .ops-log-node,
+.ops-log-row:hover .ops-log-node-shape {
+  transform: none;
+}
+
+.ops-log-row:hover .ops-log-time {
+  color: var(--text-muted);
+}
+
+.ops-tabs-strip {
+  background: none;
+}
+
+/* ---- 10. 浮层：Toast、场景菜单、对话框 ---- */
 .ops-toast {
-  background: rgba(14, 16, 19, 0.84);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border-color: rgba(200, 247, 81, 0.22);
-  border-radius: 12px;
-  box-shadow:
-    0 24px 60px -24px rgba(0, 0, 0, 0.9),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 36px -18px rgba(200, 247, 81, 0.4);
+  background: rgba(22, 22, 26, 0.92);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-color: var(--border-default);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
 }
 
 .ops-scenario-menu {
-  background: rgba(12, 14, 17, 0.9);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
-  border-color: rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
-  padding: 8px;
-  box-shadow: 0 34px 80px -28px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: rgba(22, 22, 26, 0.96);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-color: var(--border-default);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: var(--shadow-pop);
 }
 
 .ops-scenario-option {
-  border-radius: 11px;
-  transition: background 200ms var(--ease-out), border-color 200ms var(--ease-out);
+  border-radius: 8px;
+  transition: background-color 120ms var(--ease-out);
 }
 
-.ops-scenario-option:hover {
-  background: linear-gradient(90deg, rgba(200, 247, 81, 0.1), rgba(200, 247, 81, 0.015));
-  border-color: rgba(200, 247, 81, 0.18);
+.ops-scenario-option:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: transparent;
 }
 
-/* ---- 11. 选区与滚动条 ---- */
-::selection {
-  background: rgba(200, 247, 81, 0.28);
-  color: #ffffff;
+.ops-scenario-num {
+  color: var(--text-faint);
 }
 
+dialog.ops-dialog {
+  border-color: var(--border-default);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-pop);
+}
+
+dialog.ops-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(6px);
+}
+
+.ops-dialog-header,
+.ops-dialog-footer {
+  background: var(--bg-surface);
+}
+
+/* ---- 11. 滚动可视提示（隐藏滚动条时的边缘渐隐） ---- */
 @property --ops-fade-start {
   syntax: "<length>";
   inherits: false;
@@ -3726,7 +3911,6 @@ body::after {
   scrollbar-width: none;
 }
 
-/* Scrollability affordance hints when visual scrollbars are hidden */
 @supports (animation-timeline: scroll()) {
   .ops-ticket-list,
   .ops-palette-list,
@@ -3742,7 +3926,6 @@ body::after {
     animation-range: 0 var(--ops-fade-size), calc(100% - var(--ops-fade-size)) 100%;
   }
 
-  /* Timeline body keeps sticky HITL card crisp at top; fades only bottom edge when more content sits below */
   .ops-stream-body {
     --ops-fade-size: 20px;
     mask:
@@ -3769,57 +3952,24 @@ body::after {
 @supports not (animation-timeline: scroll()) {
   .ops-ticket-list {
     background:
-      linear-gradient(transparent, #0D1014 72%) bottom / 100% 2rem no-repeat local,
-      radial-gradient(farthest-side at 50% 100%, rgba(255, 255, 255, 0.14), transparent) bottom / 100% 0.65rem no-repeat,
-      #0D1014;
-  }
-}
-
-/* ---- 12. v3 动效：标题流光 + 主按钮周期扫光 ---- */
-.ops-page-title {
-  animation: ops-title-sheen 13s ease-in-out infinite alternate;
-}
-
-@keyframes ops-title-sheen {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 100% 50%;
-  }
-}
-
-.ops-btn-volt::after {
-  animation: ops-btn-sheen 5.6s var(--ease-out) infinite;
-}
-
-@keyframes ops-btn-sheen {
-  0%,
-  58% {
-    transform: translateX(-130%);
-  }
-  84%,
-  100% {
-    transform: translateX(130%);
+      linear-gradient(transparent, var(--bg-surface) 72%) bottom / 100% 2rem no-repeat local,
+      radial-gradient(farthest-side at 50% 100%, rgba(255, 255, 255, 0.12), transparent) bottom / 100% 0.65rem no-repeat,
+      var(--bg-surface);
   }
 }
 
 @media (max-width: 640px) {
   .ops-page-header {
-    padding: 16px 0 12px;
+    padding: 14px 0 10px;
   }
   .ops-page-title {
-    margin-top: 6px;
-    font-size: 25px;
+    font-size: 20px;
   }
   .ops-page-lead {
     font-size: 12.5px;
   }
   .ops-chaos-readout {
-    font-size: 34px;
-  }
-  .ops-outline-num {
-    font-size: 36px;
+    font-size: 28px;
   }
 }
 
@@ -3884,23 +4034,23 @@ body::after {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
-  padding: 0 8px 0 11px;
-  border-radius: var(--radius-control);
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-2);
+  background: rgba(255, 255, 255, 0.03);
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   transition:
-    border-color 0.18s var(--ease-out),
-    color 0.18s var(--ease-out),
-    background-color 0.18s var(--ease-out);
+    border-color 0.15s var(--ease-out),
+    color 0.15s var(--ease-out),
+    background-color 0.15s var(--ease-out);
 }
 
 .ops-palette-trigger:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-surface-hover);
+  border-color: var(--border-default);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--text-primary);
 }
 
@@ -3911,6 +4061,13 @@ body::after {
 
 .ops-palette-trigger-kbd {
   margin-left: 2px;
+  height: 18px;
+  min-width: 18px;
+  font-size: 10px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border-subtle);
+  box-shadow: none;
 }
 
 @media (max-width: 1180px) {
@@ -3927,25 +4084,23 @@ body::after {
   justify-content: center;
   align-items: flex-start;
   padding: 12vh 16px 24px;
-  background: rgba(3, 4, 6, 0.62);
+  background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  animation: ops-palette-backdrop-in 0.16s var(--ease-out) both;
+  animation: ops-palette-backdrop-in 0.14s var(--ease-out) both;
 }
 
 .ops-palette {
-  width: min(640px, calc(100vw - 32px));
+  width: min(620px, calc(100vw - 32px));
   max-height: 72vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: 12px;
   border: 1px solid var(--border-default);
-  background: linear-gradient(180deg, #12151a 0%, #0c0e11 100%);
-  box-shadow:
-    0 32px 90px rgba(0, 0, 0, 0.62),
-    0 0 0 1px rgba(200, 247, 81, 0.06);
-  animation: ops-palette-in 0.18s var(--ease-out) both;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-pop);
+  animation: ops-palette-in 0.16s var(--ease-out) both;
 }
 
 .ops-palette-search {
@@ -3954,7 +4109,7 @@ body::after {
   gap: 10px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.015);
+  background: transparent;
 }
 
 .ops-palette-search input {
@@ -3965,7 +4120,7 @@ body::after {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.4;
 }
 
@@ -3977,19 +4132,20 @@ body::after {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 8px 8px;
+  padding: 6px;
 }
 
 .ops-palette-group + .ops-palette-group {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .ops-palette-group-title {
-  padding: 8px 10px 4px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  padding: 6px 10px 4px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
   color: var(--text-faint);
 }
 
@@ -3999,21 +4155,20 @@ body::after {
   align-items: center;
   gap: 10px;
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 0.12s var(--ease-out),
-    border-color 0.12s var(--ease-out),
-    color 0.12s var(--ease-out);
+    background-color 0.1s var(--ease-out),
+    color 0.1s var(--ease-out);
 }
 
 .ops-palette-item.active {
-  background: var(--accent-volt-wash);
-  border-color: rgba(200, 247, 81, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: transparent;
   color: var(--text-primary);
 }
 
@@ -4029,18 +4184,20 @@ body::after {
   flex-shrink: 0;
   width: 26px;
   height: 26px;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-3);
+  background: var(--bg-surface-2);
   color: var(--text-muted);
   transition:
-    color 0.12s var(--ease-out),
-    border-color 0.12s var(--ease-out);
+    color 0.1s var(--ease-out),
+    border-color 0.1s var(--ease-out),
+    background-color 0.1s var(--ease-out);
 }
 
 .ops-palette-item.active .ops-palette-icon {
   color: var(--accent-volt);
-  border-color: rgba(200, 247, 81, 0.28);
+  background: rgba(200, 247, 81, 0.08);
+  border-color: rgba(200, 247, 81, 0.22);
 }
 
 .ops-palette-title {
@@ -4082,7 +4239,7 @@ body::after {
   gap: 6px 18px;
   padding: 9px 14px;
   border-top: 1px solid var(--border-subtle);
-  background: rgba(7, 8, 10, 0.62);
+  background: var(--bg-code);
   font-size: 11px;
   color: var(--text-faint);
 }
@@ -4202,7 +4359,7 @@ body::after {
 .ops-guide-tabs-bar {
   padding: 0 20px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
+  background: var(--bg-surface);
 }
 
 .ops-guide-tablist {
@@ -4236,21 +4393,21 @@ body::after {
 }
 
 .ops-guide-tab[aria-selected="true"] {
-  color: var(--accent-volt);
+  color: var(--text-primary);
 }
 
 .ops-guide-tab[aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset: auto 8px 0 8px;
-  border-block-end: 2.5px solid var(--accent-volt);
+  border-block-end: 2px solid var(--accent-volt);
 }
 
 .ops-guide-hero {
   padding: 12px 14px;
   border-radius: var(--radius-control);
-  border: 1px solid rgba(200, 247, 81, 0.28);
-  background: var(--accent-volt-wash);
+  border: 1px solid rgba(200, 247, 81, 0.2);
+  background: linear-gradient(180deg, rgba(200, 247, 81, 0.06), rgba(200, 247, 81, 0.02));
 }
 
 .ops-guide-card {

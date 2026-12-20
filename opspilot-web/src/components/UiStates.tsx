@@ -10,7 +10,7 @@ interface DashboardEmptyStateProps {
 }
 
 /**
- * Tactical Obsidian 极简空状态（1px 虚线圆 + 单色雷达图标 + 13px 灰字）
+ * Graphite v4 极简空状态（1px 虚线圆 + 单色雷达图标 + 13px 灰字）
  */
 export function DashboardEmptyState({
   title,

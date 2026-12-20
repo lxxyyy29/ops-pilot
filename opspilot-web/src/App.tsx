@@ -2100,8 +2100,8 @@ export default function App() {
             </svg>
           </div>
           <div className="min-w-0">
-            <div className="ops-brand-name">OPSPILOT</div>
-            <div className="ops-brand-sub">AIOPS CONTROL DECK</div>
+            <div className="ops-brand-name">OpsPilot</div>
+            <div className="ops-brand-sub">AIOps Control Deck</div>
           </div>
         </div>
 
@@ -2207,7 +2207,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">接项目、发信号、飞书钉钉审批、MCP</span>
+            <span className="ops-nav-desc">接项目、信号、审批与 MCP</span>
             <Link2 size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">接入通知</span>
             {projectStatus && projectStatus.overallStatus !== 'HEALTHY' && (

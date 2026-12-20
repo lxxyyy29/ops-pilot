@@ -315,7 +315,7 @@ export function ResilienceView({
               x="32"
               y="35"
               textAnchor="middle"
-              fill={cb.state === 'OPEN' ? '#FF5B33' : cb.state === 'HALF_OPEN' ? '#FFB224' : '#F4F2EC'}
+              fill={cb.state === 'OPEN' ? '#F2583E' : cb.state === 'HALF_OPEN' ? '#F5A524' : '#EDEDEF'}
               fontFamily="var(--font-mono)"
               fontSize="9.5"
               fontWeight="600"
@@ -356,7 +356,7 @@ export function ResilienceView({
         </div>
 
         {cb.lastTripReason && (
-          <div className="rounded-[10px] bg-[rgba(255,91,51,0.10)] border border-[rgba(255,91,51,0.32)] px-3.5 py-2 text-xs text-flame">
+          <div className="rounded-[8px] bg-[rgba(242,88,62,0.10)] border border-[rgba(242,88,62,0.28)] px-3.5 py-2 text-xs text-flame">
             最近跳闸原因：{cb.lastTripReason}（此时去「智能排障台」发起排障，会自动走本地规则兜底）
           </div>
         )}
@@ -505,7 +505,7 @@ export function ResilienceView({
           </div>
 
           {lastScanSummary && (
-            <div className="rounded-[10px] bg-[rgba(89,227,161,0.10)] border border-[rgba(89,227,161,0.28)] px-3.5 py-2 text-xs text-mint">
+            <div className="rounded-[8px] bg-[rgba(63,207,142,0.10)] border border-[rgba(63,207,142,0.24)] px-3.5 py-2 text-xs text-mint">
               {lastScanSummary}
             </div>
           )}

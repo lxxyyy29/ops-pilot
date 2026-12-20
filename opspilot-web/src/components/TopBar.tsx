@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Compass, LogIn, LogOut, RefreshCw, Search, Settings, UserCheck } from 'lucide-react';
+import { BookOpen, Compass, LogIn, LogOut, RefreshCw, Search, Settings, Sparkles, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getApiBaseUrl, type AuthUser } from '../api/opspilotApi';
 
@@ -65,7 +65,7 @@ export function TopBar({
     <header className="ops-topbar">
       {/* Desktop breadcrumb */}
       <nav className="ops-breadcrumb" aria-label="当前位置">
-        <span className="text-ink-3 uppercase">OPSPILOT</span>
+        <span className="text-ink-3">OpsPilot</span>
         <span className="text-ink-4" aria-hidden="true">/</span>
         <span className="text-ink-1 font-medium truncate">{VIEW_BREADCRUMBS[activeView]}</span>
       </nav>
@@ -79,8 +79,8 @@ export function TopBar({
             <path d="M8 2V4.5M14 8H11.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
           </svg>
         </span>
-        <span className="ops-display text-[15px] font-semibold tracking-[0.05em] text-ink-1">
-          OPSPILOT
+        <span className="ops-display text-[15px] font-semibold tracking-[-0.01em] text-ink-1">
+          OpsPilot
         </span>
       </div>
 
@@ -119,7 +119,9 @@ export function TopBar({
             title={backendOnline ? `${backendLabel} 已连通` : `未连通 ${backendLabel}，点右侧设置切换端口或先启动后端`}
           >
             <span
-              className={`ops-lamp-live ${backendOnline || mode === 'live' ? '' : 'offline'}`}
+              className={`ops-lamp-live ${
+                mode === 'live' ? (backendOnline ? '' : 'offline') : backendOnline ? 'is-standby' : 'is-dim'
+              }`}
               aria-hidden="true"
             />
             <span>直连后端</span>
@@ -129,7 +131,7 @@ export function TopBar({
         {/* Auth status pill */}
         {authUser ? (
           <div
-            className="hidden sm:flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[12px] text-ink-2"
+            className="hidden sm:flex items-center gap-1.5 min-h-[30px] rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-[12.5px] text-ink-2"
             title={`已认证身份：${authUser.username}（${authUser.role}）`}
           >
             <UserCheck size={12} className="text-volt shrink-0" aria-hidden="true" />
@@ -153,7 +155,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenLogin}
-              className="hidden sm:flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[12px] text-ink-2 hover:text-ink-1 hover:border-white/20 transition-colors"
+              className="hidden sm:flex items-center gap-1.5 min-h-[30px] rounded-lg px-2.5 text-[12.5px] text-ink-2 hover:text-ink-1 hover:bg-white/[0.06] transition-colors"
               title="登录直连后端"
             >
               <LogIn size={12} aria-hidden="true" />
@@ -173,7 +175,7 @@ export function TopBar({
               : '界面动效已关闭（点击开启）'
           }
         >
-          <Activity size={12} aria-hidden="true" />
+          <Sparkles size={13} aria-hidden="true" />
           <span className="ops-motion-toggle-label">动效</span>
           <span className="ops-motion-dot" aria-hidden="true" />
         </button>
@@ -196,7 +198,7 @@ export function TopBar({
         {onOpenGuide && (
           <button
             type="button"
-            className="ops-btn-ghost !min-h-[30px] !px-2.5 !text-xs !border-volt/35 !text-ink-1 hover:!border-volt/65"
+            className="ops-btn-ghost !min-h-[30px] !px-2.5 !text-xs !text-ink-1"
             onClick={onOpenGuide}
             aria-label="打开使用说明"
             title="产品功效说明、新手 3 步指南与常见问题"

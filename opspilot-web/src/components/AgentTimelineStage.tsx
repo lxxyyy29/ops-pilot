@@ -641,10 +641,15 @@ export function AgentTimelineStage({
         />
       </div>
 
-      {/* 流顶部 2px 进度条 */}
-      <div className="ops-stream-progress" aria-hidden="true">
-        <div className="ops-stream-progress-fill" style={{ inlineSize: `${progressPct}%` }} />
-      </div>
+      {/* 流顶部 2px 实时进度条（仅运行中显示，避免与页签指示线重叠） */}
+      {(ticket.status === 'PENDING' ||
+        ticket.status === 'INVESTIGATING' ||
+        ticket.status === 'EXECUTING' ||
+        ticket.status === 'VERIFYING') && (
+        <div className="ops-stream-progress" aria-hidden="true">
+          <div className="ops-stream-progress-fill" style={{ inlineSize: `${progressPct}%` }} />
+        </div>
+      )}
 
       {/* 内容流区域 */}
       <div className="ops-stream-body scroller">
@@ -662,9 +667,9 @@ export function AgentTimelineStage({
               <div className="ops-hitl-stripe" aria-hidden="true" />
               <div className="ops-hitl-inner">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="ops-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-amber inline-flex items-center gap-2">
+                  <span className="text-[12px] font-medium text-amber inline-flex items-center gap-2">
                     <span className="ops-hitl-beacon" aria-hidden="true" />
-                    HUMAN-IN-THE-LOOP · 等待授权
+                    人工授权确认 · 等待执行
                   </span>
                   <span className="ops-badge ops-badge-warn ops-mono text-[10.5px]">
                     <Lock size={11} aria-hidden="true" />
