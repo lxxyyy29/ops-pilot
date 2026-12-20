@@ -693,9 +693,9 @@ export function ProjectAccessView({
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        eyebrow="04 / ACCESS & TOPOLOGY"
-        title="我的项目监控与接入中心"
-        lead="零侵入接入本机/远端项目与任意语言信号：自动归约依赖拓扑根因，并给外部 AI 助手签发可撤销的只读证据凭证 (MCP · API Key)。"
+        eyebrow="04 / ACCESS & NOTIFY"
+        title="项目接入与通知中心"
+        lead="不用改业务代码即可接入项目监控、日志/变更信号、飞书钉钉群审批卡片，以及给 Cursor / Claude Code 供只读证据 (MCP · API Key)。"
         action={
           <button
             type="button"
@@ -716,7 +716,7 @@ export function ProjectAccessView({
           className={hubTab === 'topology' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
           onClick={() => setHubTab('topology')}
         >
-          项目监控与拓扑 (Topology)
+          项目监控与拓扑
         </button>
         <button
           type="button"
@@ -725,7 +725,7 @@ export function ProjectAccessView({
           className={hubTab === 'signals' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
           onClick={() => setHubTab('signals')}
         >
-          通用信号接入 (Universal Ingest)
+          日志 / 变更信号接入
         </button>
         <button
           type="button"
@@ -734,7 +734,7 @@ export function ProjectAccessView({
           className={hubTab === 'keys' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
           onClick={() => setHubTab('keys')}
         >
-          AI 凭证与审计 (API Key · MCP)
+          AI 凭证与审计 (MCP)
         </button>
         <button
           type="button"
@@ -743,7 +743,7 @@ export function ProjectAccessView({
           className={hubTab === 'notify' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
           onClick={() => setHubTab('notify')}
         >
-          通知渠道 (IM · 卡片审批)
+          IM 通知与群卡片审批
         </button>
       </div>
 

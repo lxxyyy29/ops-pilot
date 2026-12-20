@@ -2,6 +2,7 @@ import { Input, Select } from 'antd';
 import {
   ArrowRight,
   Bell,
+  BookOpen,
   ChevronDown,
   Download,
   Flame,
@@ -42,6 +43,7 @@ import { CommandPalette, type CommandPaletteItem } from './components/CommandPal
 import { LoginModal } from './components/LoginModal';
 import { OnboardingWizardModal, shouldAutoOpenOnboarding } from './components/OnboardingWizardModal';
 import { SettingsModal } from './components/SettingsModal';
+import { UserGuideModal } from './components/UserGuideModal';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
 import { PageHeader } from './components/PageHeader';
@@ -325,6 +327,7 @@ export default function App() {
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginHint, setLoginHint] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => shouldAutoOpenOnboarding());
   const [paletteOpen, setPaletteOpen] = useState(false);
 
@@ -1923,11 +1926,20 @@ export default function App() {
     {
       id: 'nav:projects',
       group: '页面导航',
-      title: '我的项目监控',
-      hint: '项目接入 · 拓扑根因',
-      keywords: 'projects 项目 监控 拓扑 接入',
+      title: '项目接入与通知',
+      hint: '项目拓扑 · 日志变更 · IM 审批 · MCP',
+      keywords: 'projects 项目 监控 拓扑 接入 飞书 钉钉 通知 mcp',
       icon: <Link2 size={14} aria-hidden="true" />,
       onSelect: () => setActiveView('projects'),
+    },
+    {
+      id: 'action:guide',
+      group: '常用操作',
+      title: '打开使用说明（功能功效与新手指南）',
+      hint: '4 步闭环 · 账号权限 · 常见问题',
+      keywords: 'guide help manual docs 使用说明 帮助 文档 教程',
+      icon: <BookOpen size={14} aria-hidden="true" />,
+      onSelect: () => setGuideOpen(true),
     },
     // 运行模式
     {
@@ -2112,7 +2124,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">AI 查根因 (RCA) + 人工确认 (HITL)</span>
+            <span className="ops-nav-desc">AI 取证找根因 · 你授权才修复</span>
             <Terminal size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">排障台</span>
             {pendingApprovalCount > 0 && (
@@ -2138,7 +2150,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">安全制造 DB / APP / Redis / MQ 故障</span>
+            <span className="ops-nav-desc">安全制造 4 类故障用于演练测试</span>
             <Flame size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">模拟室</span>
             {activeFaultCount > 0 && (
@@ -2166,7 +2178,7 @@ export default function App() {
                 <span className="ops-dot ops-dot-mint !w-1.5 !h-1.5 shrink-0 opacity-70" aria-hidden="true" />
               )}
             </div>
-            <span className="ops-nav-desc">熔断降级、防饥饿限流、布隆防穿透</span>
+            <span className="ops-nav-desc">防 AI 卡死 · 防消息堵死 · 防刷库</span>
             <Radar size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">安全防护</span>
             {governanceStatus.circuitBreaker.state !== 'CLOSED' && (
@@ -2183,7 +2195,7 @@ export default function App() {
             <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
               <span className="inline-flex items-center gap-2 min-w-0">
                 <Link2 size={16} className="ops-nav-icon" aria-hidden="true" />
-                <span className="ops-nav-title truncate">我的项目监控</span>
+                <span className="ops-nav-title truncate">项目接入与通知</span>
               </span>
               {projectStatus && (
                 <span
@@ -2195,9 +2207,9 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">本机 / 服务器接入与拓扑根因归约</span>
+            <span className="ops-nav-desc">接项目、发信号、飞书钉钉审批、MCP</span>
             <Link2 size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
-            <span className="ops-nav-short-label">项目监控</span>
+            <span className="ops-nav-short-label">接入通知</span>
             {projectStatus && projectStatus.overallStatus !== 'HEALTHY' && (
               <span className="ops-nav-dock-dot bg-amber" aria-hidden="true" />
             )}
@@ -2229,6 +2241,7 @@ export default function App() {
           setLoginModalOpen(true);
         }}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenGuide={() => setGuideOpen(true)}
         onOpenOnboarding={() => setOnboardingOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
         onLogout={handleLogout}
@@ -2452,11 +2465,21 @@ export default function App() {
         )}
       </main>
 
+      <UserGuideModal
+        open={guideOpen}
+        mode={mode}
+        onClose={() => setGuideOpen(false)}
+        onJumpToView={(view) => setActiveView(view)}
+        onOpenOnboarding={() => setOnboardingOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
       <OnboardingWizardModal
         open={onboardingOpen}
         mode={mode}
         authUser={authUser}
         onClose={() => setOnboardingOpen(false)}
+        onOpenGuide={() => setGuideOpen(true)}
         onJumpToView={(view) => setActiveView(view)}
         onSwitchMode={(nextMode) => handleChangeMode(nextMode)}
         onShowToast={showToast}

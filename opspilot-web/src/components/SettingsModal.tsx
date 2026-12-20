@@ -30,7 +30,7 @@ interface SettingsModalProps {
   onShowToast?: (msg: string) => void;
 }
 
-const QUICK_START_COMMAND = 'docker compose up -d --build';
+const QUICK_START_COMMAND = 'docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build';
 
 export function SettingsModal({
   open,
@@ -147,6 +147,7 @@ export function SettingsModal({
 
           <div className="flex flex-wrap gap-2">
             <Button size="small" onClick={() => setBaseUrl('')}>同源反代</Button>
+            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:18088')}>演示栈 :18088</Button>
             <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:8080')}>本地 :8080</Button>
           </div>
 
@@ -272,7 +273,7 @@ export function SettingsModal({
             </Button>
           </div>
           <p className="ops-settings-desc m-0">
-            在仓库根目录执行上面命令可一键启动后端与中间件（需安装 Docker Desktop）；随后点右上角「直连后端」并登录。
+            在仓库根目录执行上面演示栈命令可避开 80 端口冲突并预置演示数据（地址填 <code>http://127.0.0.1:18088</code>）；标准生产部署用 <code>docker compose up -d --build</code>。
           </p>
         </div>
 

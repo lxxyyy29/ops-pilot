@@ -64,6 +64,7 @@ interface OnboardingWizardModalProps {
   mode: 'live' | 'demo';
   authUser: AuthUser | null;
   onClose: () => void;
+  onOpenGuide?: () => void;
   onJumpToView: (view: 'command' | 'chaos' | 'resilience' | 'projects') => void;
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onShowToast: (msg: string) => void;
@@ -74,6 +75,7 @@ export function OnboardingWizardModal({
   mode,
   authUser,
   onClose,
+  onOpenGuide,
   onJumpToView,
   onSwitchMode,
   onShowToast,
@@ -140,9 +142,22 @@ export function OnboardingWizardModal({
       }
       footer={
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <Button size="small" onClick={finish}>
-            不再自动弹出
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="small" onClick={finish}>
+              不再自动弹出
+            </Button>
+            {onOpenGuide && (
+              <Button
+                size="small"
+                onClick={() => {
+                  onClose();
+                  onOpenGuide();
+                }}
+              >
+                查看完整使用说明
+              </Button>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             {step > 0 && (
               <Button size="small" onClick={() => setStep((s) => s - 1)}>
@@ -213,7 +228,7 @@ export function OnboardingWizardModal({
               message="发送前先准备一把 API Key（或使用演示档预置工单）"
               description={
                 <span>
-                  用管理员登录「项目监控与接入中心 → AI 凭证与审计」生成 <code>ONCALL_SRE</code> Key 后替换命令中的占位符；
+                  用管理员登录「项目接入与通知中心 → AI 凭证与审计 (MCP)」生成 <code>ONCALL_SRE</code> Key 后替换命令中的占位符；
                   只想先逛界面可以直接切到「演示模式」。
                 </span>
               }
@@ -240,7 +255,7 @@ export function OnboardingWizardModal({
                   onClose();
                 }}
               >
-                去「项目监控与接入中心」建 Key / 配通知渠道
+                去「项目接入与通知中心」建 Key / 配通知渠道
               </Button>
               {mode !== 'demo' && (
                 <Button size="small" onClick={() => onSwitchMode('demo')}>

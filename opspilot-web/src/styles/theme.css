@@ -1822,9 +1822,15 @@
     margin: auto;
   }
 
+  dialog.ops-dialog:modal {
+    overscroll-behavior: contain;
+  }
+
   dialog.ops-dialog::backdrop {
     background: rgba(4, 5, 7, 0.78);
     backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
 
   .ops-dialog-shell {
@@ -4083,4 +4089,120 @@ body::after {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+/* ==================== User Guide Dialog ==================== */
+.ops-guide-dialog {
+  inline-size: min(860px, calc(100% - 28px));
+}
+
+.ops-guide-tabs-bar {
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+}
+
+.ops-guide-tablist {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ops-guide-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.ops-guide-tab {
+  position: relative;
+  flex: none;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms var(--ease-out);
+  white-space: nowrap;
+}
+
+.ops-guide-tab:hover {
+  color: var(--text-primary);
+}
+
+.ops-guide-tab[aria-selected="true"] {
+  color: var(--accent-volt);
+}
+
+.ops-guide-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0 8px;
+  border-block-end: 2.5px solid var(--accent-volt);
+}
+
+.ops-guide-hero {
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid rgba(200, 247, 81, 0.28);
+  background: var(--accent-volt-wash);
+}
+
+.ops-guide-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+}
+
+.ops-guide-step-card {
+  padding: 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ops-guide-step-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-volt);
+}
+
+.ops-guide-cmd {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-code);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ops-guide-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ops-guide-table th,
+.ops-guide-table td {
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.ops-guide-table th {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.ops-guide-table td {
+  color: var(--text-secondary);
 }

@@ -1,6 +1,6 @@
-import { Activity, Compass, LogIn, LogOut, RefreshCw, Search, Settings, UserCheck } from 'lucide-react';
+import { Activity, BookOpen, Compass, LogIn, LogOut, RefreshCw, Search, Settings, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AuthUser } from '../api/opspilotApi';
+import { getApiBaseUrl, type AuthUser } from '../api/opspilotApi';
 
 interface TopBarProps {
   activeView: 'command' | 'chaos' | 'resilience' | 'projects';
@@ -12,6 +12,7 @@ interface TopBarProps {
   onOpenLogin?: () => void;
   onLogout?: () => void;
   onOpenSettings?: () => void;
+  onOpenGuide?: () => void;
   onOpenOnboarding?: () => void;
   onOpenPalette?: () => void;
   onToggleMotion: () => void;
@@ -23,7 +24,7 @@ const VIEW_BREADCRUMBS: Record<TopBarProps['activeView'], string> = {
   command: '智能排障台',
   chaos: '故障模拟实验室',
   resilience: '系统安全防护',
-  projects: '我的项目监控',
+  projects: '项目接入与通知',
 };
 
 function formatClock(date: Date): string {
@@ -41,6 +42,7 @@ export function TopBar({
   onOpenLogin,
   onLogout,
   onOpenSettings,
+  onOpenGuide,
   onOpenOnboarding,
   onOpenPalette,
   onToggleMotion,
@@ -48,6 +50,7 @@ export function TopBar({
   onRefresh,
 }: TopBarProps) {
   const [clockText, setClockText] = useState(() => formatClock(new Date()));
+  const backendLabel = getApiBaseUrl() || '同源后端';
   const isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
 
@@ -103,6 +106,7 @@ export function TopBar({
             className={`ops-mode-opt ${mode === 'demo' ? 'active-demo' : ''}`}
             aria-pressed={mode === 'demo'}
             onClick={() => onChangeMode('demo')}
+            title="离线沙盒演示数据，无需启动后端与大模型即可体验全部功能"
           >
             <span className="ops-lamp-hollow" aria-hidden="true" />
             <span>演示模式</span>
@@ -112,7 +116,7 @@ export function TopBar({
             className={`ops-mode-opt ${mode === 'live' ? 'active-live' : ''}`}
             aria-pressed={mode === 'live'}
             onClick={() => onChangeMode('live')}
-            title={backendOnline ? '本地后端 :8080 已连通' : '启动 Spring Boot :8080 后可切到实时直连'}
+            title={backendOnline ? `${backendLabel} 已连通` : `未连通 ${backendLabel}，点右侧设置切换端口或先启动后端`}
           >
             <span
               className={`ops-lamp-live ${backendOnline || mode === 'live' ? '' : 'offline'}`}
@@ -185,13 +189,26 @@ export function TopBar({
           <i />
         </span>
 
+        {onOpenGuide && (
+          <button
+            type="button"
+            className="ops-btn-ghost !min-h-[30px] !px-2.5 !text-xs"
+            onClick={onOpenGuide}
+            aria-label="打开使用说明"
+            title="产品功效说明、新手 3 步指南与常见问题"
+          >
+            <BookOpen size={13} className="text-volt" aria-hidden="true" />
+            <span className="hidden md:inline">使用说明</span>
+          </button>
+        )}
+
         {onOpenOnboarding && (
           <button
             type="button"
             className="ops-icon-btn"
             onClick={onOpenOnboarding}
-            aria-label="打开快速上手向导"
-            title="5 分钟快速上手向导"
+            aria-label="打开信号接入向导"
+            title="5 分钟信号接入向导（生成 curl 示例）"
           >
             <Compass size={14} aria-hidden="true" />
           </button>
@@ -203,7 +220,7 @@ export function TopBar({
             className="ops-icon-btn"
             onClick={onOpenSettings}
             aria-label="后端连接设置"
-            title="后端连接设置（Base URL）"
+            title="后端连接地址（:8080 / :18088）、通知开关与关于"
           >
             <Settings size={14} aria-hidden="true" />
           </button>
