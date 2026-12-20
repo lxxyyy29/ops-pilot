@@ -5,12 +5,34 @@ import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { isTauriRuntime } from './api/opspilotApi';
 import App from './App';
 import './styles/theme.css';
 import { registerSW } from 'virtual:pwa-register';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  if (isTauriRuntime()) {
+    // 桌面端静态资源随安装包本地内嵌；主动注销历史残留 PWA Service Worker，防止升级后仍命中旧缓存界面
+    void (async () => {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        const hadSw = regs.length > 0 || Boolean(navigator.serviceWorker.controller);
+        await Promise.all(regs.map((r) => r.unregister()));
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if (hadSw && !window.sessionStorage.getItem('opspilot_sw_purged')) {
+          window.sessionStorage.setItem('opspilot_sw_purged', '1');
+          window.location.reload();
+        }
+      } catch {
+        // ignore
+      }
+    })();
+  } else {
+    registerSW({ immediate: true });
+  }
 }
 
 const opsPilotTheme = {

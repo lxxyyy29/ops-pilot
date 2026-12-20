@@ -192,13 +192,13 @@ export function TopBar({
         {onOpenGuide && (
           <button
             type="button"
-            className="ops-btn-ghost !min-h-[30px] !px-2.5 !text-xs"
+            className="ops-btn-ghost !min-h-[30px] !px-2.5 !text-xs !border-volt/35 !text-ink-1 hover:!border-volt/65"
             onClick={onOpenGuide}
             aria-label="打开使用说明"
             title="产品功效说明、新手 3 步指南与常见问题"
           >
             <BookOpen size={13} className="text-volt" aria-hidden="true" />
-            <span className="hidden md:inline">使用说明</span>
+            <span>使用说明</span>
           </button>
         )}
 

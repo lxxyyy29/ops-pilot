@@ -53,16 +53,24 @@
   --radius-chip: 6px;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  /* Accessible Scrollbar (>= 3.5:1 contrast against dark track & container) */
-  --scrollbar-thumb: #666B68;
-  --scrollbar-track: #0A0C0F;
+  /* Accessible slim dark scrollbar (>= 3.1:1 contrast against dark track & container) */
+  --scrollbar-thumb: #5B626E;
+  --scrollbar-track: transparent;
 
   /* Skeleton Surface-Derived Tones */
   --skeleton-tone: var(--bg-surface-2);
   --skeleton-highlight: var(--bg-surface-3);
 
   accent-color: var(--accent-volt);
+  scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: #C8D0DC;
+    --scrollbar-track: #000000;
+  }
 }
 
 @theme inline {
@@ -229,11 +237,10 @@
     overflow: hidden;
   }
 
-  /* Scrollable regions: standard properties + legacy WebKit fallback */
+  /* Scrollable regions: slim unobtrusive scrollbar + legacy WebKit fallback */
   .scroller {
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
     scrollbar-width: thin;
-    scrollbar-gutter: stable;
     overscroll-behavior: contain;
   }
 
@@ -242,8 +249,8 @@
       scrollbar-width: auto;
     }
     .scroller::-webkit-scrollbar {
-      inline-size: 8px;
-      block-size: 8px;
+      inline-size: 6px;
+      block-size: 6px;
     }
     .scroller::-webkit-scrollbar-thumb {
       background: var(--scrollbar-thumb);
@@ -912,8 +919,8 @@
     display: grid;
     grid-template-columns: 308px minmax(0, 1fr);
     gap: 14px;
-    min-block-size: 520px;
-    block-size: calc(100dvh - 236px);
+    min-block-size: 460px;
+    block-size: calc(100dvh - 252px);
     max-block-size: 880px;
   }
 
@@ -3669,7 +3676,8 @@ body::after {
 }
 
 .scroller {
-  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 /* ---- 12. v3 动效：标题流光 + 主按钮周期扫光 ---- */
