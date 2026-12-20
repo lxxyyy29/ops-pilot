@@ -56,13 +56,13 @@ pub fn run() {
             let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO);
             let _ = app.global_shortcut().register(shortcut);
 
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口  (Ctrl+Shift+O)", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 OpsPilot", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "打开 OpsPilot  (Ctrl+Shift+O)", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("OpsPilot · 智能排障驾驶舱")
+                .tooltip("OpsPilot")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         show_main_window(app);

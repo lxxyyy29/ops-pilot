@@ -13,7 +13,9 @@
     "windows": [
       {
         "label": "main",
-        "title": "OpsPilot · 智能排障驾驶舱",
+        "title": "OpsPilot",
+        "theme": "Dark",
+        "backgroundColor": "#07080A",
         "width": 1360,
         "height": 860,
         "minWidth": 960,

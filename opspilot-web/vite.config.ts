@@ -19,7 +19,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
-        name: 'OpsPilot · 智能排障驾驶舱',
+        name: 'OpsPilot · AIOps Control Deck',
         short_name: 'OpsPilot',
         description: '企业级 AIOps 多智能体排障与故障锁定平台',
         lang: 'zh-CN',

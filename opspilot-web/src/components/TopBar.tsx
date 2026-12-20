@@ -178,16 +178,20 @@ export function TopBar({
           <span className="ops-motion-dot" aria-hidden="true" />
         </button>
 
-        <span
-          className={`ops-eq ${mode === 'live' ? 'is-live' : 'is-idle'}`}
-          aria-hidden="true"
-          title="遥测信号"
-        >
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
+        {mode === 'live' && backendOnline && (
+          <span
+            className="ops-eq is-live"
+            aria-hidden="true"
+            title="直连遥测信号活跃"
+          >
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+
+        <span className="hidden sm:inline-block h-3.5 w-px bg-white/10" aria-hidden="true" />
 
         {onOpenGuide && (
           <button
