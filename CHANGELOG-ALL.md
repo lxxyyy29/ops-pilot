@@ -1,4 +1,17 @@
-# OpsPilot 全部改造变更清单（Phase 1 Web/PWA + Phase 2 Tauri 2.0）
+# OpsPilot 全部改造变更清单（含 v1.0.0 / v1.1.0 通用接入与 AI 证据层）
+
+## v1.1.0 通用信号接入、AI 凭证审计与接入中心（2026-12-20，`6da6cb4`）
+- **通用接入 5 适配器**：新增 `DockerSignalAdapter`（`oom`→`FATAL`、`die` 非零 / `unhealthy`→`ERROR`）；`OtlpJsonSignalAdapter` 补齐 Traces（`resourceSpans`）；`PrometheusTextSignalAdapter` 解析 `{label}` 提取 `serviceName`（`up 0`→`ERROR`）。
+- **历史回填与幂等建表**：新增 `POST /api/ingest/backfill`（唯一活跃工单保守补挂）、`GET /api/ingest/sources`、`GET /api/ingest/signals` 支持 `service` 可选与 `unlinkedOnly`；`GenericIngestController` 非法格式改为 HTTP 400；新增 `SignalSchemaInitializer` 幂等建表。
+- **API Key 管理与审计**：新增 `ApiKeyService` + `ApiKeyAdminController`（`/api/admin/api-keys` 签发/启停/删除/调用统计/`audit`）；`ApiKeyAuthenticationFilter` 补齐角色白名单归一化。
+- **MCP 只读增强**：`tools/opspilot-mcp/server.py` 升至 `1.1.0`，支持 `OPSPILOT_API_KEY`、新增 `get_signals`、兼容 UTF-8 BOM 与非法 JSON `-32700`。
+- **前端接入中心与证据页**：`AgentTimelineStage` 展示工单关联外部信号；新增 `SignalAndKeyHub` 嵌入 `ProjectAccessView` 三页签（「项目监控与拓扑」｜「通用信号接入」｜「AI 凭证与审计」）。
+- **工程与发布**：全仓版本（Maven/Web/Desktop/Cargo/Cargo.lock/Compose）统一 `1.1.0`；`.github/workflows/ci.yml` 纳入 4 个新单测类（CI 非 Spring 单测 `38/38` 通过，前端 `npm run build` 通过）；推送 `v1.1.0` tag 触发云端 Windows 安装包构建。
+
+## v1.0.0 只读证据 API、通用接入框架与 MCP 初版（2026-12-19，`3753ad4`）
+- 新增 `GET /api/evidence/tickets/{ticketNo}` 只读证据 API、`tools/opspilot-mcp/server.py` 初版、`UniversalSignal` + `SignalAdapter` SPI（`jsonlog/otlp/prometheus/health`）、`ops_signal/ops_api_key/ops_api_audit` 表结构与 `ApiKeyAuthenticationFilter`、信号-工单保守关联、`examples/demo-service` 与改造/验收/接入文档。
+
+---
 
 ## 后端改造（`opspilot-bootstrap`）
 - `pom.xml`：新增 `spring-boot-starter-security`、`jjwt-api/impl/jackson 0.12.6`。

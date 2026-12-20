@@ -58,7 +58,12 @@ flowchart BT
 | `/api/tickets/{id}/actions` & `/{actionId}/decision` | `GET / POST` | 查询固化审批单 / 零信任提交 `APPROVE` 或 `REJECT` 并触发白名单修复（Docker/Webhook/靶场）与 `VerifierAgent` 复查 |
 | `/api/kb/docs` & `/api/kb/search` | `POST / GET` | Markdown SOP 入库（SHA-256 去重）/ PG16 中文双路混合检索调试 |
 | `/api/simulator/fault/{DB\|APP\|REDIS\|MQ}/trigger` & `/recover` | `POST` | 一键点燃或恢复内置四域可控故障靶场（`ALL` 一键全恢复） |
+| `/api/evidence/tickets/{ticketNo}` | `GET` | 只读结构化证据包（结论卡 + 事件链 + 快照 + 已关联 `signals`，不含原文与指纹，`VIEWER+`） |
+| `/api/ingest/{source}` / `/sources` / `/signals` / `/backfill` | `POST / GET` | 语言无关通用信号接入（`jsonlog / otlp(logs+traces) / prometheus / health / docker`）、列表查询与幂等回填 |
+| `/api/admin/api-keys` & `/audit` | `GET / POST / PUT / DELETE` | 签发可撤销 API Key（明文一次、库存 SHA-256）、启停、用量统计与调用审计（仅 `ADMIN`） |
 | `/api/governance/status` | `GET` | 实时查看限流水位/老化提权统计与三态熔断器状态 |
+
+> **只读 MCP 适配层（`tools/opspilot-mcp/server.py`）**：纯标准库 stdio JSON-RPC，使用 `OPSPILOT_API_KEY`（推荐 `VIEWER` Key）或 `OPSPILOT_TOKEN`，暴露 `get_evidence / list_tickets / get_signals` 三个严格只读工具给外部 AI agent；详见 [docs/五分钟接入.md](docs/五分钟接入.md) 与 [AGENT_HANDOFF.md](AGENT_HANDOFF.md)。
 
 ---
 

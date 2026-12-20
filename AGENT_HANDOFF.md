@@ -1,6 +1,22 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-20 02:38 定时迭代（1.1.0 追加历史信号回填，未发布不重复升版）后。
+更新：2026-12-20 14:45（**`v1.1.0` 已推送 `origin/main`：`6da6cb4`，tag `v1.1.0` 已建**）。
+
+## 当前最新状态（2026-12-20 14:45 · 先读这一段）
+- **版本与远端**：全仓版本统一 **`1.1.0`**；`origin/main` = `6da6cb4`（线性基于 `v1.0.0` `3753ad4`），tag `v1.1.0` 已推（触发 GitHub Actions CI + `Release Desktop` Windows 打包）。
+- **已落地能力（相对 `v0.2.2`）**：
+  - 只读证据 API：`GET /api/evidence/tickets/{ticketNo}`（含 `signals`，不暴露 `alertPayload` 与内部指纹，`VIEWER+`）
+  - 语言无关通用接入（5 适配器）：`POST /api/ingest/{jsonlog|otlp|prometheus|health|docker}`（`otlp` 支持 Logs + **Traces**；`prometheus` 解析 `{label}` 提 `serviceName` 且 `up 0`→`ERROR`；`docker` 支持 `oom/die/unhealthy`）；`GET /api/ingest/sources`（`VIEWER+`）、`GET /api/ingest/signals`（`service`/`unlinkedOnly` 可选）、`POST /api/ingest/backfill` 幂等回填
+  - 信号自动关联与表初始化：ERROR/FATAL 且同服务唯一活跃工单才挂 `ticket_id`；`SignalSchemaInitializer` 启动幂等 `CREATE TABLE IF NOT EXISTS`
+  - API Key 管理与审计（`ADMIN`）：`/api/admin/api-keys` 签发（明文一次、库存 SHA-256）/列表统计/启停/删除/`GET /audit`；`ApiKeyAuthenticationFilter` 角色白名单归一化
+  - 只读 MCP 服务：`tools/opspilot-mcp/server.py`（`1.1.0`），支持 `OPSPILOT_API_KEY` 与 `OPSPILOT_TOKEN`，暴露 `get_evidence` / `list_tickets` / `get_signals`（零写工具），兼容 UTF-8 BOM 与非法 JSON `-32700`
+  - 前端接入中心（白话中文 + 括号术语）：`AgentTimelineStage` 展示工单关联外部信号；`SignalAndKeyHub` 嵌入 `ProjectAccessView`（「项目监控与拓扑」｜「通用信号接入」｜「AI 凭证与审计」），保持 `Alt+1~4` 不变
+  - CI 与文档：`.github/workflows/ci.yml` 已纳入全部 4 个新单测类；`docker-compose.yml` 镜像同步 `opspilot-web:1.1.0`；`Cargo.lock` 已同步 `1.1.0`
+- **已验证**：CI 非 Spring 单元测 `38/38` 通过；`opspilot-web` `npm run build`（含 PWA `sw.js`）通过；MCP 握手/`tools/list`/`ping`/BOM/非法 JSON/缺凭证提示通过。
+- **未验证 / 真实待办**：
+  - 未跑：Docker Desktop 未启动 → Spring 集成测试与 `docker compose up -d --build` 实跑未验证；本机 `tauri build` 未跑（走 GitHub `release.yml` 云端打包）。
+  - 仍待做：OTLP Metrics 适配器、K8s Events 适配器、API Key 配额/限流策略、付费意愿验证（找 3 个团队试用）；确认 GitHub Actions `v1.1.0` 流水线与 Release 安装包状态。
+- 下方各轮记录保留作历史追踪，**如与本段冲突，以本段为准**。
 
 ## 项目主体
 企业级智能工单与故障排障多智能体平台。JDK17/Spring Boot 3.3.5/MySQL8/PostgreSQL16(pgvector)/Redis7/RocketMQ5.3/React18+TS。
@@ -38,8 +54,12 @@ mvn -pl opspilot-bootstrap -am test -Dtest=EvidenceControllerTest,SignalAdapterT
 `mvn -pl opspilot-bootstrap -am test -Dtest=EvidenceControllerTest,SignalAdapterTest,SignalIngestServiceTest`
 风险：`SignalIngestService`/`EvidenceController` 构造器签名变更，若有非 Spring 手工实例化需同步（已知测试已改）；历史未关联信号不回填。
 
-## 还剩局限 / 下一步
-历史信号回填关联未做；OTLP 只做 logs（traces/metrics 未做）；Docker/K8s 事件适配器未做；API Key 管理 UI/配额未做；找 3 个团队试用验证付费意愿后再决定计费。下一步建议：Docker 事件适配器（source=docker，容器 die/OOM→ERROR）或历史信号回填，二选一小步。
+## 还剩局限 / 下一步（历史快照，2026-12-19 → 已被顶部 2026-12-20 14:45 状态替代）
+- ~~历史信号回填关联~~ → 已完成（`POST /api/ingest/backfill`）
+- ~~OTLP traces~~ → 已完成（`OtlpJsonSignalAdapter` 支持 `resourceSpans`）
+- ~~Docker 事件适配器~~ → 已完成（`DockerSignalAdapter`）
+- ~~API Key 管理 UI / 调用统计~~ → 已完成（`ApiKeyAdminController` + `SignalAndKeyHub`）
+- 仍待做：OTLP metrics、K8s 事件适配器、API Key 配额/限流、Docker 实跑与 Spring 集成测试补验、找 3 个团队试用验证付费意愿后再决定计费。
 
 ## 1.0.0（2026-12-19，用户授权迭代到 1.0，含上传代码+更新桌面软件）
 已完成：版本统一 1.0.0（根 pom+6 子模块 parent+opspilot-web/desktop package.json+tauri.conf.json+Cargo.toml，原后端 0.1.0-SNAPSHOT/前端桌面 0.2.2）；.gitignore 补 node_modules/dist/*.bak/src-tauri/target；新增 docs/1.0验收.md（13 项验收，9 项已落地）。定时迭代 cron 本轮（信号-工单关联）已先完成，无冲突。
