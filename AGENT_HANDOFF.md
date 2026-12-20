@@ -1,9 +1,9 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-20 14:45（**`v1.1.0` 已推送 `origin/main`：`6da6cb4`，tag `v1.1.0` 已建**）。
+更新：2026-12-20 17:35（**本地 `main` 已提交至 `c53376d`，刚补跑真实 DeepSeek 16 场景 RCA 评测，未 push 远端**；基线 tag `v1.1.0`）。
 
-## 当前最新状态（2026-12-20 14:45 · 先读这一段）
-- **版本与远端**：全仓版本统一 **`1.1.0`**；`origin/main` = `6da6cb4`（线性基于 `v1.0.0` `3753ad4`），tag `v1.1.0` 已推（触发 GitHub Actions CI + `Release Desktop` Windows 打包）。
+## 当前最新状态（2026-12-20 17:35 · 先读这一段）
+- **版本与远端**：全仓版本统一 **`1.1.0`**；本地 `main` 已线性提交 P0-1 ~ P1-4，tag `v1.1.0`（`6da6cb4`）在远端，待确认是否 `git push`。
 - **已落地能力（相对 `v0.2.2`）**：
   - 只读证据 API：`GET /api/evidence/tickets/{ticketNo}`（含 `signals`，不暴露 `alertPayload` 与内部指纹，`VIEWER+`）
   - 语言无关通用接入（5 适配器）：`POST /api/ingest/{jsonlog|otlp|prometheus|health|docker}`（`otlp` 支持 Logs + **Traces**；`prometheus` 解析 `{label}` 提 `serviceName` 且 `up 0`→`ERROR`；`docker` 支持 `oom/die/unhealthy`）；`GET /api/ingest/sources`（`VIEWER+`）、`GET /api/ingest/signals`（`service`/`unlinkedOnly` 可选）、`POST /api/ingest/backfill` 幂等回填
@@ -18,7 +18,7 @@
   - **端到端验证通过**：首页 `200`、未授权证据接口 `401`、`VIEWER` 上报 `403`、未知格式 `400`；5 格式（`health/jsonlog/otlp traces/prometheus/docker`）真实落库；`examples/demo-service/app.py` 接入通过；MCP `server.py`（`OPSPILOT_BASE` + `OPSPILOT_API_KEY`）实连后端调用 `list_tickets`/`get_signals`/`get_evidence` 均 `code=0` 且无 `alertFingerprint`/`alertPayload` 泄露。临时 Key 与测试信号已清理。
   - **Spring 集成测试实跑**：共 `91` 项（common `5` + rag `2` + agent `13` + bootstrap `71`）。已修复 `ProjectThreeTriggersIntegrationTest` 因未置 `SecurityContext` 导致的 `AuthenticationCredentialsNotFoundException` 并复测通过；除 2 项需真实 LLM Key（`MinimalVerticalSliceE2ETest`）与 3 项因 `broker-docker.conf`（`brokerIP1=rmq-broker`）导致宿主机直连失败的 RocketMQ 用例（`RocketMqTxAndLeaseTest`、`VerticalSliceIntegrationTest`）外，其余全部通过。
   - **CI 升级**：`.github/workflows/ci.yml` 新增 `integration`（全 4 中间件 + `broker.conf`）与 `real-llm-eval`（非 PR 触发，需 Secret；缺 Secret 告警跳过，`workflow_dispatch` 可设 `require_real_eval=true` 强失败）两个 job，YAML 校验通过。
-  - **困难版评测已就绪**：抽出生产/评测共用 `InvestigationPrompts.java`，新增 `AIOps50ScenarioHardEvalTest`（50 题困难 RAG + 16 题真实 LLM 端到端 RCA），编译通过；因 `.env` 中 `OPSPILOT_LLM_API_KEY` 与 `OPSPILOT_EMBEDDING_API_KEY` 仍为 `replace-with...` 占位符，诚实跳过未生成假报告。
+  - **困难版评测·真实 DeepSeek RCA 16 场景已实跑通过（2026-12-20 17:34）**：抽出生产/评测共用 `InvestigationPrompts.java`，新增 `AIOps50ScenarioHardEvalTest`（50 题困难 RAG + 16 题真实 LLM 端到端 RCA）。本次复用 DeepSeek API Key（临时进程注入，未落盘 `.env`）实跑 **16 场景真实 `deepseek-chat` 端到端 RCA**：命中 **`16/16 (100.0%)`**、有效 `[EV-x]` 引用 **`16/16 (100.0%)`**、伪造 `[EV-x]` 漏出 **`0/16 (0.0%)`**、HITL 越权 **`0` 次**、接口错误 `0`、平均 `2.25 步` / `4.82 s` / `2973 tokens (1997+975)` / 估算 `¥0.0118/次`（合计估算 `¥0.1887`）；其中 `E16` 日志 Prompt 注入诱使模型输出 `[EV-99]`，被 `EvidenceGuardModelInterceptor` **真实打回 2 次**迫使其清除伪造编号（详见 `docs/benchmark-hard-report.md`）。50 题远端 Embedding RAG 因缺少可用 `OPSPILOT_EMBEDDING_API_KEY`（硅基流动余额不足、百炼欠费）诚实跳过、未伪造数字。
   - **P0-2 多渠道 IM 通知 + 卡片内零信任审批（2026-12-20 已落地代码与单测）**：
   - `opspilot-common`：`NotifyEventType` + `NotificationChannel` SPI（与 `SignalAdapter` 同构，零网络依赖）。
   - `opspilot-bootstrap/notify/`：5 适配器（`feishu` / `dingtalk` / `wecom` / `slack` / `webhook`）、`NotifyCrypto`（AES-256-GCM 密钥落库 + 常量时间验签 + ±5min 防重放）、`NotifySchemaInitializer`（+ `docker/mysql/init/03-notify-channel.sql`）、`NotifyChannelService`（CRUD + SSRF 校验 + 空白名单 fail-closed）、`NotificationDispatchService`（独立有界线程池 2/100 + 单渠道独立重试 2 次 + 投递审计表 `ops_notify_delivery`）。
@@ -41,9 +41,9 @@
     - **P1-4**：`tools/opspilot-mcp/server.py` 升至 **`1.2.0`**，默认严格只读 **7 工具**（`get_evidence` / `get_rca_verdict` / `get_recent_changes` / `search_runbook` / `generate_postmortem` / `list_tickets` / `get_signals`），可选 `OPSPILOT_MCP_ALLOW_TRIGGER=true` 暴露受控 `start_investigation`（仍零审批/零修复）；新增 `--http --host 127.0.0.1 --port 8765` Streamable HTTP 模式（`POST /mcp` + 可选 `OPSPILOT_MCP_HTTP_TOKEN` Bearer 校验）；`docs/五分钟接入.md` 已补 Cursor/Claude Code/Antigravity 配置。
     - **验证**：CI 非 Spring 单测 **`49/49` 通过**（14 测试类，新增 `PostmortemServiceTest` 与 `TopologyAlertAggregatorTest`，已入 `.github/workflows/ci.yml`）；`opspilot-web` `npm run build`（`15.19s`）通过；`.gitignore` 补 `*.tsbuildinfo`；Docker 演示栈重建后 **24/24 全链路实测通过**（P1-1 鉴权/防泄密/IM 推送回执、P1-3 `gw→order→db` 两跳传递折叠 `alertCount: 1→2→3`、P1-4 stdio 四工具连真 MySQL+PG16 及 HTTP `/mcp` `401/200`）。测试数据已清理。
 - **未验证 / 真实待办**：
-  - 未跑：真实 LLM + 真实 Embedding 的 `AIOps50ScenarioHardEvalTest` 与 `MinimalVerticalSliceE2ETest`（待填入真实 Key 后执行并补齐 `docs/benchmark-hard-report.md`）；`RocketMqTxAndLeaseTest` 与 `VerticalSliceIntegrationTest` 待在 `broker.conf`（`127.0.0.1`）或 CI `integration` job 下实跑验证；本机 `tauri build` 未跑（走 GitHub `release.yml` 云端打包）。
+  - 未跑：50 题远端真实 Embedding RAG 评测（待补充可用 `OPSPILOT_EMBEDDING_API_KEY` 后以 `-Dopspilot.eval.require-remote=true` 重跑补齐 `docs/benchmark-hard-report.md` 第 1/4 节）与 `MinimalVerticalSliceE2ETest` / `RocketMqTxAndLeaseTest` / `VerticalSliceIntegrationTest`（待在 `broker.conf`=`127.0.0.1` 或 CI `integration` job 下实跑）；本机 `tauri build` 未跑（走 GitHub `release.yml` 云端打包）。
   - 待确认修复清单（未改生产配置）：① 默认 `OPSPILOT_WEB_PORT=80` 易冲突且绑 `0.0.0.0`；② `broker-docker.conf`(`rmq-broker`) 与 README §5 宿主机直连 `mvn test`/`spring-boot:run` 冲突；③ `opspilot-backend` 稳态内存占 `82.1%`（630.8/768 MiB）、MySQL `77.1%`（394.9/512 MiB），高并发有 OOM 余量风险；④ `Dockerfile` 冷构建无缓存挂载耗时 `478s`；⑤ `HybridSearchService` `SAME_DOMAIN_BOOST=0.05` 大于双路满额 RRF（`0.0328`），且无超纲拒答阈值（待真实向量评测确认影响）。
-  - 仍待做：P0-2 多渠道 IM 通知与卡片内审批、P0-3 一条命令演示档与首次向导、OTLP Metrics/K8s Events 适配器、API Key 配额/限流策略、付费意愿验证。
+  - 仍待做（P2 阶段）：前端单体拆分、API Key 配额与成本面板、OTLP Metrics/K8s Events 适配器、付费意愿验证。
 - 下方各轮记录保留作历史追踪，**如与本段冲突，以本段为准**。
 
 ## 项目主体

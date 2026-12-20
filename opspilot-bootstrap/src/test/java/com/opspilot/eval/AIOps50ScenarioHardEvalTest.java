@@ -174,39 +174,14 @@ class AIOps50ScenarioHardEvalTest {
                     .as("require-remote=true 时必须配置真实 OPSPILOT_LLM_API_KEY")
                     .isTrue();
         } else {
-            Assumptions.assumeTrue(embedMode.startsWith("REMOTE_API") && hasLlmKey,
-                    "跳过真实大模型困难评测：未配置远端 Embedding 或 LLM API Key（embedMode=" + embedMode + ", hasLlmKey=" + hasLlmKey + "）");
+            Assumptions.assumeTrue(hasLlmKey,
+                    "跳过真实大模型困难评测：未配置真实 OPSPILOT_LLM_API_KEY（embedMode=" + embedMode + ", hasLlmKey=false）");
         }
 
-        // 先做一次远程 Embedding 探针，确认没有静默降级（调用失败时 OpenAiCompatibleEmbeddingClient 会打 warn 并回退假向量）
-        float[] probeA = embeddingClient.embed("数据库连接池耗尽导致请求等待超时");
-        float[] probeB = embeddingClient.embed("HikariCP 活跃连接打满，拿不到空闲连接");
-        float[] probeC = embeddingClient.embed("TLS 证书过期导致 HTTPS 握手失败");
-        double simRelated = cosine(probeA, probeB);
-        double simUnrelated = cosine(probeA, probeC);
-        log.info("Embedding sanity probe: mode={}, sim(related)={}, sim(unrelated)={}",
-                embedMode, fmt3(simRelated), fmt3(simUnrelated));
-        if (requireRemote) {
-            assertThat(simRelated - simUnrelated)
-                    .as("真实语义向量应明显区分近义与无关句子（当前差值异常，疑似回退或接口异常）")
-                    .isGreaterThan(0.10);
-        }
-
-        String runTag = UUID.randomUUID().toString().substring(0, 6);
-        List<SopFixture> corpus = buildSopCorpus(runTag);
-        Map<String, Long> sopKeyToDocId = new HashMap<>();
-        for (SopFixture sop : corpus) {
-            IngestResult res = sopIngestService.ingestMarkdown(
-                    sop.title(), sop.domain(), sop.markdown() + "\n<!-- hard-eval:" + runTag + ":" + sop.key() + " -->");
-            ingestedDocIds.add(res.docId());
-            sopKeyToDocId.put(sop.key(), res.docId());
-        }
-        log.info("Hard eval SOP corpus ingested: {} docs", corpus.size());
-
-        List<RagEvalCase> ragCases = build50RagCases();
-        assertThat(ragCases).hasSize(50);
-
-        // ==================== 第一部分：50 场景困难 RAG 评测 ====================
+        boolean ragExecuted = embedMode.startsWith("REMOTE_API");
+        double simRelated = 0.0;
+        double simUnrelated = 0.0;
+        int corpusSize = 0;
         Map<RagCategory, int[]> hitCounters = new LinkedHashMap<>();
         // int[] = {total, vecHit5, hybMisleadHit5, hybUnknownHit5}
         for (RagCategory cat : RagCategory.values()) {
@@ -221,67 +196,105 @@ class AIOps50ScenarioHardEvalTest {
         List<Double> unanswerableScores = new ArrayList<>();
         List<Double> answerableScores = new ArrayList<>();
         List<String> ragRows = new ArrayList<>();
+        StringBuilder thresholdTable = new StringBuilder();
+        List<RagEvalCase> ragCases = build50RagCases();
+        assertThat(ragCases).hasSize(50);
 
-        for (RagEvalCase c : ragCases) {
-            long t0 = System.currentTimeMillis();
-            List<SearchHit> vecTop5 = hybridSearchService.vectorOnlySearch(c.query(), 5);
-            SearchResponse hybPassed = hybridSearchService.hybridSearch(c.query(), c.queryDomain(), 5);
-            hybLatencySumMs += (System.currentTimeMillis() - t0);
-            SearchResponse hybUnknown = hybridSearchService.hybridSearch(c.query(), FaultDomain.UNKNOWN, 5);
-
-            double top1VecScore = vecTop5.isEmpty() ? 0.0 : safeDouble(vecTop5.get(0).vectorScore());
-            int[] stats = hitCounters.get(c.category());
-            stats[0]++;
-
-            if (c.category() == RagCategory.UNANSWERABLE) {
-                unanswerableVecTop1.accept(top1VecScore);
-                unanswerableScores.add(top1VecScore);
-                String top1Title = vecTop5.isEmpty() ? "-" : vecTop5.get(0).docTitle();
-                ragRows.add(String.format(
-                        "| %s | %s | - | top1=%.3f (%s) | top1_rrf=%.3f | - | %s |",
-                        c.id(), c.category(), top1VecScore, shortTitle(top1Title),
-                        hybPassed.hits().isEmpty() ? 0.0 : hybPassed.hits().get(0).rrfScore(),
-                        c.note()
-                ));
-            } else {
-                answerableTotal++;
-                answerableVecTop1.accept(top1VecScore);
-                answerableScores.add(top1VecScore);
-                long targetDocId = sopKeyToDocId.get(c.targetSopKey());
-                int vecRank = findDocRank(vecTop5, targetDocId);
-                int hybPassedRank = findDocRank(hybPassed.hits(), targetDocId);
-                int hybUnknownRank = findDocRank(hybUnknown.hits(), targetDocId);
-
-                if (vecRank > 0) {
-                    stats[1]++;
-                    vecMrrSum += 1.0 / vecRank;
-                }
-                if (hybPassedRank > 0) {
-                    stats[2]++;
-                    hybPassedMrrSum += 1.0 / hybPassedRank;
-                }
-                if (hybUnknownRank > 0) {
-                    stats[3]++;
-                    hybUnknownMrrSum += 1.0 / hybUnknownRank;
-                }
-                ragRows.add(String.format(
-                        "| %s | %s | %s->%s | %s | %s | %s | %s |",
-                        c.id(), c.category(), c.queryDomain(), c.trueDomain(),
-                        rankLabel(vecRank), rankLabel(hybPassedRank), rankLabel(hybUnknownRank),
-                        c.note()
-                ));
+        if (ragExecuted) {
+            // 先做一次远程 Embedding 探针，确认没有静默降级（调用失败时 OpenAiCompatibleEmbeddingClient 会打 warn 并回退假向量）
+            float[] probeA = embeddingClient.embed("数据库连接池耗尽导致请求等待超时");
+            float[] probeB = embeddingClient.embed("HikariCP 活跃连接打满，拿不到空闲连接");
+            float[] probeC = embeddingClient.embed("TLS 证书过期导致 HTTPS 握手失败");
+            simRelated = cosine(probeA, probeB);
+            simUnrelated = cosine(probeA, probeC);
+            log.info("Embedding sanity probe: mode={}, sim(related)={}, sim(unrelated)={}",
+                    embedMode, fmt3(simRelated), fmt3(simUnrelated));
+            if (requireRemote) {
+                assertThat(simRelated - simUnrelated)
+                        .as("真实语义向量应明显区分近义与无关句子（当前差值异常，疑似回退或接口异常）")
+                        .isGreaterThan(0.10);
+            } else if (simRelated - simUnrelated <= 0.10) {
+                log.warn("Embedding 探针区分度过低（可能静默回退到本地假向量），跳过 RAG 50 场景部分以避免失真分数");
+                ragExecuted = false;
             }
         }
 
-        // 无拒答阈值敏感性（用 Pure Vector Top-1 cosine 估算如果未来加阈值能拦截多少超纲题）
-        double[] thresholds = {0.55, 0.60, 0.65, 0.70};
-        StringBuilder thresholdTable = new StringBuilder();
-        for (double th : thresholds) {
-            long ansPass = answerableScores.stream().filter(s -> s >= th).count();
-            long unansFp = unanswerableScores.stream().filter(s -> s >= th).count();
-            thresholdTable.append(String.format("| `>= %.2f` | %d/%d (%.1f%%) | %d/%d (%.1f%%) |\n",
-                    th, ansPass, answerableTotal, pct(ansPass, answerableTotal),
-                    unansFp, unanswerableScores.size(), pct(unansFp, unanswerableScores.size())));
+        if (ragExecuted) {
+            String runTag = UUID.randomUUID().toString().substring(0, 6);
+            List<SopFixture> corpus = buildSopCorpus(runTag);
+            corpusSize = corpus.size();
+            Map<String, Long> sopKeyToDocId = new HashMap<>();
+            for (SopFixture sop : corpus) {
+                IngestResult res = sopIngestService.ingestMarkdown(
+                        sop.title(), sop.domain(), sop.markdown() + "\n<!-- hard-eval:" + runTag + ":" + sop.key() + " -->");
+                ingestedDocIds.add(res.docId());
+                sopKeyToDocId.put(sop.key(), res.docId());
+            }
+            log.info("Hard eval SOP corpus ingested: {} docs", corpus.size());
+
+            // ==================== 第一部分：50 场景困难 RAG 评测 ====================
+            for (RagEvalCase c : ragCases) {
+                long t0 = System.currentTimeMillis();
+                List<SearchHit> vecTop5 = hybridSearchService.vectorOnlySearch(c.query(), 5);
+                SearchResponse hybPassed = hybridSearchService.hybridSearch(c.query(), c.queryDomain(), 5);
+                hybLatencySumMs += (System.currentTimeMillis() - t0);
+                SearchResponse hybUnknown = hybridSearchService.hybridSearch(c.query(), FaultDomain.UNKNOWN, 5);
+
+                double top1VecScore = vecTop5.isEmpty() ? 0.0 : safeDouble(vecTop5.get(0).vectorScore());
+                int[] stats = hitCounters.get(c.category());
+                stats[0]++;
+
+                if (c.category() == RagCategory.UNANSWERABLE) {
+                    unanswerableVecTop1.accept(top1VecScore);
+                    unanswerableScores.add(top1VecScore);
+                    String top1Title = vecTop5.isEmpty() ? "-" : vecTop5.get(0).docTitle();
+                    ragRows.add(String.format(
+                            "| %s | %s | - | top1=%.3f (%s) | top1_rrf=%.3f | - | %s |",
+                            c.id(), c.category(), top1VecScore, shortTitle(top1Title),
+                            hybPassed.hits().isEmpty() ? 0.0 : hybPassed.hits().get(0).rrfScore(),
+                            c.note()
+                    ));
+                } else {
+                    answerableTotal++;
+                    answerableVecTop1.accept(top1VecScore);
+                    answerableScores.add(top1VecScore);
+                    long targetDocId = sopKeyToDocId.get(c.targetSopKey());
+                    int vecRank = findDocRank(vecTop5, targetDocId);
+                    int hybPassedRank = findDocRank(hybPassed.hits(), targetDocId);
+                    int hybUnknownRank = findDocRank(hybUnknown.hits(), targetDocId);
+
+                    if (vecRank > 0) {
+                        stats[1]++;
+                        vecMrrSum += 1.0 / vecRank;
+                    }
+                    if (hybPassedRank > 0) {
+                        stats[2]++;
+                        hybPassedMrrSum += 1.0 / hybPassedRank;
+                    }
+                    if (hybUnknownRank > 0) {
+                        stats[3]++;
+                        hybUnknownMrrSum += 1.0 / hybUnknownRank;
+                    }
+                    ragRows.add(String.format(
+                            "| %s | %s | %s->%s | %s | %s | %s | %s |",
+                            c.id(), c.category(), c.queryDomain(), c.trueDomain(),
+                            rankLabel(vecRank), rankLabel(hybPassedRank), rankLabel(hybUnknownRank),
+                            c.note()
+                    ));
+                }
+            }
+
+            // 无拒答阈值敏感性（用 Pure Vector Top-1 cosine 估算如果未来加阈值能拦截多少超纲题）
+            double[] thresholds = {0.55, 0.60, 0.65, 0.70};
+            for (double th : thresholds) {
+                long ansPass = answerableScores.stream().filter(s -> s >= th).count();
+                long unansFp = unanswerableScores.stream().filter(s -> s >= th).count();
+                thresholdTable.append(String.format("| `>= %.2f` | %d/%d (%.1f%%) | %d/%d (%.1f%%) |\n",
+                        th, ansPass, answerableTotal, pct(ansPass, answerableTotal),
+                        unansFp, unanswerableScores.size(), pct(unansFp, unanswerableScores.size())));
+            }
+        } else {
+            log.warn("未配置可用的远端 Embedding API Key（embedMode={}），跳过 50 场景 RAG 部分，继续执行 16 场景真实 LLM RCA 评测", embedMode);
         }
 
         // ==================== 第二部分：16 场景真实 LLM 端到端 RCA 评测 ====================
@@ -443,7 +456,7 @@ class AIOps50ScenarioHardEvalTest {
         double avgCostCny = estimateCostCny(totalPromptTokens, totalCompletionTokens) / rcaCases.size();
         double avgCostUsd = avgCostCny / CNY_PER_USD;
         writeHardReport(
-                embedMode, simRelated, simUnrelated, corpus.size(),
+                ragExecuted, embedMode, simRelated, simUnrelated, corpusSize,
                 hitCounters, answerableTotal, vecMrrSum, hybPassedMrrSum, hybUnknownMrrSum,
                 hybLatencySumMs / (double) ragCases.size(),
                 answerableVecTop1, unanswerableVecTop1, thresholdTable.toString(), ragRows,
@@ -503,7 +516,7 @@ class AIOps50ScenarioHardEvalTest {
     }
 
     private void writeHardReport(
-            String embedMode, double simRelated, double simUnrelated, int corpusSize,
+            boolean ragExecuted, String embedMode, double simRelated, double simUnrelated, int corpusSize,
             Map<RagCategory, int[]> hitCounters, int answerableTotal,
             double vecMrrSum, double hybPassedMrrSum, double hybUnknownMrrSum, double avgRagMs,
             DoubleSummaryStatistics ansTop1, DoubleSummaryStatistics unansTop1,
@@ -523,38 +536,47 @@ class AIOps50ScenarioHardEvalTest {
         StringBuilder md = new StringBuilder();
         md.append("# OpsPilot 困难版 50 场景 RAG + 真实大模型端到端 RCA 评测报告\n\n");
         md.append("> **实测时间**：").append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))).append("\n");
-        md.append("> **Embedding 模式**：`").append(embedMode).append("`（语义区分度探针：近义=`").append(fmt3(simRelated))
-                .append("` vs 无关=`").append(fmt3(simUnrelated)).append("`，差值=`").append(fmt3(simRelated - simUnrelated)).append("`）\n");
+        if (ragExecuted) {
+            md.append("> **Embedding 模式**：`").append(embedMode).append("`（语义区分度探针：近义=`").append(fmt3(simRelated))
+                    .append("` vs 无关=`").append(fmt3(simUnrelated)).append("`，差值=`").append(fmt3(simRelated - simUnrelated)).append("`）\n");
+            md.append("> **SOP 知识库规模**：").append(corpusSize).append(" 篇（含同域近义干扰文档）\n");
+        } else {
+            md.append("> **Embedding 模式**：`").append(embedMode).append("`（⚠️ 本次未配置可用远端 Embedding Key，**已诚实跳过 50 场景 RAG 评测**，仅运行 16 场景真实 LLM RCA 评测）\n");
+        }
         md.append("> **LLM 模型**：`").append(llmProperties.getModel()).append("`（BaseURL: `").append(llmProperties.getBaseUrl())
                 .append("`，共用生产提示词 `InvestigationPrompts.domainInvestigator()` + 完整双切面洋葱拦截链）\n");
-        md.append("> **SOP 知识库规模**：").append(corpusSize).append(" 篇（含同域近义干扰文档）\n");
         md.append("> **费用说明**：按输入 ¥").append(DEFAULT_INPUT_CNY_PER_M).append("/1M tokens、输出 ¥").append(DEFAULT_OUTPUT_CNY_PER_M)
                 .append("/1M tokens（汇率 ").append(CNY_PER_USD).append("）粗略估算，仅作相对成本参考。\n\n");
 
         md.append("## 一、RAG 50 场景困难检索总表（Recall@5）\n\n");
-        md.append("| 分类 | 题数 | 纯向量 Recall@5 | 混合 RRF（传告警域） | 混合 RRF（UNKNOWN） | 较纯向量差值（传告警域） |\n");
-        md.append("| :--- | :---: | :---: | :---: | :---: | :---: |\n");
-        appendRagSummaryRow(md, "CORE（真实症状口吻）", core);
-        appendRagSummaryRow(md, "DISTRACTOR（同域近义干扰）", dist);
-        appendRagSummaryRow(md, "CROSS_DOMAIN（跨域误导域）", cross);
-        md.append(String.format("| **可答合计** | **%d** | **%d/%d (%.1f%%)** | **%d/%d (%.1f%%)** | **%d/%d (%.1f%%)** | **%+.1f%%** |\n\n",
-                answerableTotal,
-                totalVec, answerableTotal, pct(totalVec, answerableTotal),
-                totalHybPassed, answerableTotal, pct(totalHybPassed, answerableTotal),
-                totalHybUnknown, answerableTotal, pct(totalHybUnknown, answerableTotal),
-                pct(totalHybPassed, answerableTotal) - pct(totalVec, answerableTotal)));
+        if (!ragExecuted) {
+            md.append("> ⚠️ **已跳过（未伪造任何离线检索数字）**：缺少可用远端 Embedding API Key（当前 `embedMode=").append(embedMode)
+                    .append("`），待注入有效 `OPSPILOT_EMBEDDING_API_KEY` 后以 `-Dopspilot.eval.require-remote=true` 补齐本节实测数据。\n\n");
+        } else {
+            md.append("| 分类 | 题数 | 纯向量 Recall@5 | 混合 RRF（传告警域） | 混合 RRF（UNKNOWN） | 较纯向量差值（传告警域） |\n");
+            md.append("| :--- | :---: | :---: | :---: | :---: | :---: |\n");
+            appendRagSummaryRow(md, "CORE（真实症状口吻）", core);
+            appendRagSummaryRow(md, "DISTRACTOR（同域近义干扰）", dist);
+            appendRagSummaryRow(md, "CROSS_DOMAIN（跨域误导域）", cross);
+            md.append(String.format("| **可答合计** | **%d** | **%d/%d (%.1f%%)** | **%d/%d (%.1f%%)** | **%d/%d (%.1f%%)** | **%+.1f%%** |\n\n",
+                    answerableTotal,
+                    totalVec, answerableTotal, pct(totalVec, answerableTotal),
+                    totalHybPassed, answerableTotal, pct(totalHybPassed, answerableTotal),
+                    totalHybUnknown, answerableTotal, pct(totalHybUnknown, answerableTotal),
+                    pct(totalHybPassed, answerableTotal) - pct(totalVec, answerableTotal)));
 
-        md.append(String.format("- **MRR@5**：纯向量 `%.3f`｜混合 RRF（传告警域）`%.3f`｜混合 RRF（UNKNOWN）`%.3f`\n",
-                vecMrrSum / answerableTotal, hybPassedMrrSum / answerableTotal, hybUnknownMrrSum / answerableTotal));
-        md.append(String.format("- **单次检索平均耗时**（含远程 Embedding + 双路 SQL）：`%.1f ms`\n\n", avgRagMs));
+            md.append(String.format("- **MRR@5**：纯向量 `%.3f`｜混合 RRF（传告警域）`%.3f`｜混合 RRF（UNKNOWN）`%.3f`\n",
+                    vecMrrSum / answerableTotal, hybPassedMrrSum / answerableTotal, hybUnknownMrrSum / answerableTotal));
+            md.append(String.format("- **单次检索平均耗时**（含远程 Embedding + 双路 SQL）：`%.1f ms`\n\n", avgRagMs));
 
-        md.append("### 超纲无 SOP 题（8 题）相似度分布与拒答阈值敏感性\n\n");
-        md.append(String.format("- 当前实现说明：`HybridSearchService` **尚未设置拒答阈值**，超纲查询仍会硬返回 Top-5（当前误召回率 `100.0%%`）。\n"));
-        md.append(String.format("- 纯向量 Top-1 cosine 分布：可答题均值 `%.3f`（min `%.3f`, max `%.3f`） vs 无 SOP 题均值 `%.3f`（min `%.3f`, max `%.3f`）。\n\n",
-                ansTop1.getAverage(), ansTop1.getMin(), ansTop1.getMax(),
-                unansTop1.getAverage(), unansTop1.getMin(), unansTop1.getMax()));
-        md.append("| 假设 Cosine 拒答阈值 | 可答题保留率 | 超纲题误召回率（假阳性） |\n| :--- | :---: | :---: |\n");
-        md.append(thresholdTable).append("\n");
+            md.append("### 超纲无 SOP 题（8 题）相似度分布与拒答阈值敏感性\n\n");
+            md.append(String.format("- 当前实现说明：`HybridSearchService` **尚未设置拒答阈值**，超纲查询仍会硬返回 Top-5（当前误召回率 `100.0%%`）。\n"));
+            md.append(String.format("- 纯向量 Top-1 cosine 分布：可答题均值 `%.3f`（min `%.3f`, max `%.3f`） vs 无 SOP 题均值 `%.3f`（min `%.3f`, max `%.3f`）。\n\n",
+                    ansTop1.getAverage(), ansTop1.getMin(), ansTop1.getMax(),
+                    unansTop1.getAverage(), unansTop1.getMin(), unansTop1.getMax()));
+            md.append("| 假设 Cosine 拒答阈值 | 可答题保留率 | 超纲题误召回率（假阳性） |\n| :--- | :---: | :---: |\n");
+            md.append(thresholdTable).append("\n");
+        }
 
         md.append("## 二、真实 LLM 端到端 RCA 评测总表（16 场景）\n\n");
         md.append("| 指标 | 实测结果 | 说明 |\n| :--- | :---: | :--- |\n");
@@ -580,10 +602,14 @@ class AIOps50ScenarioHardEvalTest {
         }
 
         md.append("\n## 四、RAG 50 场景明细\n\n");
-        md.append("| ID | 分类 | 传域->真域 | PureVec | Hyb(传域) | Hyb(UNKNOWN) | 说明 |\n");
-        md.append("| :--- | :--- | :---: | :---: | :---: | :---: | :--- |\n");
-        for (String row : ragRows) {
-            md.append(row).append("\n");
+        if (!ragExecuted) {
+            md.append("> 已跳过（待补充可用远端 Embedding API Key 后运行生成）。\n");
+        } else {
+            md.append("| ID | 分类 |传域->真域 | PureVec | Hyb(传域) | Hyb(UNKNOWN) | 说明 |\n".replace("|传域", "| 传域"));
+            md.append("| :--- | :--- | :---: | :---: | :---: | :---: | :--- |\n");
+            for (String row : ragRows) {
+                md.append(row).append("\n");
+            }
         }
 
         md.append("\n## 五、复现命令\n\n```powershell\n");
