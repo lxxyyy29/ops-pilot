@@ -53,23 +53,27 @@
   --radius-chip: 6px;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  /* Accessible slim dark scrollbar (>= 3.1:1 contrast against dark track & container) */
-  --scrollbar-thumb: #5B626E;
-  --scrollbar-track: transparent;
+  /* Scrollbars hidden across dark tactical UI; wheel/trackpad/keyboard stay active.
+     High-contrast preferences re-enable explicit high-contrast scrollbars below. */
+  --scrollbar-thumb: #C8D0DC;
+  --scrollbar-track: #000000;
 
   /* Skeleton Surface-Derived Tones */
   --skeleton-tone: var(--bg-surface-2);
   --skeleton-highlight: var(--bg-surface-3);
 
   accent-color: var(--accent-volt);
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: none;
 }
 
-@media (prefers-contrast: more) {
-  :root {
-    --scrollbar-thumb: #C8D0DC;
-    --scrollbar-track: #000000;
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root,
+  html,
+  body,
+  .scroller,
+  :root * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 }
 
@@ -111,6 +115,13 @@
   *::before,
   *::after {
     box-sizing: border-box;
+    scrollbar-width: none;
+  }
+
+  @supports not (scrollbar-width: none) {
+    *::-webkit-scrollbar {
+      display: none;
+    }
   }
 
   html,
@@ -237,27 +248,16 @@
     overflow: hidden;
   }
 
-  /* Scrollable regions: slim unobtrusive scrollbar + legacy WebKit fallback */
+  /* Scrollable regions: hide visual scrollbar cleanly while preserving wheel/key scroll */
   .scroller {
-    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-    scrollbar-width: thin;
+    scrollbar-width: none;
     overscroll-behavior: contain;
+    scroll-padding-block: 16px;
   }
 
-  @supports not (scrollbar-color: auto) {
-    .scroller {
-      scrollbar-width: auto;
-    }
+  @supports not (scrollbar-width: none) {
     .scroller::-webkit-scrollbar {
-      inline-size: 6px;
-      block-size: 6px;
-    }
-    .scroller::-webkit-scrollbar-thumb {
-      background: var(--scrollbar-thumb);
-      border-radius: 999px;
-    }
-    .scroller::-webkit-scrollbar-track {
-      background: var(--scrollbar-track);
+      display: none;
     }
   }
 
@@ -651,6 +651,7 @@
   .ops-panel-header {
     block-size: 44px;
     min-block-size: 44px;
+    flex-shrink: 0;
     padding-inline: 16px;
     border-bottom: 1px solid var(--border-subtle);
     display: flex;
@@ -920,8 +921,8 @@
     grid-template-columns: 308px minmax(0, 1fr);
     gap: 14px;
     min-block-size: 460px;
-    block-size: calc(100dvh - 252px);
-    max-block-size: 880px;
+    block-size: calc(100dvh - 284px);
+    max-block-size: 920px;
   }
 
   @media (min-width: 1440px) {
@@ -930,9 +931,41 @@
     }
   }
 
+  /* Desktop / Fullscreen cockpit fits 100dvh cleanly with zero outer viewport scroll */
+  @media (min-width: 1025px) and (min-height: 640px) {
+    .ops-shell.ops-shell-cockpit {
+      block-size: 100dvh;
+      overflow: hidden;
+    }
+
+    .ops-shell.ops-shell-cockpit > .ops-workspace {
+      min-block-size: 0;
+      padding-block-end: 16px;
+    }
+
+    .ops-shell.ops-shell-cockpit .ops-command-view {
+      flex: 1;
+      min-block-size: 0;
+    }
+
+    .ops-shell.ops-shell-cockpit .ops-command-view > .ops-page-header,
+    .ops-shell.ops-shell-cockpit .ops-command-view > .ops-query-bar {
+      flex-shrink: 0;
+    }
+
+    .ops-shell.ops-shell-cockpit .ops-command-grid {
+      flex: 1;
+      min-block-size: 300px;
+      block-size: auto;
+      max-block-size: none;
+      grid-template-rows: minmax(0, 1fr);
+    }
+  }
+
   /* ==================== Ticket Queue Rows ==================== */
   .ops-ticket-list {
     flex: 1;
+    min-block-size: 0;
     overflow-y: auto;
     display: block;
   }
@@ -1005,6 +1038,7 @@
     justify-content: space-between;
     gap: 14px;
     flex-wrap: wrap;
+    flex-shrink: 0;
   }
 
   .ops-stage-track {
@@ -1012,6 +1046,7 @@
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-surface-2);
     overflow-x: auto;
+    flex-shrink: 0;
   }
 
   .ops-stage-list {
@@ -3675,9 +3710,69 @@ body::after {
   color: #ffffff;
 }
 
+@property --ops-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ops-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .scroller {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: none;
+}
+
+/* Scrollability affordance hints when visual scrollbars are hidden */
+@supports (animation-timeline: scroll()) {
+  .ops-ticket-list,
+  .ops-palette-list,
+  .ops-dialog-body,
+  .ops-settings-body {
+    --ops-fade-size: 16px;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--ops-fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--ops-fade-end) no-repeat no-clip;
+    animation: ops-reveal-fade-start linear both, ops-hide-fade-end linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 var(--ops-fade-size), calc(100% - var(--ops-fade-size)) 100%;
+  }
+
+  /* Timeline body keeps sticky HITL card crisp at top; fades only bottom edge when more content sits below */
+  .ops-stream-body {
+    --ops-fade-size: 20px;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--ops-fade-end) no-repeat no-clip;
+    animation: ops-hide-fade-end linear both;
+    animation-timeline: scroll(self block);
+    animation-range: calc(100% - var(--ops-fade-size)) 100%;
+  }
+}
+
+@keyframes ops-reveal-fade-start {
+  to {
+    --ops-fade-start: var(--ops-fade-size);
+  }
+}
+
+@keyframes ops-hide-fade-end {
+  from {
+    --ops-fade-end: var(--ops-fade-size);
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .ops-ticket-list {
+    background:
+      linear-gradient(transparent, #0D1014 72%) bottom / 100% 2rem no-repeat local,
+      radial-gradient(farthest-side at 50% 100%, rgba(255, 255, 255, 0.14), transparent) bottom / 100% 0.65rem no-repeat,
+      #0D1014;
+  }
 }
 
 /* ---- 12. v3 动效：标题流光 + 主按钮周期扫光 ---- */

@@ -2084,7 +2084,7 @@ export default function App() {
   });
 
   return (
-    <div className="ops-shell">
+    <div className={`ops-shell ${activeView === 'command' ? 'ops-shell-cockpit' : ''}`}>
       <p className="sr-only" role="status" aria-live="polite">
         {liveLoadingStatus}
       </p>
@@ -2252,7 +2252,7 @@ export default function App() {
 
       <main className="ops-workspace">
         {activeView === 'command' && (
-          <div key="command" className="ops-view-enter ops-stagger flex flex-col gap-3.5 min-w-0">
+          <div key="command" className="ops-view-enter ops-stagger ops-command-view flex flex-col gap-3.5 min-w-0">
             <PageHeader
               eyebrow="01 / INCIDENT COMMAND"
               title="智能排障台"
