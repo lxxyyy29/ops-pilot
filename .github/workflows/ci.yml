@@ -100,6 +100,8 @@ jobs:
 
       - name: Run Spring integration tests
         env:
+          TZ: Asia/Shanghai
+          MAVEN_OPTS: "-Duser.timezone=Asia/Shanghai"
           OPSPILOT_MYSQL_HOST: 127.0.0.1
           OPSPILOT_MYSQL_PORT: "13306"
           OPSPILOT_MYSQL_USER: root
@@ -116,6 +118,7 @@ jobs:
           OPSPILOT_SIMULATOR_ENABLED: "true"
         run: >
           mvn -B -pl opspilot-bootstrap -am test
+          "-DargLine=-Duser.timezone=Asia/Shanghai"
           -Dtest=AlertStormAndBloomCacheTest,DataSourceIsolationTest,FaultSimulatorAndProbeTest,GovernanceRateLimitAndCircuitBreakerTest,HitlZeroTrustAndVerifierIntegrationTest,MultiDomainDagAndFourSimIntegrationTest,OnionRagAndAuditIntegrationTest,PgVectorHybridRagTest,ProjectThreeTriggersIntegrationTest,ProjectToolsOnionIntegrationTest,ProjectHitlRemediationAndVerifierIntegrationTest,TargetProjectIntegrationTest,TicketStateMachineAndSseTest,RocketMqTxAndLeaseTest,VerticalSliceIntegrationTest
           -Dsurefire.failIfNoSpecifiedTests=false
 
@@ -199,6 +202,8 @@ jobs:
       - name: Run 50-scenario hard RAG + real LLM RCA eval
         if: steps.secrets_check.outputs.ready == 'true'
         env:
+          TZ: Asia/Shanghai
+          MAVEN_OPTS: "-Duser.timezone=Asia/Shanghai"
           OPSPILOT_LLM_API_KEY: ${{ secrets.OPSPILOT_LLM_API_KEY }}
           OPSPILOT_LLM_BASE_URL: ${{ secrets.OPSPILOT_LLM_BASE_URL || 'https://api.deepseek.com/v1' }}
           OPSPILOT_LLM_MODEL: ${{ secrets.OPSPILOT_LLM_MODEL || 'deepseek-chat' }}
@@ -220,6 +225,7 @@ jobs:
           OPSPILOT_ROCKETMQ_NAMESRV: 127.0.0.1:9876
         run: >
           mvn -B -pl opspilot-bootstrap -am test
+          "-DargLine=-Duser.timezone=Asia/Shanghai"
           -Dtest=AIOps50ScenarioHardEvalTest
           -Dopspilot.eval.require-remote=true
           -Dsurefire.failIfNoSpecifiedTests=false

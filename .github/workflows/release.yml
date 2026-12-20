@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -41,7 +42,20 @@ jobs:
         with:
           workspaces: opspilot-desktop/src-tauri
 
+      - name: Build Windows desktop installer (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: opspilot-desktop
+        run: npm run build
+
+      - name: Upload Windows installer artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: opspilot-desktop-windows-installer
+          path: opspilot-desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+
       - name: Build and publish Tauri app
+        if: github.event_name != 'workflow_dispatch'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

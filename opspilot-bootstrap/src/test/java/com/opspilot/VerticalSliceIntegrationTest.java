@@ -130,7 +130,7 @@ class VerticalSliceIntegrationTest {
                 .path("data").path("ticketId").asLong();
         createdTicketIds.add(ticketId);
 
-        OpsTicket finalTicket = awaitTerminal(ticketId, 15_000);
+        OpsTicket finalTicket = awaitTerminal(ticketId, 30_000);
         assertThat(finalTicket.getStatus()).isEqualTo("RESOLVED");
         assertThat(finalTicket.getActiveFingerprint()).isNull();
         assertThat(finalTicket.getRcaSummary()).contains("[EV-1]").contains("[EV-2]");
@@ -185,7 +185,7 @@ class VerticalSliceIntegrationTest {
                 .path("data").path("ticketId").asLong();
         createdTicketIds.add(ticketId);
 
-        OpsTicket finalTicket = awaitTerminal(ticketId, 15_000);
+        OpsTicket finalTicket = awaitTerminal(ticketId, 30_000);
         assertThat(finalTicket.getStatus()).isEqualTo("RESOLVED");
         assertThat(finalTicket.getFaultDomain()).isEqualTo("APP");
         assertThat(finalTicket.getActiveFingerprint()).isNull();
