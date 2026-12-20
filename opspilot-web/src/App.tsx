@@ -2379,6 +2379,7 @@ export default function App() {
                 ticket={selectedTicket}
                 events={selectedEvents}
                 actions={selectedActions}
+                mode={mode}
                 loading={eventsLoading}
                 replaying={replaying}
                 hitlBusy={hitlBusy}
@@ -2422,6 +2423,7 @@ export default function App() {
           <div key="projects" className="ops-view-enter min-w-0">
             <ProjectAccessView
               mode={mode}
+              authUser={authUser}
               projects={projects}
               selectedProjectId={selectedProjectId}
               statusSnapshot={projectStatus}

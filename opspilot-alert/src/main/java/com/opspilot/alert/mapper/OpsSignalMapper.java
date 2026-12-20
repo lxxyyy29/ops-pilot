@@ -4,9 +4,22 @@ import com.opspilot.alert.entity.OpsSignal;
 import org.apache.ibatis.annotations.*;
 import java.util.List;
 @Mapper public interface OpsSignalMapper extends BaseMapper<OpsSignal> {
+ @Select("SELECT * FROM ops_signal ORDER BY id DESC LIMIT #{limit}")
+ List<OpsSignal> selectRecentAll(@Param("limit") int limit);
  @Select("SELECT * FROM ops_signal WHERE service_name=#{service} ORDER BY id DESC LIMIT #{limit}")
  List<OpsSignal> selectRecentByService(@Param("service") String service,@Param("limit") int limit);
+ @Select("SELECT * FROM ops_signal WHERE ticket_id IS NULL AND service_name=#{service} ORDER BY id DESC LIMIT #{limit}")
+ List<OpsSignal> selectRecentUnlinkedByService(@Param("service") String service,@Param("limit") int limit);
+ @Select("SELECT * FROM ops_signal WHERE ticket_id IS NULL ORDER BY id DESC LIMIT #{limit}")
+ List<OpsSignal> selectRecentUnlinkedAll(@Param("limit") int limit);
  /** 工单已关联信号，按时间顺序供证据 API 带出。 */
  @Select("SELECT * FROM ops_signal WHERE ticket_id=#{ticketId} ORDER BY id ASC LIMIT #{limit}")
  List<OpsSignal> selectByTicketId(@Param("ticketId") Long ticketId,@Param("limit") int limit);
+ /** 历史回填候选：未关联的 ERROR/FATAL，且服务名可识别。 */
+ @Select("SELECT * FROM ops_signal WHERE ticket_id IS NULL AND severity IN ('ERROR','FATAL') "
+       + "AND service_name IS NOT NULL AND service_name <> '' AND service_name <> 'unknown' ORDER BY id ASC LIMIT #{limit}")
+ List<OpsSignal> selectUnlinkedError(@Param("limit") int limit);
+ /** 仅当仍未关联时回填，重复执行/并发下不覆盖已有归属。返回影响行数。 */
+ @Update("UPDATE ops_signal SET ticket_id=#{ticketId} WHERE id=#{id} AND ticket_id IS NULL")
+ int updateTicketIdIfUnlinked(@Param("id") Long id,@Param("ticketId") Long ticketId);
 }

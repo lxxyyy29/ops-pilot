@@ -1,7 +1,12 @@
 import type {
+  ApiAuditRecord,
+  ApiKeyView,
+  BackfillResult,
   CacheStats,
   CircuitBreakerSnapshot,
+  CreatedApiKeyView,
   DiscoverDraftResponse,
+  EvidenceBundle,
   FaultDomain,
   GovernanceStatus,
   HitlDecisionResult,
@@ -17,6 +22,7 @@ import type {
   SimFaultDomain,
   SimulatorStatus,
   SourceSnippetEvidence,
+  UniversalSignalRecord,
 } from '../types/opspilot';
 
 interface ApiResult<T> {
@@ -357,4 +363,35 @@ export const liveApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // v1.0/v1.1 通用接入、只读证据包、历史信号回填、API Key 与调用审计
+  getTicketEvidence: (ticketNo: string) =>
+    requestJson<EvidenceBundle>(`/api/evidence/tickets/${encodeURIComponent(ticketNo)}`),
+  listIngestSources: () => requestJson<string[]>('/api/ingest/sources'),
+  listSignals: (params?: { service?: string; unlinkedOnly?: boolean; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.service && params.service.trim()) qs.set('service', params.service.trim());
+    if (params?.unlinkedOnly) qs.set('unlinkedOnly', 'true');
+    qs.set('limit', String(params?.limit ?? 50));
+    return requestJson<UniversalSignalRecord[]>(`/api/ingest/signals?${qs.toString()}`);
+  },
+  backfillSignals: (limit = 100) =>
+    requestJson<BackfillResult>(`/api/ingest/backfill?limit=${limit}`, { method: 'POST' }),
+  listApiKeys: () => requestJson<ApiKeyView[]>('/api/admin/api-keys'),
+  createApiKey: (keyName: string, role: string) =>
+    requestJson<CreatedApiKeyView>('/api/admin/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({ keyName, role }),
+    }),
+  setApiKeyEnabled: (id: number, enabled: boolean) =>
+    requestJson<{ id: number; enabled: boolean }>(
+      `/api/admin/api-keys/${id}/enabled?enabled=${enabled}`,
+      { method: 'PUT' },
+    ),
+  deleteApiKey: (id: number) =>
+    requestJson<{ deleted: boolean; id: number }>(`/api/admin/api-keys/${id}`, {
+      method: 'DELETE',
+    }),
+  listApiAudit: (limit = 50) =>
+    requestJson<ApiAuditRecord[]>(`/api/admin/api-keys/audit?limit=${limit}`),
 };

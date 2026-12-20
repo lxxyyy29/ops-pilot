@@ -14,9 +14,17 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
-import { Fragment, useCallback, useId, useMemo, useState, type CSSProperties } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
+import { liveApi } from '../api/opspilotApi';
 import { exportTicketReport } from '../utils/report';
-import type { EvidenceEntry, OpsTicket, OpsTicketAction, OpsTicketEvent, RcaVerdict } from '../types/opspilot';
+import type {
+  EvidenceEntry,
+  EvidenceSignalView,
+  OpsTicket,
+  OpsTicketAction,
+  OpsTicketEvent,
+  RcaVerdict,
+} from '../types/opspilot';
 import { AnimatedNumber } from './AnimatedNumber';
 import { JsonTerminalBlock } from './JsonTerminalBlock';
 import { formatStatusLabel, getStatusVisual } from './TicketQueuePanel';
@@ -26,6 +34,7 @@ interface AgentTimelineStageProps {
   ticket: OpsTicket | null;
   events: OpsTicketEvent[];
   actions: OpsTicketAction[];
+  mode?: 'live' | 'demo';
   loading?: boolean;
   replaying: boolean;
   hitlBusy: boolean;
@@ -302,6 +311,7 @@ export function AgentTimelineStage({
   ticket,
   events,
   actions,
+  mode = 'demo',
   loading = false,
   replaying,
   hitlBusy,
@@ -314,7 +324,38 @@ export function AgentTimelineStage({
   const [expandedEvId, setExpandedEvId] = useState<string | null>(null);
   const [highlightedEvId, setHighlightedEvId] = useState<string | null>(null);
   const [copiedTicketNo, setCopiedTicketNo] = useState(false);
+  const [linkedSignals, setLinkedSignals] = useState<EvidenceSignalView[]>([]);
+  const [signalsLoading, setSignalsLoading] = useState(false);
   const formIdPrefix = useId();
+
+  useEffect(() => {
+    if (mode !== 'live' || !ticket?.ticketNo) {
+      setLinkedSignals([]);
+      return;
+    }
+    let cancelled = false;
+    setSignalsLoading(true);
+    liveApi
+      .getTicketEvidence(ticket.ticketNo)
+      .then((bundle) => {
+        if (!cancelled) {
+          setLinkedSignals(Array.isArray(bundle.signals) ? bundle.signals : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLinkedSignals([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSignalsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, ticket?.ticketNo, ticket?.status]);
 
   const evidenceList = useMemo<EvidenceEntry[]>(() => {
     if (!ticket?.evidenceSnapshot) return [];
@@ -1003,6 +1044,62 @@ export function AgentTimelineStage({
                   />
                 </article>
               ))
+            )}
+
+            {/* 外部接入关联信号（来自只读证据 API，已剔除内部指纹与告警原文） */}
+            {(mode === 'live' && (signalsLoading || linkedSignals.length > 0)) && (
+              <article className="ops-evidence-card">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="ops-eyebrow">UNIVERSAL SIGNALS</span>
+                    <h3 className="m-0 text-[14px] font-semibold text-ink-1">
+                      外部接入关联信号（{linkedSignals.length} 条 · 不含内部指纹）
+                    </h3>
+                  </div>
+                  <span className="ops-mono-chip">GET /api/evidence/tickets/{ticket.ticketNo}</span>
+                </div>
+                {signalsLoading && linkedSignals.length === 0 ? (
+                  <div className="text-xs text-ink-3 ops-mono">正在读取关联信号...</div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {linkedSignals.map((sig) => (
+                      <div
+                        key={sig.id}
+                        className="rounded-[8px] border border-line-1 bg-surface-2 px-3 py-2 flex flex-col gap-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="ops-mono-chip">{sig.source}</span>
+                            <span
+                              className={`ops-badge ${
+                                sig.severity === 'FATAL' || sig.severity === 'ERROR'
+                                  ? 'ops-badge-danger'
+                                  : sig.severity === 'WARN'
+                                    ? 'ops-badge-warn'
+                                    : 'ops-badge-ok'
+                              }`}
+                            >
+                              {sig.severity}
+                            </span>
+                          </div>
+                          <span className="ops-mono text-[11px] text-ink-3">
+                            {sig.signalTime || sig.createTime || '—'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-ink-1 leading-relaxed">{sig.message}</div>
+                        {sig.attributes && Object.keys(sig.attributes).length > 0 && (
+                          <details className="ops-log-disclosure">
+                            <summary>查看信号属性 (attributes)</summary>
+                            <div className="mt-1.5">
+                              <JsonTerminalBlock data={sig.attributes} maxHeight={160} />
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
             )}
           </div>
         )}

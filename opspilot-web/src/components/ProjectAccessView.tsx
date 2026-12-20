@@ -40,13 +40,16 @@ import type {
   SourceSnippetEvidence,
   TopologyNode,
 } from '../types/opspilot';
+import type { AuthUser } from '../api/opspilotApi';
 import { AnimatedNumber } from './AnimatedNumber';
 import { PageHeader } from './PageHeader';
+import { ApiKeyAuditPanel, SignalsIngestPanel } from './SignalAndKeyHub';
 import { TopologyReductionSvg } from './TopologyReductionSvg';
 import { DashboardEmptyState, TopologyTableSkeleton } from './UiStates';
 
 interface ProjectAccessViewProps {
   mode: 'live' | 'demo';
+  authUser?: AuthUser | null;
   projects: ProjectProfile[];
   selectedProjectId: number | null;
   statusSnapshot: ProjectStatusSnapshot | null;
@@ -128,6 +131,7 @@ function profileToForm(p: ProjectProfile): ProjectUpsertRequest {
 
 export function ProjectAccessView({
   mode,
+  authUser = null,
   projects,
   selectedProjectId,
   statusSnapshot,
@@ -146,6 +150,7 @@ export function ProjectAccessView({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
 
+  const [hubTab, setHubTab] = useState<'topology' | 'signals' | 'keys'>('topology');
   const [modalOpen, setModalOpen] = useState(false);
   const [deployEnv, setDeployEnv] = useState<'local' | 'remote'>('local');
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -687,9 +692,9 @@ export function ProjectAccessView({
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        eyebrow="04 / SERVICE TOPOLOGY"
-        title="我的项目监控"
-        lead="零侵入接入本机或云服务器项目：自动归约依赖拓扑根因，并穿透容器日志锁定报错代码行。"
+        eyebrow="04 / ACCESS & TOPOLOGY"
+        title="我的项目监控与接入中心"
+        lead="零侵入接入本机/远端项目与任意语言信号：自动归约依赖拓扑根因，并给外部 AI 助手签发可撤销的只读证据凭证 (MCP · API Key)。"
         action={
           <button
             type="button"
@@ -702,6 +707,46 @@ export function ProjectAccessView({
         }
       />
 
+      <div className="flex items-center gap-2 flex-wrap" role="tablist" aria-label="接入中心分区">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={hubTab === 'topology'}
+          className={hubTab === 'topology' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          onClick={() => setHubTab('topology')}
+        >
+          项目监控与拓扑 (Topology)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={hubTab === 'signals'}
+          className={hubTab === 'signals' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          onClick={() => setHubTab('signals')}
+        >
+          通用信号接入 (Universal Ingest)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={hubTab === 'keys'}
+          className={hubTab === 'keys' ? 'ops-btn-volt !min-h-[32px] !text-xs' : 'ops-btn-ghost !min-h-[32px] !text-xs'}
+          onClick={() => setHubTab('keys')}
+        >
+          AI 凭证与审计 (API Key · MCP)
+        </button>
+      </div>
+
+      {hubTab === 'signals' && (
+        <SignalsIngestPanel mode={mode} authUser={authUser} onOpenTicket={onOpenTicket} />
+      )}
+
+      {hubTab === 'keys' && (
+        <ApiKeyAuditPanel mode={mode} authUser={authUser} />
+      )}
+
+      {hubTab === 'topology' && (
+      <>
       {/* 顶部项目条：项目名 + 20px 状态读数 + 操作组（唯一实心青柠「立即体检」） */}
       <section className="ops-panel p-4 flex flex-col gap-3" aria-label="当前监控项目概览">
         <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -1325,6 +1370,9 @@ export function ProjectAccessView({
             </details>
           )}
         </section>
+      )}
+
+      </>
       )}
 
       {/* 原生 <dialog> 新建/编辑项目档案弹窗 */}

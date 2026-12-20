@@ -25,6 +25,25 @@ class SignalAdapterTest {
         assertEquals("WARN", out.get(0).severity());
     }
 
+    @Test void otlpTracesErrorAndException() {
+        String payload = "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"order\"}}]},"
+            + "\"scopeSpans\":[{\"spans\":["
+            + "{\"traceId\":\"tr1\",\"spanId\":\"sp1\",\"name\":\"POST /orders\",\"status\":{\"code\":2,\"message\":\"db timeout\"},\"startTimeUnixNano\":\"1734500000\"},"
+            + "{\"traceId\":\"tr2\",\"spanId\":\"sp2\",\"name\":\"GET /ok\",\"status\":{\"code\":\"STATUS_CODE_OK\"}},"
+            + "{\"traceId\":\"tr3\",\"spanId\":\"sp3\",\"name\":\"charge\",\"events\":[{\"name\":\"exception\",\"attributes\":[{\"key\":\"exception.type\",\"value\":{\"stringValue\":\"TimeoutError\"}},{\"key\":\"exception.message\",\"value\":{\"stringValue\":\"read timed out\"}}]}]}"
+            + "]}]}]}";
+        var out = new OtlpJsonSignalAdapter(mapper).parse(payload);
+        assertEquals(3, out.size());
+        assertEquals("order", out.get(0).serviceName());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("span", out.get(0).attributes().get("kind"));
+        assertEquals("tr1", out.get(0).attributes().get("traceId"));
+        assertEquals("INFO", out.get(1).severity());
+        assertEquals("ERROR", out.get(2).severity());
+        assertEquals("TimeoutError", out.get(2).attributes().get("exceptionType"));
+        assertTrue(out.get(2).message().contains("read timed out"));
+    }
+
     @Test void healthDown() {
         var out = new HealthSignalAdapter(mapper).parse("{\"status\":\"DOWN\",\"service\":\"demo\",\"components\":{\"db\":{\"status\":\"DOWN\"}}}");
         assertEquals("ERROR", out.get(0).severity());
@@ -32,9 +51,41 @@ class SignalAdapterTest {
     }
 
     @Test void prometheusText() {
-        var out = new PrometheusTextSignalAdapter().parse("# HELP x y\nhttp_requests_total{job=\"api\"} 42\n");
-        assertEquals(1, out.size());
+        String payload = "# HELP x y\n"
+            + "http_requests_total{job=\"api\",status=\"500\",secret_label=\"hide\"} 42 1734500000\n"
+            + "up{service=\"pay\",instance=\"10.0.0.1:8080\"} 0\n";
+        var out = new PrometheusTextSignalAdapter().parse(payload);
+        assertEquals(2, out.size());
         assertEquals("http_requests_total", out.get(0).attributes().get("metric"));
         assertEquals("42", out.get(0).attributes().get("value"));
+        assertEquals("api", out.get(0).serviceName());
+        assertEquals("500", out.get(0).attributes().get("status"));
+        assertNull(out.get(0).attributes().get("secret_label"));
+        assertEquals("INFO", out.get(0).severity());
+        assertEquals("pay", out.get(1).serviceName());
+        assertEquals("ERROR", out.get(1).severity());
+    }
+
+    @Test void dockerDieNonZero() {
+        String payload = "{\"Type\":\"container\",\"Action\":\"die\",\"Actor\":{\"ID\":\"abcdef1234567890\","
+            + "\"Attributes\":{\"name\":\"pay-1\",\"image\":\"pay:latest\",\"exitCode\":\"137\","
+            + "\"com.docker.compose.service\":\"pay\"}},\"time\":1734500000}";
+        var out = new DockerSignalAdapter(mapper).parse(payload);
+        assertEquals(1, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("pay", out.get(0).serviceName());
+        assertEquals("137", out.get(0).attributes().get("exitCode"));
+        assertEquals("abcdef123456", out.get(0).attributes().get("containerId"));
+    }
+
+    @Test void dockerOomAndStartNdjson() {
+        String payload = "{\"Type\":\"container\",\"Action\":\"oom\",\"Actor\":{\"Attributes\":{\"name\":\"api\",\"image\":\"api:1\"}}}\n"
+            + "{\"Type\":\"container\",\"Action\":\"start\",\"Actor\":{\"Attributes\":{\"name\":\"api\",\"image\":\"api:1\"}}}\n"
+            + "{\"Type\":\"image\",\"Action\":\"pull\",\"Actor\":{\"Attributes\":{\"name\":\"api:1\"}}}";
+        var out = new DockerSignalAdapter(mapper).parse(payload);
+        assertEquals(2, out.size());
+        assertEquals("FATAL", out.get(0).severity());
+        assertEquals("INFO", out.get(1).severity());
+        assertEquals("api", out.get(0).serviceName());
     }
 }

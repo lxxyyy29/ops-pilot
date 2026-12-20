@@ -32,7 +32,7 @@ jobs:
       - name: Run non-Spring unit tests
         run: >
           mvn -B -pl opspilot-bootstrap -am test
-          -Dtest=ExecutorIsolationTest,TargetProjectDiscoveryAndReducerTest,ProjectDeepProbeAndSandboxTest,ProjectRemediationAdapterTest,JwtTokenServiceTest,WebhookSignatureVerifierTest,JacksonConfigTest
+          -Dtest=ExecutorIsolationTest,TargetProjectDiscoveryAndReducerTest,ProjectDeepProbeAndSandboxTest,ProjectRemediationAdapterTest,JwtTokenServiceTest,WebhookSignatureVerifierTest,JacksonConfigTest,EvidenceControllerTest,SignalAdapterTest,SignalIngestServiceTest,ApiKeyServiceTest
           -Dsurefire.failIfNoSpecifiedTests=false
 
   web:

@@ -10,8 +10,10 @@ import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 信号落库进证据链：归一信号持久化，并保守关联工单。
@@ -53,14 +55,53 @@ public class SignalIngestService {
 
     /** 返回唯一活跃工单 ID；不满足保守条件返回 null。 */
     Long linkTicket(UniversalSignal s) {
-        if (s.serviceName() == null || s.serviceName().isBlank() || "unknown".equals(s.serviceName())) return null;
-        if (!"ERROR".equals(s.severity()) && !"FATAL".equals(s.severity())) return null;
-        List<OpsTicket> active = ticketMapper.selectActiveByService(s.serviceName(), 2);
+        return resolveUniqueTicket(s.serviceName(), s.severity());
+    }
+
+    private Long resolveUniqueTicket(String serviceName, String severity) {
+        if (serviceName == null || serviceName.isBlank() || "unknown".equals(serviceName)) return null;
+        if (!"ERROR".equals(severity) && !"FATAL".equals(severity)) return null;
+        List<OpsTicket> active = ticketMapper.selectActiveByService(serviceName, 2);
         return active != null && active.size() == 1 ? active.get(0).getId() : null;
     }
 
+    public record BackfillResult(int scanned, int linked, int skipped) {}
+
+    /**
+     * 历史信号回填：工单在信号之后才建、或当时多张活跃工单未关联的，事后按同一保守规则补挂。
+     * 同一服务只查一次活跃工单；更新带 ticket_id IS NULL 条件，重复执行幂等、不覆盖已有归属。
+     */
+    public BackfillResult backfillUnlinked(int limit) {
+        List<OpsSignal> candidates = mapper.selectUnlinkedError(Math.min(Math.max(limit, 1), 500));
+        if (candidates == null || candidates.isEmpty()) return new BackfillResult(0, 0, 0);
+        Map<String, Long> ticketByService = new HashMap<>();
+        int linked = 0;
+        for (OpsSignal e : candidates) {
+            // containsKey 区分「查过且无唯一工单(null)」与「没查过」，避免同服务反复查询
+            if (!ticketByService.containsKey(e.getServiceName())) {
+                ticketByService.put(e.getServiceName(), resolveUniqueTicket(e.getServiceName(), e.getSeverity()));
+            }
+            Long ticketId = ticketByService.get(e.getServiceName());
+            if (ticketId != null && mapper.updateTicketIdIfUnlinked(e.getId(), ticketId) == 1) linked++;
+        }
+        return new BackfillResult(candidates.size(), linked, candidates.size() - linked);
+    }
+
     public List<OpsSignal> recent(String service, int limit) {
-        return mapper.selectRecentByService(service, Math.min(Math.max(limit, 1), 200));
+        return recent(service, false, limit);
+    }
+
+    public List<OpsSignal> recent(String service, boolean unlinkedOnly, int limit) {
+        int clamped = Math.min(Math.max(limit, 1), 200);
+        boolean hasService = service != null && !service.isBlank();
+        if (unlinkedOnly) {
+            return hasService
+                    ? mapper.selectRecentUnlinkedByService(service.trim(), clamped)
+                    : mapper.selectRecentUnlinkedAll(clamped);
+        }
+        return hasService
+                ? mapper.selectRecentByService(service.trim(), clamped)
+                : mapper.selectRecentAll(clamped);
     }
 
     public List<OpsSignal> byTicket(Long ticketId, int limit) {

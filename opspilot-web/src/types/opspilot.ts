@@ -433,3 +433,86 @@ export interface ProjectDiagnoseResult {
   rcaSummary: string | null;
   rcaVerdict: RcaVerdict | null;
 }
+
+export interface EvidenceSignalView {
+  id: number;
+  source: string;
+  severity: string;
+  message: string;
+  signalTime: string | null;
+  attributes: Record<string, unknown> | null;
+  createTime: string | null;
+}
+
+export interface EvidenceBundle {
+  ticketNo: string;
+  serviceName: string;
+  faultDomain: string;
+  severity: string;
+  status: string;
+  rcaSummary: string | null;
+  rcaVerdict: RcaVerdict | null;
+  evidenceSnapshot: string | null;
+  events: Array<{
+    id: number;
+    eventType: string;
+    agentName: string;
+    payload: unknown;
+    createTime: string | null;
+  }>;
+  signals: EvidenceSignalView[];
+  updateTime: string | null;
+}
+
+export interface UniversalSignalRecord {
+  id: number;
+  source: string;
+  serviceName: string | null;
+  severity: string;
+  message: string | null;
+  signalTime: string | null;
+  attributesJson: string | null;
+  fingerprint: string;
+  ticketId: number | null;
+  createTime: string | null;
+}
+
+export interface BackfillResult {
+  scanned: number;
+  linked: number;
+  skipped: number;
+}
+
+export interface ApiKeyView {
+  id: number;
+  keyName: string;
+  keyPrefix: string;
+  role: 'VIEWER' | 'ONCALL_SRE' | 'ADMIN' | string;
+  enabled: boolean;
+  lastUsedAt: string | null;
+  createTime: string | null;
+  totalCalls: number;
+  errorCalls: number;
+  avgCostMs: number;
+}
+
+export interface CreatedApiKeyView {
+  id: number;
+  keyName: string;
+  keyPrefix: string;
+  role: string;
+  enabled: boolean;
+  plainKey: string;
+  createTime: string | null;
+}
+
+export interface ApiAuditRecord {
+  id: number;
+  apiKeyId: number | null;
+  principal: string | null;
+  method: string;
+  path: string;
+  statusCode: number | null;
+  costMs: number;
+  createTime: string | null;
+}

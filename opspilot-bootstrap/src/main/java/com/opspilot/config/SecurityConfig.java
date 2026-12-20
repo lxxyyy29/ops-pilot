@@ -83,6 +83,7 @@ public class SecurityConfig {
                                 "/api/tickets/**",
                                 "/api/evidence/**",
                                 "/api/ingest/signals",
+                                "/api/ingest/sources",
                                 "/api/projects/**",
                                 "/api/kb/**",
                                 "/api/governance/status",
@@ -103,8 +104,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/projects/**").hasAnyRole("ONCALL_SRE", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/projects/**").hasRole("ADMIN")
 
-                        // 高危故障靶场与熔断器重置：仅 ADMIN
-                        .requestMatchers("/api/simulator/fault/**", "/api/governance/circuit/reset").hasRole("ADMIN")
+                        // 高危故障靶场、熔断器重置与 API Key 管理/审计：仅 ADMIN
+                        .requestMatchers("/api/simulator/fault/**", "/api/governance/circuit/reset", "/api/admin/**").hasRole("ADMIN")
 
                         .anyRequest().authenticated()
                 )
