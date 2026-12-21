@@ -1,6 +1,13 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-21（**`1.4.0` 待推送**：真一键自动更新 + cloud-py-api 转发脚本；推 main 后建 `v1.4.0` tag 云端打包，用户更新到 1.4.0 后后续版本可一键更新。下方 1.3.0 段保留作历史，如冲突以 1.4.0 段为准）。
+更新：2026-12-21（**`1.5.0`**：修桌面 WebView 不吃 agent 点击/输入、接入页点不进去。下方 1.4.0 段保留作历史，如冲突以 1.5.0 段为准）。
+
+## 当前最新状态（2026-12-21 · `1.5.0` · 先读这一段）
+- **根因判断**：用户手点正常、Muse（UIA/合成输入）点/打不进去——WebView2 默认不建无障碍树，自动化找不到/调用不了控件；且启动后主窗口未主动聚焦，键盘输入落空；导航按钮可访问名含描述+短标签重复文本，精确匹配失败。
+- **修复**：① `tauri.conf.json` 窗口 `focus:true` + `additionalBrowserArgs` 保留 wry 默认参数并加 `--force-renderer-accessibility`（强制 Chromium 建无障碍树，UIA 可见可调用）；② Rust `setup` 末尾 `show_main_window` 显示并聚焦；③ 主导航/接入页分区页签/「接入新项目」加干净 `aria-label`+`data-testid`（nav-projects、access-tab-* 等），登录/设置/扫描路径输入框加 `aria-label`；④ CSS 子元素 `pointer-events:none`，点击命中恒为按钮本身；⑤ hash 深链 `#/projects`（及 command/chaos/resilience）直达对应页、视图与 hash 双向同步，Alt+1~4 保留。
+- **版本**：全线 1.4.0→1.5.0（根 pom+6 子模块、web/desktop package.json 与 lock 头部、tauri.conf、Cargo.toml/lock、compose 镜像标签）。1.4.0 已推 main（91427e3）并建 v1.4.0 tag。
+- **验证**：见本轮汇报（web 构建/静态检查）；桌面实机需装 1.5.0 后由 agent 实点接入页验证，装前不能宣称已实测通过。
+- **下一步**：推 main → 建 v1.5.0 tag 云端打包 → 用户更新（1.4.0 起可一键更新）→ agent 实点 `#/projects`/导航/输入框验证 → 继续 cloud-py-api 接入与 10 类项目实测。
 
 ## 当前最新状态（2026-12-21 · `1.4.0` · 先读这一段）
 - **真一键自动更新**：此前检查更新只跳下载页。现桌面端「设置 → 关于与更新」发现新版可点「立即更新」：Rust 命令 `download_and_install_update`（`opspilot-desktop/src-tauri/src/lib.rs`）只接受 `https://github.com/lxxyyy29/ops-pilot/releases/download/` 下 `-setup.exe` + 64 位 SHA256（前端取 GitHub API 资产 `digest`），PowerShell `Invoke-WebRequest` 下载到 TEMP、`Get-FileHash` 校验（不符删包报错）、隐藏 helper 等本进程退出后 NSIS `/S` 静默安装并拉起新版；URL/摘要/路径全经环境变量传，不拼脚本防注入。前端 `desktopBridge.installUpdate` + `SettingsModal` 立即更新按钮（Web 端/缺 digest 退回前往下载）；web 新增直依赖 `@tauri-apps/api ^2.13.0`（lock 已有该传递依赖 2.13.0，lock 根依赖已同步，`npm ci` 口径一致）。未用官方 tauri-plugin-updater：其签名私钥须进 GitHub Secrets 才能出包，当前无设置通道、强接会让 release 打包失败；待能设 Secrets 时可迁移。

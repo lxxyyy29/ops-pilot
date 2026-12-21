@@ -4466,3 +4466,9 @@ dialog.ops-dialog::backdrop {
 .ops-guide-table td {
   color: var(--text-secondary);
 }
+
+/* 自动化/UIA 点击：子元素不截获，命中目标恒为按钮本身 */
+.ops-nav-item > *,
+.ops-segmented-tab > * {
+  pointer-events: none;
+}

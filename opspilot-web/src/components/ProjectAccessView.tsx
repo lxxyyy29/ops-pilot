@@ -787,6 +787,8 @@ export function ProjectAccessView({
           <button
             type="button"
             className="ops-btn-ghost"
+            aria-label="接入新项目"
+            data-testid="access-create-project"
             onClick={() => openCreateModal('local')}
           >
             <Plus size={14} aria-hidden="true" />
@@ -801,6 +803,8 @@ export function ProjectAccessView({
           role="tab"
           aria-selected={hubTab === 'topology'}
           className={`ops-segmented-tab ${hubTab === 'topology' ? 'is-active' : ''}`}
+          aria-label="项目监控与拓扑"
+          data-testid="access-tab-topology"
           onClick={() => setHubTab('topology')}
         >
           项目监控与拓扑
@@ -810,6 +814,8 @@ export function ProjectAccessView({
           role="tab"
           aria-selected={hubTab === 'signals'}
           className={`ops-segmented-tab ${hubTab === 'signals' ? 'is-active' : ''}`}
+          aria-label="日志 / 变更信号接入"
+          data-testid="access-tab-signals"
           onClick={() => setHubTab('signals')}
         >
           日志 / 变更信号接入
@@ -819,6 +825,8 @@ export function ProjectAccessView({
           role="tab"
           aria-selected={hubTab === 'keys'}
           className={`ops-segmented-tab ${hubTab === 'keys' ? 'is-active' : ''}`}
+          aria-label="AI 凭证与审计 (MCP)"
+          data-testid="access-tab-keys"
           onClick={() => setHubTab('keys')}
         >
           AI 凭证与审计 (MCP)
@@ -828,6 +836,8 @@ export function ProjectAccessView({
           role="tab"
           aria-selected={hubTab === 'notify'}
           className={`ops-segmented-tab ${hubTab === 'notify' ? 'is-active' : ''}`}
+          aria-label="IM 通知与群卡片审批"
+          data-testid="access-tab-notify"
           onClick={() => setHubTab('notify')}
         >
           IM 通知与群卡片审批
@@ -1570,6 +1580,7 @@ export function ProjectAccessView({
                   <Input
                     className="ops-mono"
                     placeholder="例如：D:\workspace\my-project"
+                    aria-label="本机项目文件夹路径"
                     value={discoverPath}
                     onChange={(e) => setDiscoverPath(e.target.value)}
                   />

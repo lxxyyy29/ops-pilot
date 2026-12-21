@@ -155,6 +155,7 @@ export function SettingsModal({
             </label>
             <Input
               id="opspilot-api-base"
+              aria-label="API Base URL 后端地址"
               prefix={<Globe size={14} className="text-ink-3" aria-hidden="true" />}
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}

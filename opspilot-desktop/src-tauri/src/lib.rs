@@ -136,6 +136,9 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            // 启动即显示并聚焦主窗口：否则 WebView 未获焦点时，
+            // 自动化工具（UIA/合成输入）的点击与打字会落空、界面无反馈
+            show_main_window(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {

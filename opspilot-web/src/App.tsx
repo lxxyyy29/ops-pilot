@@ -321,7 +321,11 @@ const TERMINAL_TICKET_STATUSES = new Set([
 export default function App() {
   const initialDemo = useRef(createInitialDemoSnapshot()).current;
 
-  const [activeView, setActiveView] = useState<NavView>('command');
+  const [activeView, setActiveView] = useState<NavView>(() => {
+    // 支持 #/projects 等深链直达（含接入页），自动化工具无需先点导航
+    const h = typeof window !== 'undefined' ? window.location.hash.replace('#/', '') : '';
+    return h === 'chaos' || h === 'resilience' || h === 'projects' ? h : 'command';
+  });
   const [mode, setMode] = useState<'live' | 'demo'>('demo');
   const [backendOnline, setBackendOnline] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => getStoredAuthUser());
@@ -557,6 +561,20 @@ export default function App() {
       window.clearInterval(id);
     };
   }, [mode, showToast]);
+
+  // 深链同步：视图变化写回 hash，hash 变化切视图（接入页 #/projects）
+  useEffect(() => {
+    const target = `#/${activeView}`;
+    if (window.location.hash !== target) window.history.replaceState(null, '', target);
+  }, [activeView]);
+  useEffect(() => {
+    const onHash = () => {
+      const h = window.location.hash.replace('#/', '');
+      if (h === 'command' || h === 'chaos' || h === 'resilience' || h === 'projects') setActiveView(h);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   // 全局快捷键：Ctrl/⌘+K 命令面板，Alt+1~4 切换主导航
   useEffect(() => {
@@ -2122,6 +2140,8 @@ export default function App() {
             type="button"
             className={`ops-nav-item ${activeView === 'command' ? 'active' : ''}`}
             aria-current={activeView === 'command' ? 'page' : undefined}
+            aria-label="智能排障台"
+            data-testid="nav-command"
             onClick={() => setActiveView('command')}
           >
             <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
@@ -2148,6 +2168,8 @@ export default function App() {
             type="button"
             className={`ops-nav-item ${activeView === 'chaos' ? 'active' : ''}`}
             aria-current={activeView === 'chaos' ? 'page' : undefined}
+            aria-label="故障模拟实验室"
+            data-testid="nav-chaos"
             onClick={() => setActiveView('chaos')}
           >
             <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
@@ -2174,6 +2196,8 @@ export default function App() {
             type="button"
             className={`ops-nav-item ${activeView === 'resilience' ? 'active' : ''}`}
             aria-current={activeView === 'resilience' ? 'page' : undefined}
+            aria-label="系统安全防护"
+            data-testid="nav-resilience"
             onClick={() => setActiveView('resilience')}
           >
             <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">
@@ -2202,6 +2226,8 @@ export default function App() {
             type="button"
             className={`ops-nav-item ${activeView === 'projects' ? 'active' : ''}`}
             aria-current={activeView === 'projects' ? 'page' : undefined}
+            aria-label="项目接入与通知"
+            data-testid="nav-projects"
             onClick={() => setActiveView('projects')}
           >
             <div className="ops-nav-desktop-row flex items-center justify-between gap-2 w-full">

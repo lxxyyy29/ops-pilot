@@ -70,6 +70,7 @@ export function LoginModal({ open, onCancel, onSuccess, hint }: LoginModalProps)
           </label>
           <Input
             id="opspilot-login-user"
+            aria-label="账号"
             prefix={<User size={14} className="text-ink-3" aria-hidden="true" />}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -84,6 +85,7 @@ export function LoginModal({ open, onCancel, onSuccess, hint }: LoginModalProps)
           </label>
           <Input.Password
             id="opspilot-login-pass"
+            aria-label="密码"
             prefix={<Lock size={14} className="text-ink-3" aria-hidden="true" />}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
