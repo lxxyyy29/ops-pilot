@@ -1,13 +1,13 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-21（**`1.3.0` 待推送远端 `main`**；tag 由父 agent 浏览器建 `v1.3.0` 触发云端打包，桌面版更新后实测直连。下方 1.2.0 段保留作历史，如冲突以 1.3.0 段为准）。
+更新：2026-12-21（**`1.3.0` 已推送远端 `main`，提交 `3c4266d`（35 文件）**；tag 由父 agent 浏览器建 `v1.3.0` 触发云端打包，桌面版更新后实测直连。下方 1.2.0 段保留作历史，如冲突以 1.3.0 段为准）。
 
 ## 当前最新状态（2026-12-21 · `1.3.0` · 先读这一段）
 - **桌面直连点不动根因与修复**：后端容器 8080 不映射宿主机，桌面端旧默认指 `http://127.0.0.1:8080`，健康探测必失败且只弹 toast、停在演示模式，看起来像点不动。修复：未手动配置时自动探测 `18088`（演示栈）→`8080`（本机直跑）→`80`（标准栈）命中即用（仅内存不落盘）；连不上时打开连接设置并说明该填什么；设置页测试连通性直接探测输入地址并给出失败原因，不再先写存储。端口口径全仓统一：18088=演示栈 Web、80=标准栈 Web、8080=后端进程（仅本机直跑监听）。
 - **接入新项目补入口**：项目表单新增私有仓库只读令牌（`Input.Password`，只写不回显；服务端 `git_token_cipher` 列 AES-256-GCM 密文落库，复用 `NotifyCrypto`；DTO 只回 `gitTokenConfigured`；克隆经 `GIT_CONFIG_*` 环境变量注入 `http.extraHeader`，不进命令参数/日志/`.git/config`；`GIT_TERMINAL_PROMPT=0` 防无令牌挂起；编辑留空不修改、勾选可清除；演示模式不保存明文）。新增服务器信号配置（serverBaseUrl/health/logs/metrics/ingestSource/collectMode PUSH·PULL/intervalSec，落 `signal_config_json`，URL 走 SSRF 校验；PULL 自动派生 probeConfig 与 REMOTE_HTTP_TAIL 日志源；表单含连通性自检）。加密主密钥 `OPSPILOT_NOTIFY_ENCRYPTION_KEY` 已补 application.yml/.env.example（留空回退 JWT secret，定了别换）。
 - **文档**：新增 `docs/云端部署.md`（两种形态、规格、域名/HTTPS/反代 SSE、防火墙、桌面填公网地址、`.env` 必改清单含 LLM Key 位置、PUSH 持续转发 cron 示例与 PULL 拉取、私有令牌、排障表），README/五分钟接入/桌面 README 已链入并统一端口口径。
 - **版本**：全线 1.2.0→1.3.0（根 pom+6 子模块、web/desktop package.json 与 lock 头部、tauri.conf、Cargo.toml/lock、compose 镜像标签）。
-- **验证（诚实标注）**：本轮 VM 克隆内容触发执行风险检查，未在克隆内跑构建/单测；只做静态验证（改动文件括号配平、JSON 合法、引用完整性、密钥扫描）。新增单测 `ProjectGitTokenEnvTest`（3 例）已入 CI 非 Spring 列表，**以推送后 GitHub CI 结果为准**；桌面直连需 v1.3.0 打包更新后在用户电脑实测（演示栈起着时点直连应自动命中 18088 进登录）。
+- **验证（诚实标注）**：本轮 VM 克隆内容触发执行风险检查，未在克隆内跑构建/单测；只做静态验证（改动文件括号配平、JSON 合法、引用完整性、密钥扫描）。新增单测 `ProjectGitTokenEnvTest`（3 例）；`.github/workflows/ci.yml` 因连接器无 workflows 权限推送 403 未入远端（PC 本地已改，待有权限时补推），故该测试暂不在 CI 非 Spring 列表、只随 test-compile 编译，**以推送后 GitHub CI 结果为准**；桌面直连需 v1.3.0 打包更新后在用户电脑实测（演示栈起着时点直连应自动命中 18088 进登录）。
 - **下一步**：推 main → 建 v1.3.0 tag 云端打包 → 更新桌面版实测直连 → 按下方 10 类项目实测计划推进（cloud-py-api 为第 1 种）。
 
 ## 历史状态（2026-12-21 · `1.2.0`）
