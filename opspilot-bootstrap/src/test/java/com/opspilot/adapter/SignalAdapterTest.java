@@ -126,4 +126,68 @@ class SignalAdapterTest {
         String bad = "{}\nnot-json";
         assertEquals(0, new ChangeSignalAdapter(mapper).parse(bad).size());
     }
+
+    @Test void k8sOomKillingFatal() {
+        String payload = "{\"apiVersion\":\"v1\",\"kind\":\"Event\",\"type\":\"Warning\",\"reason\":\"OOMKilling\","
+            + "\"message\":\"Memory cgroup out of memory: Killed process 123 (java)\",\"count\":3,"
+            + "\"lastTimestamp\":\"2026-12-21T01:05:00Z\","
+            + "\"involvedObject\":{\"kind\":\"Pod\",\"namespace\":\"prod\",\"name\":\"pay-api-7d9f8c6b5-x2k9p\","
+            + "\"labels\":{\"app\":\"pay-api\",\"secret_label\":\"hide\"}},\"source\":{\"component\":\"kubelet\"}}";
+        var out = new K8sSignalAdapter(mapper).parse(payload);
+        assertEquals(1, out.size());
+        assertEquals("k8s", out.get(0).source());
+        assertEquals("FATAL", out.get(0).severity());
+        assertEquals("pay-api", out.get(0).serviceName());
+        assertEquals("OOMKilling", out.get(0).attributes().get("reason"));
+        assertEquals("prod", out.get(0).attributes().get("namespace"));
+        assertEquals("3", out.get(0).attributes().get("count"));
+        assertEquals("kubelet", out.get(0).attributes().get("reportingComponent"));
+        assertNull(out.get(0).attributes().get("secret_label")); // labels 不整包透传
+    }
+
+    @Test void k8sCrashLoopBackOffErrorAndServiceFromPodName() {
+        // events.k8s.io/v1 形态：regarding + note + series.count，无 labels 时去 Pod 哈希后缀
+        String payload = "{\"apiVersion\":\"events.k8s.io/v1\",\"kind\":\"Event\",\"type\":\"Warning\","
+            + "\"reason\":\"CrashLoopBackOff\",\"note\":\"Back-off restarting failed container\","
+            + "\"action\":\"Restarting\",\"eventTime\":\"2026-12-21T02:00:00Z\","
+            + "\"series\":{\"count\":12},\"reportingComponent\":\"kubelet\","
+            + "\"regarding\":{\"kind\":\"Pod\",\"namespace\":\"prod\",\"name\":\"order-svc-6f8d7c9b5a-q3w8e\"}}";
+        var out = new K8sSignalAdapter(mapper).parse(payload);
+        assertEquals(1, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("order-svc", out.get(0).serviceName());
+        assertEquals("12", out.get(0).attributes().get("count"));
+        assertEquals("Back-off restarting failed container", out.get(0).message());
+    }
+
+    @Test void k8sNormalInfoAndListItems() {
+        String payload = "{\"apiVersion\":\"v1\",\"kind\":\"List\",\"items\":["
+            + "{\"kind\":\"Event\",\"type\":\"Normal\",\"reason\":\"Started\",\"message\":\"Started container pay\","
+            + "\"involvedObject\":{\"kind\":\"Pod\",\"namespace\":\"prod\",\"name\":\"pay-0\","
+            + "\"labels\":{\"app.kubernetes.io/name\":\"pay\"}}},"
+            + "{\"kind\":\"Event\",\"type\":\"Warning\",\"reason\":\"FailedScheduling\","
+            + "\"message\":\"0/3 nodes are available\",\"involvedObject\":{\"kind\":\"Pod\",\"namespace\":\"prod\"}},"
+            + "{\"kind\":\"Event\",\"type\":\"Warning\",\"reason\":\"SomeCustomReason\",\"message\":\"odd\","
+            + "\"involvedObject\":{\"kind\":\"Deployment\",\"namespace\":\"prod\",\"name\":\"web\"}}]}";
+        var out = new K8sSignalAdapter(mapper).parse(payload);
+        assertEquals(3, out.size());
+        assertEquals("INFO", out.get(0).severity());
+        assertEquals("pay", out.get(0).serviceName());
+        assertEquals("ERROR", out.get(1).severity());
+        assertEquals("prod/Pod", out.get(1).serviceName()); // 无名无标签时 namespace/kind 兜底
+        assertEquals("WARN", out.get(2).severity()); // 未知 Warning 只记 WARN
+        assertEquals("web", out.get(2).serviceName());
+    }
+
+    @Test void k8sGarbageSkippedAndNdjson() {
+        assertEquals(0, new K8sSignalAdapter(mapper).parse("{}").size());
+        assertEquals(0, new K8sSignalAdapter(mapper).parse("not-json").size());
+        assertEquals(0, new K8sSignalAdapter(mapper).parse("{\"kind\":\"Pod\",\"metadata\":{\"name\":\"pay\"}}").size());
+        String ndjson = "{\"kind\":\"Event\",\"type\":\"Warning\",\"reason\":\"BackOff\",\"message\":\"backoff\","
+            + "\"involvedObject\":{\"kind\":\"Pod\",\"namespace\":\"prod\",\"name\":\"backup-abc12\"}}\nnot-json\n{}";
+        var out = new K8sSignalAdapter(mapper).parse(ndjson);
+        assertEquals(1, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("backup", out.get(0).serviceName());
+    }
 }
