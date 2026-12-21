@@ -1,6 +1,14 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-21（**`1.3.0` 已推送远端 `main`，提交 `3c4266d`（35 文件）**；tag 由父 agent 浏览器建 `v1.3.0` 触发云端打包，桌面版更新后实测直连。下方 1.2.0 段保留作历史，如冲突以 1.3.0 段为准）。
+更新：2026-12-21（**`1.4.0` 待推送**：真一键自动更新 + cloud-py-api 转发脚本；推 main 后建 `v1.4.0` tag 云端打包，用户更新到 1.4.0 后后续版本可一键更新。下方 1.3.0 段保留作历史，如冲突以 1.4.0 段为准）。
+
+## 当前最新状态（2026-12-21 · `1.4.0` · 先读这一段）
+- **真一键自动更新**：此前检查更新只跳下载页。现桌面端「设置 → 关于与更新」发现新版可点「立即更新」：Rust 命令 `download_and_install_update`（`opspilot-desktop/src-tauri/src/lib.rs`）只接受 `https://github.com/lxxyyy29/ops-pilot/releases/download/` 下 `-setup.exe` + 64 位 SHA256（前端取 GitHub API 资产 `digest`），PowerShell `Invoke-WebRequest` 下载到 TEMP、`Get-FileHash` 校验（不符删包报错）、隐藏 helper 等本进程退出后 NSIS `/S` 静默安装并拉起新版；URL/摘要/路径全经环境变量传，不拼脚本防注入。前端 `desktopBridge.installUpdate` + `SettingsModal` 立即更新按钮（Web 端/缺 digest 退回前往下载）；web 新增直依赖 `@tauri-apps/api ^2.13.0`（lock 已有该传递依赖 2.13.0，lock 根依赖已同步，`npm ci` 口径一致）。未用官方 tauri-plugin-updater：其签名私钥须进 GitHub Secrets 才能出包，当前无设置通道、强接会让 release 打包失败；待能设 Secrets 时可迁移。
+- **cloud-py-api 接入继续**：新增 `examples/cloud-py-api/forward.py`（纯标准库）：周期拉云端 `/health`+`/metrics` 转发 `POST /api/ingest/{health,prometheus}`（`TARGET_BASE`/`OPSPILOT_BASE`/`OPSPILOT_API_KEY`，`--dry-run` 干跑）。2026-12-21 VM 实测：正常 `health 200 status=ok`；故障注入 `/fault/on` 后 `503 status=fault`（适配器判 ERROR）；`/fault/off` 恢复 200。本地演示栈真转发落库/建单关联仍待桌面更新后在用户电脑验证（VM 连不到本地 18088）。
+- **版本**：全线 1.3.0→1.4.0（根 pom+6 子模块、web/desktop package.json 与 lock 头部、tauri.conf、Cargo.toml/lock、compose 镜像标签）。
+- **验证（诚实标注）**：克隆内容触发执行风险检查，未在克隆内跑构建/单测；静态验证见本轮汇报（JSON 合法、括号配平、版本残留、密钥扫描）；forward.py 已对云端真服务 dry-run + 故障注入往返实测通过。Rust/TS 以推送后 GitHub CI + release 打包为准；一键更新需装上 1.4.0 后等下一版实测（1.3.0 升 1.4.0 仍手动下载一次）。
+- **下一步**：推 main → 建 v1.4.0 tag 云端打包 → 用户更新桌面版 → 本地演示栈跑 forward.py 真转发验落库/关联/证据 → 继续 10 类项目实测（cloud-py-api 至少 3 天）。
+
 
 ## 当前最新状态（2026-12-21 · `1.3.0` · 先读这一段）
 - **桌面直连点不动根因与修复**：后端容器 8080 不映射宿主机，桌面端旧默认指 `http://127.0.0.1:8080`，健康探测必失败且只弹 toast、停在演示模式，看起来像点不动。修复：未手动配置时自动探测 `18088`（演示栈）→`8080`（本机直跑）→`80`（标准栈）命中即用（仅内存不落盘）；连不上时打开连接设置并说明该填什么；设置页测试连通性直接探测输入地址并给出失败原因，不再先写存储。端口口径全仓统一：18088=演示栈 Web、80=标准栈 Web、8080=后端进程（仅本机直跑监听）。

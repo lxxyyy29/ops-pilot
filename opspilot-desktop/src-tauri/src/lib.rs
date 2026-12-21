@@ -5,6 +5,55 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+/// 一键更新：下载 GitHub Release 的 NSIS 安装包，校验 SHA256 后静默安装并重启。
+/// 只接受本仓库 Release 资产地址 + 64 位十六进制摘要，防止前端被注入任意程序地址。
+/// 官方 tauri-plugin-updater 需签名私钥进 CI Secrets 才能出包，当前无该通道，
+/// 故用 GitHub API 资产 digest 做完整性校验（HTTPS + SHA256 双重保证）。
+#[tauri::command]
+async fn download_and_install_update(app: AppHandle, url: String, sha256: String) -> Result<(), String> {
+    const PREFIX: &str = "https://github.com/lxxyyy29/ops-pilot/releases/download/";
+    if !url.starts_with(PREFIX) || !url.ends_with("-setup.exe") {
+        return Err("更新地址不合法：只接受本仓库 Release 的安装包".to_string());
+    }
+    let sha = sha256.trim().to_ascii_lowercase();
+    if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("更新包缺少 SHA256 校验值，已拒绝自动安装，请前往下载页手动更新".to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, url, sha);
+        Err("自动更新目前仅支持 Windows 桌面端".to_string())
+    }
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        // URL/摘要/路径全部经环境变量传入，不拼进脚本字符串，杜绝命令注入
+        let script = concat!(
+            "$ErrorActionPreference='Stop';[Net.ServicePointManager]::SecurityProtocol='Tls12';",
+            "$dst=Join-Path $env:TEMP 'OpsPilot-update-setup.exe';",
+            "Invoke-WebRequest -Uri $env:OPSPILOT_UPDATE_URL -OutFile $dst -UseBasicParsing;",
+            "$hash=(Get-FileHash -Path $dst -Algorithm SHA256).Hash.ToLower();",
+            "if($hash -ne $env:OPSPILOT_UPDATE_SHA256){Remove-Item $dst -Force -ErrorAction SilentlyContinue;throw 'SHA256 mismatch'};",
+            "$env:OPSPILOT_UPDATE_DST=$dst;",
+            "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',",
+            "'Start-Sleep -Seconds 2; Start-Process -FilePath $env:OPSPILOT_UPDATE_DST -ArgumentList '/S' -Wait; Start-Process -FilePath $env:OPSPILOT_UPDATE_EXE'"
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .env("OPSPILOT_UPDATE_URL", &url)
+            .env("OPSPILOT_UPDATE_SHA256", &sha)
+            .env("OPSPILOT_UPDATE_EXE", &exe)
+            .status()
+            .map_err(|e| format!("启动更新下载失败：{e}"))?;
+        if !status.success() {
+            return Err("更新包下载或校验失败，请检查网络后重试，或前往下载页手动更新".to_string());
+        }
+        // 安装器由隐藏的 helper 在本进程退出后静默运行，装完自动拉起新版
+        app.exit(0);
+        Ok(())
+    }
+}
+
 /// 切换主窗口显示 / 隐藏（托盘点击、全局快捷键共用）
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -34,6 +83,7 @@ pub fn run() {
     let toggle_shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO);
 
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![download_and_install_update])
         // 记住窗口位置 / 尺寸 / 最大化状态
         .plugin(tauri_plugin_window_state::Builder::default().build())
         // 用系统默认浏览器打开 GitHub / Release 等外链

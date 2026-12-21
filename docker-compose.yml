@@ -139,7 +139,7 @@ services:
     build:
       context: .
       dockerfile: opspilot-web/Dockerfile
-    image: opspilot-web:1.3.0
+    image: opspilot-web:1.4.0
     container_name: opspilot-web
     restart: unless-stopped
     depends_on:

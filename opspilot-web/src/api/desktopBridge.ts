@@ -111,6 +111,11 @@ export interface UpdateInfo {
   hasUpdate: boolean;
   releaseUrl: string;
   publishedAt: string | null;
+  /** NSIS 安装包直链（桌面端一键更新用），无资产时为 null */
+  downloadUrl: string | null;
+  /** GitHub 资产 SHA256 摘要（小写十六进制），缺失时拒绝自动安装 */
+  sha256: string | null;
+  assetName: string | null;
 }
 
 export function parseSemver(version: string): [number, number, number] {
@@ -148,15 +153,21 @@ export async function checkForUpdates(current: string = APP_VERSION): Promise<Up
       tag_name?: string;
       html_url?: string;
       published_at?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; digest?: string | null }>;
     };
     const tag = (data.tag_name ?? '').trim().replace(/^v/i, '');
     if (!tag) throw new Error('未获取到最新版本信息');
+    const asset = (data.assets ?? []).find((a) => (a.name ?? '').endsWith('-setup.exe'));
+    const digest = (asset?.digest ?? '').trim().toLowerCase();
     return {
       current,
       latest: tag,
       hasUpdate: isNewerVersion(tag, current),
       releaseUrl: data.html_url || RELEASES_URL,
       publishedAt: data.published_at ?? null,
+      downloadUrl: asset?.browser_download_url ?? null,
+      sha256: digest.startsWith('sha256:') ? digest.slice('sha256:'.length) : null,
+      assetName: asset?.name ?? null,
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -166,4 +177,17 @@ export async function checkForUpdates(current: string = APP_VERSION): Promise<Up
   } finally {
     window.clearTimeout(timer);
   }
+}
+/**
+ * 一键更新（仅桌面端）：调用 Rust 命令下载安装包、校验 SHA256、静默安装并自动重启。
+ * 成功时进程会退出并由安装 helper 拉起新版，本函数不会正常返回到 UI。
+ * Web 端或缺校验值时抛错，调用方应退回「前往下载」。
+ */
+export async function installUpdate(info: UpdateInfo): Promise<void> {
+  if (!isTauriRuntime()) throw new Error('Web 版不支持自动更新，请刷新页面或前往下载');
+  if (!info.downloadUrl || !info.sha256) {
+    throw new Error('新版安装包缺少校验信息，请前往下载页手动更新');
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('download_and_install_update', { url: info.downloadUrl, sha256: info.sha256 });
 }

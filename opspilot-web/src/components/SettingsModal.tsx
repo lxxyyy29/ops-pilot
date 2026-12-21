@@ -15,6 +15,7 @@ import {
   APP_VERSION,
   REPO_URL,
   checkForUpdates,
+  installUpdate,
   isDesktopApp,
   openExternalUrl,
   type UpdateInfo,
@@ -45,6 +46,7 @@ export function SettingsModal({
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState(false);
@@ -98,6 +100,19 @@ export function SettingsModal({
       setUpdateError(err instanceof Error ? err.message : String(err));
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    try {
+      onShowToast?.(`正在下载 v${updateInfo.latest} 并校验，完成后将自动安装重启…`);
+      await installUpdate(updateInfo);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setInstallingUpdate(false);
     }
   };
 
@@ -243,17 +258,35 @@ export function SettingsModal({
               description={
                 updateInfo.hasUpdate ? (
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span>GitHub Releases 已提供新版安装包。</span>
-                    <Button
-                      size="small"
-                      type="primary"
-                      icon={<ExternalLink size={12} aria-hidden="true" />}
-                      onClick={() => {
-                        void openExternalUrl(updateInfo.releaseUrl);
-                      }}
-                    >
-                      前往下载
-                    </Button>
+                    <span>
+                      {isDesktopApp() && updateInfo.downloadUrl && updateInfo.sha256
+                        ? '点「立即更新」自动下载、校验并安装重启，无需手动下载。'
+                        : 'GitHub Releases 已提供新版安装包。'}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {isDesktopApp() && updateInfo.downloadUrl && updateInfo.sha256 && (
+                        <Button
+                          size="small"
+                          type="primary"
+                          icon={<RefreshCw size={12} aria-hidden="true" />}
+                          loading={installingUpdate}
+                          onClick={() => {
+                            void handleInstallUpdate();
+                          }}
+                        >
+                          立即更新
+                        </Button>
+                      )}
+                      <Button
+                        size="small"
+                        icon={<ExternalLink size={12} aria-hidden="true" />}
+                        onClick={() => {
+                          void openExternalUrl(updateInfo.releaseUrl);
+                        }}
+                      >
+                        前往下载
+                      </Button>
+                    </span>
                   </div>
                 ) : undefined
               }

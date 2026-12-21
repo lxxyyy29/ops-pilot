@@ -1890,7 +1890,7 @@ export default function App() {
     try {
       const info = await checkForUpdates(APP_VERSION);
       if (info.hasUpdate) {
-        showToast(`发现新版本 v${info.latest}（当前 v${APP_VERSION}），可在「后端连接设置」中前往下载`);
+        showToast(`发现新版本 v${info.latest}（当前 v${APP_VERSION}），可在「设置 · 关于与更新」中一键更新`);
       } else {
         showToast(`当前已是最新版本 v${APP_VERSION}`);
       }
