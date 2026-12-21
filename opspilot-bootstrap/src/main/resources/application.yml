@@ -59,6 +59,9 @@ opspilot:
       api-key: ${OPSPILOT_EMBEDDING_API_KEY:}
       model: ${OPSPILOT_EMBEDDING_MODEL:text-embedding-v3}
       dimensions: 1024
+  notify:
+    # 密钥加密主密钥（通知渠道密钥 + 私有仓库令牌 AES-256-GCM）；留空则回退 JWT secret，生产建议单独设置且勿随意更换（换了旧密文解不开）
+    encryption-key: ${OPSPILOT_NOTIFY_ENCRYPTION_KEY:}
   simulator:
     enabled: ${OPSPILOT_SIMULATOR_ENABLED:true}
     db:

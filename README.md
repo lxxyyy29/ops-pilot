@@ -110,4 +110,4 @@ flowchart BT
    ```powershell
    docker compose up -d --build
    ```
-   浏览器访问 `http://127.0.0.1`，默认账号见 `.env.example`（`oncall-sre / sre123` 等，首次部署请改 `.env`）；直连后端需先登录，`viewer` 只读、`oncall-sre` 可审批、`admin` 可操作靶场。详细说明见 `README-PHASE1.md`，桌面端打包见 `opspilot-desktop/README.md`。
+   浏览器访问 `http://127.0.0.1`，默认账号见 `.env.example`（`oncall-sre / sre123` 等，首次部署请改 `.env`）；直连后端需先登录，`viewer` 只读、`oncall-sre` 可审批、`admin` 可操作靶场。详细说明见 `README-PHASE1.md`，桌面端打包见 `opspilot-desktop/README.md`，云端部署/信号接入/端口口径（18088 演示栈 · 80 标准栈 · 8080 仅本机直跑）见 `docs/云端部署.md`。

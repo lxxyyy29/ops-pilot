@@ -227,6 +227,17 @@ export interface ProbeConfig {
   metricsUrl: string | null;
 }
 
+/** 服务器信号配置：目标服务器的健康/日志/指标地址与采集方式（PULL=OpsPilot 拉取，PUSH=服务器定时转发到 /api/ingest/{source}） */
+export interface SignalConfig {
+  serverBaseUrl: string | null;
+  healthUrl: string | null;
+  logsUrl: string | null;
+  metricsUrl: string | null;
+  ingestSource: string | null;
+  collectMode: 'PUSH' | 'PULL' | string | null;
+  intervalSec: number | null;
+}
+
 export interface RemediationWebhookConfig {
   id: string;
   name: string;
@@ -254,6 +265,9 @@ export interface ProjectProfile {
   patrolIntervalSec: number;
   remediationWebhooks: RemediationWebhookConfig[];
   enabled: boolean;
+  /** 私有仓库令牌是否已保存（只回状态，永不回显明文） */
+  gitTokenConfigured?: boolean;
+  signalConfig?: SignalConfig | null;
   createTime: string | null;
   updateTime: string | null;
 }
@@ -274,6 +288,11 @@ export interface ProjectUpsertRequest {
   patrolIntervalSec: number;
   remediationWebhooks: RemediationWebhookConfig[];
   enabled: boolean;
+  /** 私有仓库只读令牌（只写不回显；留空=不修改已保存令牌，公开仓库不用填） */
+  gitAccessToken?: string | null;
+  /** true 时清除已保存的私有仓库令牌 */
+  clearGitAccessToken?: boolean;
+  signalConfig: SignalConfig | null;
 }
 
 export interface DiscoverDraftResponse {

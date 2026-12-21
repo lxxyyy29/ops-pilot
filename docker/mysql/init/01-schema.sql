@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS ops_target_project (
     patrol_enabled            TINYINT(1)   NOT NULL DEFAULT 0,
     patrol_interval_sec       INT          NOT NULL DEFAULT 60,
     remediation_webhooks_json JSON         NULL,
+    git_token_cipher          VARCHAR(1024) NULL COMMENT '私有仓库令牌 AES-256-GCM 密文（永不回显）',
+    signal_config_json        JSON         NULL COMMENT '服务器信号配置 health/logs/metrics',
     enabled                   TINYINT(1)   NOT NULL DEFAULT 1,
     create_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     update_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),

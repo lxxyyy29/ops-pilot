@@ -35,6 +35,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -497,10 +498,11 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED, "Git 沙箱路径逃逸拦截");
         }
 
+        Map<String, String> gitEnv = gitCredentialEnv(projectService.resolveGitAccessToken(projectKey));
         if (Files.exists(targetDir.resolve(".git"))) {
             commandRunner.run(
                     List.of("git", "-C", targetDir.toString(), "fetch", "--depth", "1", "origin", safeBranch),
-                    null, 15_000L, SafeCommandRunner.DEFAULT_MAX_BYTES
+                    null, 15_000L, SafeCommandRunner.DEFAULT_MAX_BYTES, gitEnv
             );
             commandRunner.run(
                     List.of("git", "-C", targetDir.toString(), "reset", "--hard", "FETCH_HEAD"),
@@ -510,7 +512,7 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             CommandOutput cloneOut = commandRunner.run(
                     List.of("git", "clone", "--depth", "1", "--branch", safeBranch, "--single-branch",
                             gitRepoUrl.trim(), targetDir.toString()),
-                    null, 20_000L, SafeCommandRunner.DEFAULT_MAX_BYTES
+                    null, 20_000L, SafeCommandRunner.DEFAULT_MAX_BYTES, gitEnv
             );
             if (!cloneOut.isSuccess()) {
                 throw new BizException(ErrorCode.INTERNAL_ERROR,
@@ -522,6 +524,24 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         } catch (IOException ex) {
             return targetDir;
         }
+    }
+
+    /**
+     * 私有仓库令牌注入方式：GIT_TERMINAL_PROMPT=0 防止无令牌时 git 挂起等输入；
+     * 有令牌时经 GIT_CONFIG_* 环境变量设置 http.extraHeader（Basic x-access-token），
+     * 令牌不进命令参数、不进日志、不落 .git/config。
+     */
+    static Map<String, String> gitCredentialEnv(String token) {
+        Map<String, String> env = new LinkedHashMap<>();
+        env.put("GIT_TERMINAL_PROMPT", "0");
+        if (token != null && !token.isBlank()) {
+            String basic = Base64.getEncoder().encodeToString(
+                    ("x-access-token:" + token.trim()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            env.put("GIT_CONFIG_COUNT", "1");
+            env.put("GIT_CONFIG_KEY_0", "http.extraHeader");
+            env.put("GIT_CONFIG_VALUE_0", "Authorization: Basic " + basic);
+        }
+        return Map.copyOf(env);
     }
 
     /**

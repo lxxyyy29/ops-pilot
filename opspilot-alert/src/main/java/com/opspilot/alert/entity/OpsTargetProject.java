@@ -60,6 +60,16 @@ public class OpsTargetProject {
      */
     private String remediationWebhooksJson;
 
+    /**
+     * 私有仓库只读令牌密文（AES-256-GCM，v1: 前缀；永不回显、永不进日志/证据链）
+     */
+    private String gitTokenCipher;
+
+    /**
+     * 服务器信号配置 JSON（SignalConfig：health/logs/metrics 地址与采集方式）
+     */
+    private String signalConfigJson;
+
     private Boolean enabled;
 
     private LocalDateTime createTime;

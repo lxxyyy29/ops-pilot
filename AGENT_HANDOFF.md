@@ -1,8 +1,16 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-21（**`1.2.0` 已推送远端 `main`，提交 `163cec3`**；桌面版待 `v1.2.0` tag 云端打包后更新，旧版保留可回滚。连接器无建 tag 权限，tag 需本地 git/网页建）。
+更新：2026-12-21（**`1.3.0` 待推送远端 `main`**；tag 由父 agent 浏览器建 `v1.3.0` 触发云端打包，桌面版更新后实测直连。下方 1.2.0 段保留作历史，如冲突以 1.3.0 段为准）。
 
-## 当前最新状态（2026-12-21 · `1.2.0` · 先读这一段）
+## 当前最新状态（2026-12-21 · `1.3.0` · 先读这一段）
+- **桌面直连点不动根因与修复**：后端容器 8080 不映射宿主机，桌面端旧默认指 `http://127.0.0.1:8080`，健康探测必失败且只弹 toast、停在演示模式，看起来像点不动。修复：未手动配置时自动探测 `18088`（演示栈）→`8080`（本机直跑）→`80`（标准栈）命中即用（仅内存不落盘）；连不上时打开连接设置并说明该填什么；设置页测试连通性直接探测输入地址并给出失败原因，不再先写存储。端口口径全仓统一：18088=演示栈 Web、80=标准栈 Web、8080=后端进程（仅本机直跑监听）。
+- **接入新项目补入口**：项目表单新增私有仓库只读令牌（`Input.Password`，只写不回显；服务端 `git_token_cipher` 列 AES-256-GCM 密文落库，复用 `NotifyCrypto`；DTO 只回 `gitTokenConfigured`；克隆经 `GIT_CONFIG_*` 环境变量注入 `http.extraHeader`，不进命令参数/日志/`.git/config`；`GIT_TERMINAL_PROMPT=0` 防无令牌挂起；编辑留空不修改、勾选可清除；演示模式不保存明文）。新增服务器信号配置（serverBaseUrl/health/logs/metrics/ingestSource/collectMode PUSH·PULL/intervalSec，落 `signal_config_json`，URL 走 SSRF 校验；PULL 自动派生 probeConfig 与 REMOTE_HTTP_TAIL 日志源；表单含连通性自检）。加密主密钥 `OPSPILOT_NOTIFY_ENCRYPTION_KEY` 已补 application.yml/.env.example（留空回退 JWT secret，定了别换）。
+- **文档**：新增 `docs/云端部署.md`（两种形态、规格、域名/HTTPS/反代 SSE、防火墙、桌面填公网地址、`.env` 必改清单含 LLM Key 位置、PUSH 持续转发 cron 示例与 PULL 拉取、私有令牌、排障表），README/五分钟接入/桌面 README 已链入并统一端口口径。
+- **版本**：全线 1.2.0→1.3.0（根 pom+6 子模块、web/desktop package.json 与 lock 头部、tauri.conf、Cargo.toml/lock、compose 镜像标签）。
+- **验证（诚实标注）**：本轮 VM 克隆内容触发执行风险检查，未在克隆内跑构建/单测；只做静态验证（改动文件括号配平、JSON 合法、引用完整性、密钥扫描）。新增单测 `ProjectGitTokenEnvTest`（3 例）已入 CI 非 Spring 列表，**以推送后 GitHub CI 结果为准**；桌面直连需 v1.3.0 打包更新后在用户电脑实测（演示栈起着时点直连应自动命中 18088 进登录）。
+- **下一步**：推 main → 建 v1.3.0 tag 云端打包 → 更新桌面版实测直连 → 按下方 10 类项目实测计划推进（cloud-py-api 为第 1 种）。
+
+## 历史状态（2026-12-21 · `1.2.0`）
 - **已完成**：
   - 新增 K8s Events 适配器 `K8sSignalAdapter`（`source=k8s`，`@Component` 自动注册，`GenericIngestController` 未改，第 7 类适配器）：兼容 core v1（`involvedObject`+`message`）与 events.k8s.io/v1（`regarding`+`note`），单条/数组/`List.items`/NDJSON/watch 包装；`OOMKilling`→`FATAL`，`Warning` 且 `BackOff`/`CrashLoopBackOff`/`FailedScheduling`/`Unhealthy`/`FailedMount`/`ImagePullBackOff`/`ErrImagePull`/`Evicted` 等→`ERROR`，其余 `Warning`→`WARN`，`Normal`→`INFO`；服务名取 `app`/`app.kubernetes.io/name` 标签，缺失去 Pod 哈希后缀，再缺失 `namespace/kind`；属性白名单（`reason/namespace/kind/name/count/action/reportingComponent`），不透传全部 labels/annotations；垃圾载荷跳过不抛异常。竞品依据：Datadog / Grafana 均把 K8s 事件作一等信号源，此前缺平台层证据。
   - 单测 `SignalAdapterTest` 新增 4 例（`k8sOomKillingFatal` / `k8sCrashLoopBackOffErrorAndServiceFromPodName` / `k8sNormalInfoAndListItems` / `k8sGarbageSkippedAndNdjson`），该测试类已在 `.github/workflows/ci.yml` 非 Spring 单测列表内，无需改 CI。
@@ -11,6 +19,9 @@
 - **已验证**：VM 便携 JDK 17 + Jackson 2.17.2 真编译 `K8sSignalAdapter`+SPI（Spring `@Component` 用桩注解），等价断言 main **39/39 通过**（OOM FATAL/标签服务名/敏感标签不透传、CrashLoop ERROR/Pod 哈希去后缀、List 三态、垃圾跳过、NDJSON/数组/watch）；改动文件括号配平与版本残留静态检查通过（见下）。
 - **未完成 / 未验证**：本轮**已推送 GitHub（`163cec3`，20 文件，推送前密钥扫描干净）；未建 tag、未打包/更新桌面安装包**（连接器无建 tag/release 工具）；本机 `mvn` 全量单测未跑（PC 无 shell 通道、凌晨不抢 GUI），预期 CI 非 Spring 单测由 49 增至 53；Docker 实跑 k8s 接入未验（无真实集群，用 `kubectl get events -A -o json` 转发验证待有集群时补）。
 - **下一步**：推送 1.2.0 并建 `v1.2.0` tag 触发云端打包更新桌面版（旧版保留可回滚）；之后按 `docs/改造计划.md` 推进月底 `2.0` 大版本（API Key 配额+OTLP Metrics+前端拆分）。
+- **下个版本必补（2026-12-21 用户定，新客户视角实测缺口）**：补一页「云端部署」说明（建议 `docs/云端部署.md` 并链入 README/五分钟接入）：服务器规格、域名/HTTPS、防火墙端口、反代、桌面填公网地址、`.env` 必改清单（含 LLM Key 填哪）、云端项目信号持续转发（定时/常驻采集，非一次性 curl）、排障（连不上/401/端口占用）。背景：现说明只写清本机直连，compose 默认绑 127.0.0.1 云端照抄外网连不上；桌面直连端口 8080/80/18088 三处说法不一，下个版本统一口径。
+- **下版主要任务（2026-12-21 用户定，优先于堆功能；同日方向纠正，以本条为准）**：用真实云端案例端到端测试软件，并根据结果调整方向。**正确形态**：把**其他不同类型项目**部署到用户 Google Cloud 服务器上，用**本地 ops 软件连接测试/排查**（不是把 ops-pilot 后端部署到云端当主线）。服务器规格 **4 核 16G**（e2-standard-4 量级），费用控制在 **$300 赠金内、不超支、不让用户自付**（赠金 2027-02-21 到期；开通/升级/清理遵守既有承诺，到期前删光、不扣卡；超赠金方案不选）。**测试项目选型**：优先从用户仓库/本地项目里选，也可在 GitHub 找**类型不同**的项目（覆盖不同语言/框架/部署形态，如 Java、Python/Django、Node、Go、Docker/K8s、数据库依赖型等），逐个部署到云服务器、接入信号（日志/告警/健康/Docker 等）、本地 ops 连接验证：接入→信号落库→建单/关联→证据链→排查结论全链路是否真有效果；每个项目记录卡点、误报/漏报与新客户上手耗时，**根据测试结果优化/调整方向**（砍/改/补），结论写回本文件与 `docs/改造计划.md`。配套必补入口：接入新项目时可填私有仓库令牌（只存哈希/加密、不进日志与证据链、最小只读权限）与服务器信号配置（目标地址/API Key/采集方式/连通性自检），现软件无此入口、只填 Git 仓库等于只登记名字、无授权无信号排查不了（2026-12-21 用户实测指出）。
+- **10 类项目实测计划（2026-12-21 用户定）**：选 **10 种类型**项目测试，覆盖不同语言、不同架构、不同用途（如 Java 单体、Python/Django、Node 前后端、Go 微服务、PHP、.NET/Ruby 等语言差异，单体/微服务/容器化/K8s/数据库依赖/消息队列等架构差异，Web/电商/后台管理/API 网关/数据处理等用途差异；优先用户仓库、不足 GitHub 补）。每个项目认认真真、仔仔细细测，**至少测 3 天**（部署到云服务器、接入信号、本地 ops 连接排查，含正常/异常/故障注入与恢复观察），记录卡点、误报/漏报、上手耗时与优化项；**每次测完更新一个小版本**，若改动实在太多可升大版本。10 个项目串行约 30 天，注意与赠金 2027-02-21 到期、每月大版本节奏对齐，超赠金不自付。
 - **风险**：Pod 哈希去后缀为保守规则，自定义命名（如末段恰为 5 位字母数字混合的真实服务名）可能被误剥，已用「Deployment 双段哈希 / Job 单段字母数字混合」双条件收窄且有单测覆盖 `redis-cache` 不误剥；`count` 非正整数时丢弃该属性不报错。
 - 下方 2026-12-20 状态段及各轮记录保留作历史追踪，**如与本段冲突，以本段为准**。
 

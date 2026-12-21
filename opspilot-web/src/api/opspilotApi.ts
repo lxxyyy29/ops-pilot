@@ -56,22 +56,42 @@ export interface LoginResult {
 
 const API_BASE_STORAGE_KEY = 'opspilot_api_base_url';
 
-/** 桌面端（Tauri WebView）无法用同源相对路径访问后端，未手动配置时默认指向本机 8080 后端 */
+/**
+ * 端口口径（全仓统一，勿再混用）：
+ * - 18088：演示栈 Web 入口（docker-compose.demo.yml，Nginx 反代 /api 与 /actuator），桌面端默认直连它；
+ * - 80：标准栈 Web 入口（docker-compose.yml 的 OPSPILOT_WEB_PORT 默认值，Windows 上常被系统占用）；
+ * - 8080：后端进程端口，仅 `mvn spring-boot:run` 本机直跑时监听；Docker 部署时后端容器不映射宿主机端口，
+ *   桌面端填 8080 必然连不上（1.3.0 前默认指 8080，导致点「直连后端」无反应、一直停在演示模式）。
+ */
+export const DESKTOP_BACKEND_CANDIDATES = [
+  'http://127.0.0.1:18088',
+  'http://127.0.0.1:8080',
+  'http://127.0.0.1:80',
+] as const;
+
 export function isTauriRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as Record<string, unknown>;
   return '__TAURI_INTERNALS__' in w || '__TAURI__' in w;
 }
 
-export function getApiBaseUrl(): string {
+/** 用户在设置里手动保存的地址（未保存返回空串）；与自动探测到的地址区分，避免把临时地址写死。 */
+export function getSavedApiBaseUrl(): string {
   try {
-    const raw = window.localStorage.getItem(API_BASE_STORAGE_KEY) ?? '';
-    const saved = raw.trim().replace(/\/+$/, '');
-    if (saved) return saved;
+    return (window.localStorage.getItem(API_BASE_STORAGE_KEY) ?? '').trim().replace(/\/+$/, '');
   } catch {
-    // ignore
+    return '';
   }
-  return isTauriRuntime() ? 'http://127.0.0.1:8080' : '';
+}
+
+// 未手动配置时自动探测命中的地址（仅内存，不落盘；下次启动重新探测，换部署形态不用改设置）
+let adoptedApiBaseUrl = '';
+
+export function getApiBaseUrl(): string {
+  const saved = getSavedApiBaseUrl();
+  if (saved) return saved;
+  if (adoptedApiBaseUrl) return adoptedApiBaseUrl;
+  return isTauriRuntime() ? DESKTOP_BACKEND_CANDIDATES[0] : '';
 }
 
 export function setApiBaseUrl(baseUrl: string): void {
@@ -212,18 +232,55 @@ async function requestJson<T>(
   return body.data;
 }
 
-export async function checkBackendHealth(): Promise<boolean> {
+export interface BackendHealthResult {
+  ok: boolean;
+  /** 实际探测的地址（空串表示同源反代） */
+  baseUrl: string;
+  /** 给人看的失败原因（连不上 / HTTP 状态 / 健康状态非 UP），成功时为 UP 说明 */
+  detail: string;
+}
+
+/** 探测指定地址的 /actuator/health，并把失败原因说清楚（不再只返回 true/false 让界面装死）。 */
+export async function probeBackendHealth(baseUrl: string): Promise<BackendHealthResult> {
+  const base = baseUrl.trim().replace(/\/+$/, '');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 2500);
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 1600);
-    const resp = await fetch(buildApiUrl('/actuator/health'), { signal: controller.signal });
-    window.clearTimeout(timer);
-    if (!resp.ok) return false;
-    const data = (await resp.json()) as { status?: string };
-    return data.status === 'UP';
+    const resp = await fetch(`${base}/actuator/health`, { signal: controller.signal });
+    if (!resp.ok) {
+      return { ok: false, baseUrl: base, detail: `HTTP ${resp.status}（地址通但健康接口异常）` };
+    }
+    const data = (await resp.json().catch(() => ({}))) as { status?: string };
+    return data.status === 'UP'
+      ? { ok: true, baseUrl: base, detail: '健康检查通过（/actuator/health = UP）' }
+      : { ok: false, baseUrl: base, detail: `健康状态为 ${data.status ?? '未知'}（后端未就绪）` };
   } catch {
-    return false;
+    return { ok: false, baseUrl: base, detail: '连接被拒绝或超时（该端口没有服务在监听）' };
+  } finally {
+    window.clearTimeout(timer);
   }
+}
+
+/**
+ * 检查后端是否可达。桌面端未手动配置地址时，依次探测 18088（演示栈）→ 8080（本机直跑）→ 80（标准栈），
+ * 命中哪个用哪个（仅内存记忆），避免默认地址与实际部署形态对不上时点「直连后端」毫无反应。
+ */
+export async function checkBackendHealth(): Promise<boolean> {
+  const saved = getSavedApiBaseUrl();
+  if (saved || !isTauriRuntime()) {
+    return (await probeBackendHealth(saved)).ok;
+  }
+  if (adoptedApiBaseUrl && (await probeBackendHealth(adoptedApiBaseUrl)).ok) {
+    return true;
+  }
+  adoptedApiBaseUrl = '';
+  for (const candidate of DESKTOP_BACKEND_CANDIDATES) {
+    if ((await probeBackendHealth(candidate)).ok) {
+      adoptedApiBaseUrl = candidate;
+      return true;
+    }
+  }
+  return false;
 }
 
 export const liveApi = {

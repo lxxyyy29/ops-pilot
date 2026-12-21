@@ -49,6 +49,23 @@ public final class TargetProjectModels {
     ) {
     }
 
+    /**
+     * 服务器信号配置：目标服务器的健康/日志/指标地址与采集方式。
+     * collectMode=PULL 时 OpsPilot 按 healthUrl/logsUrl/metricsUrl 拉取（自动派生 probeConfig 与远端日志源）；
+     * collectMode=PUSH 时目标服务器定时 POST 到 OpsPilot /api/ingest/{ingestSource}（带 API Key）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record SignalConfig(
+            String serverBaseUrl,
+            String healthUrl,
+            String logsUrl,
+            String metricsUrl,
+            String ingestSource,
+            String collectMode,
+            Integer intervalSec
+    ) {
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record RemediationWebhookConfig(
             String id,
@@ -78,9 +95,24 @@ public final class TargetProjectModels {
             int patrolIntervalSec,
             List<RemediationWebhookConfig> remediationWebhooks,
             boolean enabled,
+            /** 私有仓库令牌是否已保存（只回状态，永不回显明文/密文） */
+            boolean gitTokenConfigured,
+            SignalConfig signalConfig,
             String createTime,
             String updateTime
     ) {
+        /** 兼容 1.3.0 前的构造器（无令牌状态/信号配置） */
+        public ProjectProfileDto(Long id, String projectKey, String displayName, String projectType,
+                                 String sourceMode, String repoRoot, String gitRepoUrl, String gitBranch,
+                                 String basePackage, List<TopologyNode> topology,
+                                 List<LogSourceConfig> logSources, ProbeConfig probeConfig,
+                                 boolean patrolEnabled, int patrolIntervalSec,
+                                 List<RemediationWebhookConfig> remediationWebhooks, boolean enabled,
+                                 String createTime, String updateTime) {
+            this(id, projectKey, displayName, projectType, sourceMode, repoRoot, gitRepoUrl, gitBranch,
+                    basePackage, topology, logSources, probeConfig, patrolEnabled, patrolIntervalSec,
+                    remediationWebhooks, enabled, false, null, createTime, updateTime);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -99,8 +131,24 @@ public final class TargetProjectModels {
             Boolean patrolEnabled,
             Integer patrolIntervalSec,
             List<RemediationWebhookConfig> remediationWebhooks,
-            Boolean enabled
+            Boolean enabled,
+            /** 私有仓库只读令牌（只写不回显；留空=不修改，服务端 AES-256-GCM 密文落库） */
+            String gitAccessToken,
+            /** true 时清除已保存的私有仓库令牌 */
+            Boolean clearGitAccessToken,
+            SignalConfig signalConfig
     ) {
+        /** 兼容 1.3.0 前的构造器（无令牌/信号配置） */
+        public ProjectUpsertRequest(String projectKey, String displayName, String projectType,
+                                    String sourceMode, String repoRoot, String gitRepoUrl, String gitBranch,
+                                    String basePackage, List<TopologyNode> topology,
+                                    List<LogSourceConfig> logSources, ProbeConfig probeConfig,
+                                    Boolean patrolEnabled, Integer patrolIntervalSec,
+                                    List<RemediationWebhookConfig> remediationWebhooks, Boolean enabled) {
+            this(projectKey, displayName, projectType, sourceMode, repoRoot, gitRepoUrl, gitBranch,
+                    basePackage, topology, logSources, probeConfig, patrolEnabled, patrolIntervalSec,
+                    remediationWebhooks, enabled, null, null, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -19,7 +19,7 @@ import {
   openExternalUrl,
   type UpdateInfo,
 } from '../api/desktopBridge';
-import { checkBackendHealth, getApiBaseUrl, setApiBaseUrl } from '../api/opspilotApi';
+import { getApiBaseUrl, probeBackendHealth, setApiBaseUrl } from '../api/opspilotApi';
 
 interface SettingsModalProps {
   open: boolean;
@@ -62,16 +62,16 @@ export function SettingsModal({
   const handleTest = async () => {
     setTesting(true);
     setStatus(null);
-    const prev = getApiBaseUrl();
-    setApiBaseUrl(baseUrl);
     try {
-      const ok = await checkBackendHealth();
+      // 直接探测输入框地址，不先写存储：测试失败不会把坏地址留成默认
+      const result = await probeBackendHealth(baseUrl);
       setStatus({
-        ok,
-        msg: ok ? '健康检查通过（/actuator/health = UP）' : '无法连通目标后端，请检查地址或跨域配置',
+        ok: result.ok,
+        msg: result.ok
+          ? result.detail
+          : `连不上 ${result.baseUrl || '同源反代'}：${result.detail}。演示栈填 http://127.0.0.1:18088；8080 仅本机直跑后端时可用；云端填 https://你的域名`,
       });
     } finally {
-      setApiBaseUrl(prev);
       setTesting(false);
     }
   };
@@ -80,8 +80,8 @@ export function SettingsModal({
     setTesting(true);
     setApiBaseUrl(baseUrl);
     try {
-      const ok = await checkBackendHealth();
-      onSaved(getApiBaseUrl(), ok);
+      const result = await probeBackendHealth(baseUrl);
+      onSaved(getApiBaseUrl(), result.ok);
     } finally {
       setTesting(false);
     }
@@ -128,7 +128,9 @@ export function SettingsModal({
     >
       <div className="ops-settings-body scroller">
         <p className="text-[13px] leading-relaxed text-ink-3 m-0">
-          留空时默认使用同源反代（Web / Nginx 推荐）；桌面端或跨机联调可填入完整后端地址。
+          端口口径：演示栈填 <code>http://127.0.0.1:18088</code>（桌面端未配置时自动探测 18088 → 8080 → 80）；
+          <code>8080</code> 仅本机直跑后端（mvn spring-boot:run）时可用，Docker 部署不映射该端口；
+          标准栈为 <code>http://127.0.0.1:80</code>；云端填 <code>https://你的域名</code>。留空=同源反代（浏览器打开 Web 版时用）。
         </p>
 
         <div className="flex flex-col gap-3">
@@ -141,14 +143,15 @@ export function SettingsModal({
               prefix={<Globe size={14} className="text-ink-3" aria-hidden="true" />}
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="例如：http://127.0.0.1:8080 或 https://ops.example.com"
+              placeholder="例如：http://127.0.0.1:18088 或 https://ops.example.com"
             />
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button size="small" onClick={() => setBaseUrl('')}>同源反代</Button>
-            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:18088')}>演示栈 :18088</Button>
-            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:8080')}>本地 :8080</Button>
+            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:18088')}>演示栈 :18088（推荐）</Button>
+            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:8080')}>本机直跑 :8080</Button>
+            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:80')}>标准栈 :80</Button>
+            <Button size="small" onClick={() => setBaseUrl('')}>同源反代（留空）</Button>
           </div>
 
           {status && (

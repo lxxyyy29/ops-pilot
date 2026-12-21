@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -32,10 +33,22 @@ public class SafeCommandRunner {
     }
 
     public CommandOutput run(List<String> args, Path workingDir, long timeoutMs, int maxBytes) {
+        return run(args, workingDir, timeoutMs, maxBytes, Map.of());
+    }
+
+    /**
+     * 带额外环境变量执行：凭证类敏感值只经环境变量注入（如 git http.extraHeader），
+     * 不出现在命令参数里，避免进程列表与日志泄露。
+     */
+    public CommandOutput run(List<String> args, Path workingDir, long timeoutMs, int maxBytes,
+                             Map<String, String> extraEnv) {
         int safeMax = Math.max(4096, Math.min(maxBytes, 524_288));
         long safeTimeout = Math.max(500L, Math.min(timeoutMs, 30_000L));
 
         ProcessBuilder pb = new ProcessBuilder(args);
+        if (extraEnv != null && !extraEnv.isEmpty()) {
+            pb.environment().putAll(extraEnv);
+        }
         if (workingDir != null) {
             pb.directory(workingDir.toFile());
         }

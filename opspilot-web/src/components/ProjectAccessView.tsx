@@ -1,4 +1,4 @@
-import { Button, Dropdown, Input, InputNumber, Popconfirm, Select, Switch, Table } from 'antd';
+import { Button, Checkbox, Dropdown, Input, InputNumber, Popconfirm, Select, Switch, Table } from 'antd';
 import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -35,6 +35,7 @@ import type {
   ProjectDiagnoseResult,
   ProjectProfile,
   ProjectStatusSnapshot,
+  SignalConfig,
   ProjectUpsertRequest,
   RemediationWebhookConfig,
   SourceSnippetEvidence,
@@ -89,6 +90,16 @@ function formatContainerTag(raw: string): string {
   return raw || '未知状态';
 }
 
+const EMPTY_SIGNAL_CONFIG: SignalConfig = {
+  serverBaseUrl: '',
+  healthUrl: '',
+  logsUrl: '',
+  metricsUrl: '',
+  ingestSource: 'health',
+  collectMode: 'PULL',
+  intervalSec: 60,
+};
+
 const EMPTY_FORM: ProjectUpsertRequest = {
   projectKey: '',
   displayName: '',
@@ -105,6 +116,9 @@ const EMPTY_FORM: ProjectUpsertRequest = {
   patrolIntervalSec: 60,
   remediationWebhooks: [],
   enabled: true,
+  gitAccessToken: '',
+  clearGitAccessToken: false,
+  signalConfig: { ...EMPTY_SIGNAL_CONFIG },
 };
 
 function profileToForm(p: ProjectProfile): ProjectUpsertRequest {
@@ -127,6 +141,18 @@ function profileToForm(p: ProjectProfile): ProjectUpsertRequest {
     patrolIntervalSec: p.patrolIntervalSec || 60,
     remediationWebhooks: p.remediationWebhooks ?? [],
     enabled: p.enabled !== false,
+    // 令牌只写不回显：编辑时留空表示不修改已保存令牌
+    gitAccessToken: '',
+    clearGitAccessToken: false,
+    signalConfig: {
+      serverBaseUrl: p.signalConfig?.serverBaseUrl ?? '',
+      healthUrl: p.signalConfig?.healthUrl ?? '',
+      logsUrl: p.signalConfig?.logsUrl ?? '',
+      metricsUrl: p.signalConfig?.metricsUrl ?? '',
+      ingestSource: p.signalConfig?.ingestSource ?? 'health',
+      collectMode: p.signalConfig?.collectMode ?? 'PULL',
+      intervalSec: p.signalConfig?.intervalSec ?? 60,
+    },
   };
 }
 
@@ -161,6 +187,8 @@ export function ProjectAccessView({
   const [discoveredFiles, setDiscoveredFiles] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [signalCheck, setSignalCheck] = useState<string | null>(null);
+  const [signalChecking, setSignalChecking] = useState(false);
   const [activeSnippet, setActiveSnippet] = useState<SourceSnippetEvidence | null>(null);
   const [snippetLoadingKey, setSnippetLoadingKey] = useState<string | null>(null);
   const [snippetError, setSnippetError] = useState<string | null>(null);
@@ -319,6 +347,47 @@ export function ProjectAccessView({
     }
   };
 
+  const editingProject = editingId ? projects.find((p) => p.id === editingId) : undefined;
+
+  const updateSignalConfig = (patch: Partial<SignalConfig>) => {
+    setForm((prev) => ({
+      ...prev,
+      signalConfig: { ...(prev.signalConfig ?? EMPTY_SIGNAL_CONFIG), ...patch },
+    }));
+  };
+
+  /** 连通性自检：从当前浏览器直连 health/logs/metrics 地址（跨域被拦不等于服务器不通，文案里说明） */
+  const handleSignalSelfCheck = async () => {
+    const sc = form.signalConfig ?? EMPTY_SIGNAL_CONFIG;
+    const base = sc.serverBaseUrl?.trim().replace(/\/+$/, '') ?? '';
+    const targets: Array<[string, string]> = [
+      ['health', sc.healthUrl?.trim() || (base ? `${base}/health` : '')],
+      ['logs', sc.logsUrl?.trim() ?? ''],
+      ['metrics', sc.metricsUrl?.trim() || (base ? `${base}/metrics` : '')],
+    ].filter(([, url]) => url) as Array<[string, string]>;
+    if (targets.length === 0) {
+      setSignalCheck('先填服务器地址或 health/logs/metrics 任一地址再自检');
+      return;
+    }
+    setSignalChecking(true);
+    setSignalCheck(null);
+    const results: string[] = [];
+    for (const [name, url] of targets) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4000);
+      try {
+        const resp = await fetch(url, { signal: controller.signal });
+        results.push(`${name}：HTTP ${resp.status}`);
+      } catch {
+        results.push(`${name}：浏览器直连失败（可能未启动，也可能被跨域 CORS 拦；以保存后巡检/信号落库为准）`);
+      } finally {
+        window.clearTimeout(timer);
+      }
+    }
+    setSignalCheck(results.join('；'));
+    setSignalChecking(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.projectKey.trim() || !form.displayName.trim()) {
@@ -343,6 +412,24 @@ export function ProjectAccessView({
                 metricsUrl: form.probeConfig?.metricsUrl?.trim() || null,
               }
             : null,
+        gitAccessToken: form.gitAccessToken?.trim() || null,
+        clearGitAccessToken: Boolean(form.clearGitAccessToken),
+        signalConfig: (() => {
+          const sc = form.signalConfig;
+          if (!sc) return null;
+          const cleaned: SignalConfig = {
+            serverBaseUrl: sc.serverBaseUrl?.trim() || null,
+            healthUrl: sc.healthUrl?.trim() || null,
+            logsUrl: sc.logsUrl?.trim() || null,
+            metricsUrl: sc.metricsUrl?.trim() || null,
+            ingestSource: sc.ingestSource || null,
+            collectMode: sc.collectMode || null,
+            intervalSec: sc.intervalSec ?? null,
+          };
+          return cleaned.serverBaseUrl || cleaned.healthUrl || cleaned.logsUrl || cleaned.metricsUrl
+            ? cleaned
+            : null;
+        })(),
       };
       await onSaveProject(editingId, normalized);
       closeModal();
@@ -1621,6 +1708,36 @@ export function ProjectAccessView({
                       onChange={(e) => setForm((p) => ({ ...p, gitBranch: e.target.value }))}
                     />
                   </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-git-token">
+                      私有仓库只读令牌 (gitAccessToken · 公开仓库留空)
+                    </label>
+                    <Input.Password
+                      id="proj-git-token"
+                      className="ops-mono"
+                      autoComplete="new-password"
+                      placeholder={
+                        editingProject?.gitTokenConfigured
+                          ? '已保存令牌（留空不修改，填新值则替换）'
+                          : '如 GitHub fine-grained PAT，只给该仓库 Contents 只读权限'
+                      }
+                      value={form.gitAccessToken ?? ''}
+                      onChange={(e) => setForm((p) => ({ ...p, gitAccessToken: e.target.value }))}
+                    />
+                    <span className="text-xs text-ink-3">
+                      令牌以 AES-256-GCM 密文存服务端，永不回显、不进日志与证据链；克隆时经环境变量注入，不出现在命令参数里。请用最小只读权限、可随时撤销的专用令牌，不要填账号密码。
+                    </span>
+                    {editingProject?.gitTokenConfigured && (
+                      <Checkbox
+                        checked={Boolean(form.clearGitAccessToken)}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, clearGitAccessToken: e.target.checked }))
+                        }
+                      >
+                        清除已保存的令牌
+                      </Checkbox>
+                    )}
+                  </div>
                 </>
               )}
 
@@ -1661,6 +1778,79 @@ export function ProjectAccessView({
                   onChange={(val) => setForm((p) => ({ ...p, patrolIntervalSec: Number(val) || 60 }))}
                 />
               </div>
+            </div>
+
+            {/* 服务器信号配置：health/logs/metrics 地址 + 采集方式 */}
+            <div className="flex flex-col gap-3 p-3 rounded-[10px] bg-code border border-line-1">
+              <span className="ops-field-label text-ink-2">
+                服务器信号配置（选填）：填了 health/metrics 后巡检与深度探针自动拉取；logs 地址自动登记为远端日志源
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-signal-server">服务器地址 (serverBaseUrl)</label>
+                  <Input id="proj-signal-server" className="ops-mono" placeholder="https://你的服务器域名 或 http://IP:端口"
+                    value={form.signalConfig?.serverBaseUrl ?? ''}
+                    onChange={(e) => updateSignalConfig({ serverBaseUrl: e.target.value })} />
+                </div>
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-signal-health">健康检查地址 (healthUrl)</label>
+                  <Input id="proj-signal-health" className="ops-mono" placeholder="https://…/actuator/health 或 /health"
+                    value={form.signalConfig?.healthUrl ?? ''}
+                    onChange={(e) => updateSignalConfig({ healthUrl: e.target.value })} />
+                </div>
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-signal-logs">日志地址 (logsUrl)</label>
+                  <Input id="proj-signal-logs" className="ops-mono" placeholder="https://…/logs/tail（返回最近日志文本）"
+                    value={form.signalConfig?.logsUrl ?? ''}
+                    onChange={(e) => updateSignalConfig({ logsUrl: e.target.value })} />
+                </div>
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-signal-metrics">指标地址 (metricsUrl)</label>
+                  <Input id="proj-signal-metrics" className="ops-mono" placeholder="https://…/actuator/prometheus 或 /metrics"
+                    value={form.signalConfig?.metricsUrl ?? ''}
+                    onChange={(e) => updateSignalConfig({ metricsUrl: e.target.value })} />
+                </div>
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-signal-mode">采集方式</label>
+                  <Select id="proj-signal-mode" className="w-full"
+                    getPopupContainer={(node) => node.parentElement ?? document.body}
+                    value={form.signalConfig?.collectMode ?? 'PULL'}
+                    onChange={(val) => updateSignalConfig({ collectMode: val })}
+                    options={[
+                      { value: 'PULL', label: 'OpsPilot 定时拉取 (PULL · 上面三个地址)' },
+                      { value: 'PUSH', label: '服务器定时转发 (PUSH · POST 到 OpsPilot /api/ingest)' },
+                    ]} />
+                </div>
+                <div className="ops-field">
+                  <label className="ops-field-label" htmlFor="proj-signal-source">转发格式 (ingestSource · PUSH 时用)</label>
+                  <Select id="proj-signal-source" className="w-full"
+                    getPopupContainer={(node) => node.parentElement ?? document.body}
+                    value={form.signalConfig?.ingestSource ?? 'health'}
+                    onChange={(val) => updateSignalConfig({ ingestSource: val })}
+                    options={[
+                      { value: 'health', label: 'health（健康状态）' },
+                      { value: 'jsonlog', label: 'jsonlog（JSON 日志）' },
+                      { value: 'prometheus', label: 'prometheus（指标文本）' },
+                      { value: 'docker', label: 'docker（容器事件）' },
+                      { value: 'change', label: 'change（发布/变更）' },
+                      { value: 'k8s', label: 'k8s（K8s 事件）' },
+                      { value: 'otlp', label: 'otlp（OpenTelemetry）' },
+                    ]} />
+                </div>
+              </div>
+              <div className="flex items-center gap-3 flex-wrap">
+                <span className="text-xs text-ink-3">采集间隔（秒）：</span>
+                <InputNumber min={15} max={3600} size="small" className="ops-mono w-24"
+                  value={form.signalConfig?.intervalSec ?? 60}
+                  onChange={(val) => updateSignalConfig({ intervalSec: Number(val) || 60 })} />
+                <Button size="small" loading={signalChecking} onClick={() => void handleSignalSelfCheck()}>
+                  连通性自检
+                </Button>
+                <span className="text-xs text-ink-3">
+                  PUSH 需在「通用信号接入」签发 API Key，服务器带 X-OpsPilot-Api-Key 定时转发（见 docs/云端部署.md）。
+                </span>
+              </div>
+              {signalCheck && <span className="text-xs text-ink-2">{signalCheck}</span>}
             </div>
 
             {/* 服务列表编辑器 */}

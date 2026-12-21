@@ -30,5 +30,5 @@
    npm run build
    ```
    打包产物位于 `src-tauri/target/release/bundle/`（通常十余 MB）。
-4. 桌面端默认后端地址为 `http://127.0.0.1:8080`（未手动配置时自动使用）；也可在右上角 ⚙️「后端连接设置」填入云端 HTTPS 地址，或直接使用免登录「演示模式」。
+4. 桌面端未手动配置地址时自动探测 `http://127.0.0.1:18088`（演示栈）→ `8080`（本机直跑后端）→ `80`（标准栈），命中哪个用哪个；Docker 部署的后端容器不映射 8080，填 8080 连不上。也可在右上角 ⚙️「后端连接设置」填入云端 HTTPS 地址（见 `docs/云端部署.md`），或直接使用免登录「演示模式」。点「直连后端」连不上时会打开连接设置并说明原因，不会无反应。
 5. 连接本地/远端后端时，请确保后端 `OPSPILOT_CORS_ALLOWED_ORIGINS` 已包含桌面端 WebView 来源：`http://tauri.localhost`（Windows）与 `tauri://localhost`（macOS / Linux）。仓库默认配置与 `.env.example` 已包含这两个来源。

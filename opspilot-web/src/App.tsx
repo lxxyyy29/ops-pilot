@@ -32,6 +32,7 @@ import {
 import {
   checkBackendHealth,
   clearAuthToken,
+  getApiBaseUrl,
   getAuthToken,
   getStoredAuthUser,
   liveApi,
@@ -709,7 +710,11 @@ export default function App() {
       const ok = await checkBackendHealth();
       setBackendOnline(ok);
       if (!ok) {
-        showToast('本地后端 :8080 尚未启动，当前保持「演示模式」可直接完整体验');
+        // 连不上必须给可见反馈 + 可操作入口：打开连接设置让用户改地址，而不是只弹一条易错过的提示后装死
+        showToast(
+          `连不上后端（${getApiBaseUrl() || '同源反代'}）：演示栈填 http://127.0.0.1:18088，本机直跑填 http://127.0.0.1:8080，云端填 https://你的域名`,
+        );
+        setSettingsOpen(true);
         return;
       }
       if (!getAuthToken()) {
@@ -719,7 +724,7 @@ export default function App() {
       }
       setMode('live');
       await refreshLiveData();
-      showToast('已切换至直连后端模式（Spring Boot :8080）');
+      showToast(`已切换至直连后端模式（${getApiBaseUrl() || '同源反代'}）`);
     } else {
       setMode('demo');
       showToast('已切换至演示模式（无需启动后端）');
@@ -1529,8 +1534,15 @@ export default function App() {
       return;
     }
     const fakeId = editingId ?? Date.now();
+    // 演示模式不保存令牌明文：只记「是否已配置」，避免令牌滞留在前端状态里
+    const { gitAccessToken, clearGitAccessToken, ...restPayload } = payload;
     const created: ProjectProfile = {
-      ...payload,
+      ...restPayload,
+      gitTokenConfigured: clearGitAccessToken
+        ? false
+        : gitAccessToken
+          ? true
+          : (projects.find((p) => p.id === editingId)?.gitTokenConfigured ?? false),
       id: fakeId,
       createTime: new Date().toISOString(),
       updateTime: new Date().toISOString(),

@@ -12,7 +12,9 @@ import com.opspilot.project.TargetProjectModels.ProbeOutcome;
 import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
 import com.opspilot.project.TargetProjectModels.ProjectStatusSnapshot;
 import com.opspilot.project.TargetProjectModels.ProjectUpsertRequest;
+import com.opspilot.notify.NotifyCrypto;
 import com.opspilot.project.TargetProjectModels.RemediationWebhookConfig;
+import com.opspilot.project.TargetProjectModels.SignalConfig;
 import com.opspilot.project.TargetProjectModels.TopologyNode;
 import com.opspilot.project.TopologyRootCauseReducer.ReductionResult;
 import com.opspilot.project.probe.SafeCommandRunner;
@@ -62,6 +64,7 @@ public class TargetProjectService {
     private final TopologyRootCauseReducer rootCauseReducer;
     private final ObjectMapper objectMapper;
     private final SafeCommandRunner commandRunner;
+    private final NotifyCrypto secretCrypto;
     private final String defaultRagentRootDir;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -81,6 +84,7 @@ public class TargetProjectService {
             TopologyRootCauseReducer rootCauseReducer,
             ObjectMapper objectMapper,
             SafeCommandRunner commandRunner,
+            NotifyCrypto secretCrypto,
             @Value("${opspilot.targets.ragent.root-dir:}") String defaultRagentRootDir) {
         this.projectMapper = projectMapper;
         this.opspilotJdbcTemplate = opspilotJdbcTemplate;
@@ -88,6 +92,7 @@ public class TargetProjectService {
         this.rootCauseReducer = rootCauseReducer;
         this.objectMapper = objectMapper;
         this.commandRunner = commandRunner;
+        this.secretCrypto = secretCrypto;
         this.defaultRagentRootDir = defaultRagentRootDir;
     }
 
@@ -413,6 +418,26 @@ public class TargetProjectService {
             }
         }
 
+        if (req.signalConfig() != null) {
+            SignalConfig sc = req.signalConfig();
+            if (sc.serverBaseUrl() != null && !sc.serverBaseUrl().isBlank()) {
+                securityValidator.validateRemoteHttpUrl(sc.serverBaseUrl(), "signalConfig.serverBaseUrl");
+            }
+            if (sc.healthUrl() != null && !sc.healthUrl().isBlank()) {
+                securityValidator.validateRemoteHttpUrl(sc.healthUrl(), "signalConfig.healthUrl");
+            }
+            if (sc.logsUrl() != null && !sc.logsUrl().isBlank()) {
+                securityValidator.validateRemoteHttpUrl(sc.logsUrl(), "signalConfig.logsUrl");
+            }
+            if (sc.metricsUrl() != null && !sc.metricsUrl().isBlank()) {
+                securityValidator.validateRemoteHttpUrl(sc.metricsUrl(), "signalConfig.metricsUrl");
+            }
+            String collectMode = sc.collectMode() == null ? "PULL" : sc.collectMode().toUpperCase(Locale.ROOT);
+            if (!collectMode.equals("PULL") && !collectMode.equals("PUSH")) {
+                throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "signalConfig.collectMode 仅支持 PULL / PUSH");
+            }
+        }
+
         if (req.remediationWebhooks() != null) {
             for (RemediationWebhookConfig wh : req.remediationWebhooks()) {
                 securityValidator.validateRemoteHttpUrl(wh.url(), "remediationWebhook.url");
@@ -439,6 +464,61 @@ public class TargetProjectService {
         entity.setPatrolIntervalSec(Math.max(15, Math.min(interval, 3600)));
         entity.setRemediationWebhooksJson(req.remediationWebhooks() != null ? toJson(req.remediationWebhooks()) : "[]");
         entity.setEnabled(req.enabled() == null || req.enabled());
+        // 私有仓库令牌：只写不回显；留空不修改，clear 显式清除；密文落库，明文不进日志
+        if (Boolean.TRUE.equals(req.clearGitAccessToken())) {
+            entity.setGitTokenCipher(null);
+        } else if (req.gitAccessToken() != null && !req.gitAccessToken().isBlank()) {
+            entity.setGitTokenCipher(secretCrypto.encrypt(req.gitAccessToken().trim()));
+        }
+        entity.setSignalConfigJson(req.signalConfig() != null ? toJson(req.signalConfig()) : null);
+        deriveProbeAndLogSourceFromSignalConfig(entity, req);
+    }
+
+    /**
+     * 信号配置派生（PULL 采集真正生效）：未单独配 probeConfig 时用 signalConfig 的 health/metrics 填充；
+     * 未配远端日志源时把 logsUrl 登记为 REMOTE_HTTP_TAIL 日志源。已有显式配置不覆盖。
+     */
+    private void deriveProbeAndLogSourceFromSignalConfig(OpsTargetProject entity, ProjectUpsertRequest req) {
+        SignalConfig sc = req.signalConfig();
+        if (sc == null) {
+            return;
+        }
+        boolean probeEmpty = req.probeConfig() == null
+                || ((req.probeConfig().actuatorHealthUrl() == null || req.probeConfig().actuatorHealthUrl().isBlank())
+                && (req.probeConfig().metricsUrl() == null || req.probeConfig().metricsUrl().isBlank()));
+        if (probeEmpty
+                && ((sc.healthUrl() != null && !sc.healthUrl().isBlank())
+                || (sc.metricsUrl() != null && !sc.metricsUrl().isBlank()))) {
+            entity.setProbeConfigJson(toJson(new ProbeConfig(
+                    trimToNull(sc.healthUrl()), trimToNull(sc.metricsUrl()))));
+        }
+        if (sc.logsUrl() != null && !sc.logsUrl().isBlank()) {
+            List<LogSourceConfig> sources = new ArrayList<>(
+                    req.logSources() != null ? req.logSources() : List.of());
+            boolean already = sources.stream().anyMatch(s -> sc.logsUrl().trim().equals(
+                    s.pathOrTarget() == null ? "" : s.pathOrTarget().trim()));
+            if (!already) {
+                sources.add(new LogSourceConfig("signal-logs", "服务器信号日志",
+                        "REMOTE_HTTP_TAIL", sc.logsUrl().trim(), null));
+                entity.setLogSourcesJson(toJson(sources));
+            }
+        }
+    }
+
+    /**
+     * 内部使用：解密私有仓库令牌供 git 克隆注入（不经任何 API 回显；无令牌返回 null）。
+     */
+    public String resolveGitAccessToken(String projectKey) {
+        OpsTargetProject entity = projectMapper.selectByProjectKey(projectKey);
+        if (entity == null || entity.getGitTokenCipher() == null || entity.getGitTokenCipher().isBlank()) {
+            return null;
+        }
+        try {
+            return secretCrypto.decrypt(entity.getGitTokenCipher());
+        } catch (Exception ex) {
+            log.warn("私有仓库令牌解密失败（加密主密钥可能已变更）: projectKey={}", projectKey);
+            return null;
+        }
     }
 
     private ProjectProfileDto toDto(OpsTargetProject e) {
@@ -459,6 +539,8 @@ public class TargetProjectService {
                 e.getPatrolIntervalSec() != null ? e.getPatrolIntervalSec() : 60,
                 parseList(e.getRemediationWebhooksJson(), new TypeReference<>() {}),
                 e.getEnabled() == null || e.getEnabled(),
+                e.getGitTokenCipher() != null && !e.getGitTokenCipher().isBlank(),
+                parseObject(e.getSignalConfigJson(), SignalConfig.class),
                 e.getCreateTime() != null ? e.getCreateTime().toString() : null,
                 e.getUpdateTime() != null ? e.getUpdateTime().toString() : null
         );
@@ -483,12 +565,18 @@ public class TargetProjectService {
                         patrol_enabled            TINYINT(1)   NOT NULL DEFAULT 0,
                         patrol_interval_sec       INT          NOT NULL DEFAULT 60,
                         remediation_webhooks_json JSON         NULL,
+                        git_token_cipher          VARCHAR(1024) NULL,
+                        signal_config_json        JSON         NULL,
                         enabled                   TINYINT(1)   NOT NULL DEFAULT 1,
                         create_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
                         update_time               DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
                         UNIQUE KEY uk_project_key (project_key)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                     """);
+            addColumnIfMissing("ops_target_project", "git_token_cipher",
+                    "ALTER TABLE ops_target_project ADD COLUMN git_token_cipher VARCHAR(1024) NULL COMMENT '私有仓库令牌AES-GCM密文'");
+            addColumnIfMissing("ops_target_project", "signal_config_json",
+                    "ALTER TABLE ops_target_project ADD COLUMN signal_config_json JSON NULL COMMENT '服务器信号配置'");
             addColumnIfMissing("ops_ticket", "target_project_id",
                     "ALTER TABLE ops_ticket ADD COLUMN target_project_id BIGINT NULL COMMENT '关联通用接入项目ID' AFTER alert_payload");
             addColumnIfMissing("ops_ticket", "rca_verdict_json",

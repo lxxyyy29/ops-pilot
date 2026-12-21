@@ -226,7 +226,7 @@ export function TopBar({
             className="ops-icon-btn"
             onClick={onOpenSettings}
             aria-label="后端连接设置"
-            title="后端连接地址（:8080 / :18088）、通知开关与关于"
+            title="后端连接地址（演示栈 :18088 / 本机直跑 :8080 / 云端 https 域名）、通知开关与关于"
           >
             <Settings size={14} aria-hidden="true" />
           </button>
