@@ -1,6 +1,6 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-21（**`1.2.0` 本地落地，远端 `main` HEAD `8e1f367`，本地改动待推送**；桌面版待 `v1.2.0` tag 云端打包后更新，旧版保留可回滚）。
+更新：2026-12-21（**`1.2.0` 已推送远端 `main`，提交 `163cec3`**；桌面版待 `v1.2.0` tag 云端打包后更新，旧版保留可回滚。连接器无建 tag 权限，tag 需本地 git/网页建）。
 
 ## 当前最新状态（2026-12-21 · `1.2.0` · 先读这一段）
 - **已完成**：
@@ -9,7 +9,7 @@
   - 版本全线 `1.1.0`→`1.2.0`：根 `pom.xml`（`version`+`opspilot.version`）、6 子模块 parent、`opspilot-web`/`opspilot-desktop` 的 `package.json` 与 `package-lock.json` 头部、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 的 `opspilot-desktop` 条目、`docker-compose.yml` 镜像标签 `opspilot-web:1.2.0`；`tools/opspilot-mcp/server.py` 已是 `1.2.0`（MCP 版本与产品版本本轮恰好一致），未改。
   - 文档：`docs/五分钟接入.md` 补 k8s 接入行+curl 示例；`docs/改造计划.md` 更新进度（1.2.0、7 类适配器、竞品学习与 `2.0` 规划）。
 - **已验证**：VM 便携 JDK 17 + Jackson 2.17.2 真编译 `K8sSignalAdapter`+SPI（Spring `@Component` 用桩注解），等价断言 main **39/39 通过**（OOM FATAL/标签服务名/敏感标签不透传、CrashLoop ERROR/Pod 哈希去后缀、List 三态、垃圾跳过、NDJSON/数组/watch）；改动文件括号配平与版本残留静态检查通过（见下）。
-- **未完成 / 未验证**：本轮**未推送 GitHub、未建 tag、未打包/更新桌面安装包**（推送由主 agent 处理）；本机 `mvn` 全量单测未跑（PC 无 shell 通道、凌晨不抢 GUI），预期 CI 非 Spring 单测由 49 增至 53；Docker 实跑 k8s 接入未验（无真实集群，用 `kubectl get events -A -o json` 转发验证待有集群时补）。
+- **未完成 / 未验证**：本轮**已推送 GitHub（`163cec3`，20 文件，推送前密钥扫描干净）；未建 tag、未打包/更新桌面安装包**（连接器无建 tag/release 工具）；本机 `mvn` 全量单测未跑（PC 无 shell 通道、凌晨不抢 GUI），预期 CI 非 Spring 单测由 49 增至 53；Docker 实跑 k8s 接入未验（无真实集群，用 `kubectl get events -A -o json` 转发验证待有集群时补）。
 - **下一步**：推送 1.2.0 并建 `v1.2.0` tag 触发云端打包更新桌面版（旧版保留可回滚）；之后按 `docs/改造计划.md` 推进月底 `2.0` 大版本（API Key 配额+OTLP Metrics+前端拆分）。
 - **风险**：Pod 哈希去后缀为保守规则，自定义命名（如末段恰为 5 位字母数字混合的真实服务名）可能被误剥，已用「Deployment 双段哈希 / Job 单段字母数字混合」双条件收窄且有单测覆盖 `redis-cache` 不误剥；`count` 非正整数时丢弃该属性不报错。
 - 下方 2026-12-20 状态段及各轮记录保留作历史追踪，**如与本段冲突，以本段为准**。
