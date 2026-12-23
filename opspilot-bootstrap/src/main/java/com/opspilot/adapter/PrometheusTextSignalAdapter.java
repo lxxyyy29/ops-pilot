@@ -86,7 +86,19 @@ public class PrometheusTextSignalAdapter implements SignalAdapter {
         if ("up".equals(metric) && isZeroValue(value)) {
             return "ERROR";
         }
+        if (metric != null && ("fault_enabled".equals(metric) || metric.endsWith("_fault_enabled")) && isPositiveValue(value)) {
+            return "ERROR";
+        }
         return "INFO";
+    }
+
+    private static boolean isPositiveValue(String value) {
+        if (value == null) return false;
+        try {
+            return Double.parseDouble(value) > 0.0;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
 
     private static boolean isZeroValue(String value) {

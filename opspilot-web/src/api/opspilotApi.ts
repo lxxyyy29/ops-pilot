@@ -223,6 +223,12 @@ async function requestJson<T>(
         throw inner;
       }
     }
+    if (resp.status === 401) {
+      throw new Error('HTTP 401（账号或密码错误，或登录已过期）');
+    }
+    if (resp.status === 403) {
+      throw new Error('HTTP 403（请求被拒绝或无权限，请检查来源地址或账号角色）');
+    }
     throw new Error(`HTTP ${resp.status}`);
   }
   const body = parseJsonPreservingSnowflakeIds<ApiResult<T>>(rawText);

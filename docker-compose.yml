@@ -128,6 +128,7 @@ services:
       OPSPILOT_REDIS_HOST: redis
       OPSPILOT_REDIS_PORT: "6379"
       OPSPILOT_ROCKETMQ_NAMESRV: rmq-namesrv:9876
+      TZ: Asia/Shanghai
       # 统一使用镜像内已授权给非 root 用户的沙箱目录（对应下方持久化卷），避免 .env 里的宿主相对路径覆盖
       OPSPILOT_GIT_SANDBOX_DIR: /var/lib/opspilot/git-sandbox
       OPSPILOT_ALLOWED_ROOTS: ${OPSPILOT_ALLOWED_ROOTS:-/workspace/targets}
@@ -139,7 +140,7 @@ services:
     build:
       context: .
       dockerfile: opspilot-web/Dockerfile
-    image: opspilot-web:1.5.0
+    image: opspilot-web:1.6.0
     container_name: opspilot-web
     restart: unless-stopped
     depends_on:

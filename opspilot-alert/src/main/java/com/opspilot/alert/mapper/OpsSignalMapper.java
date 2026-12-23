@@ -24,6 +24,12 @@ import java.util.List;
          @Param("fromTime") LocalDateTime fromTime,
          @Param("toTime") LocalDateTime toTime,
          @Param("limit") int limit);
+ /** P1-2 补充：按服务取最近变更，供事后补报且带真实 signalTime 的事件做窗口过滤。 */
+ @Select("SELECT * FROM ops_signal WHERE source='change' AND service_name=#{service} "
+       + "ORDER BY id DESC LIMIT #{limit}")
+ List<OpsSignal> selectRecentChangesByServiceLatest(
+         @Param("service") String service,
+         @Param("limit") int limit);
  /** 历史回填候选：未关联的 ERROR/FATAL，且服务名可识别。 */
  @Select("SELECT * FROM ops_signal WHERE ticket_id IS NULL AND severity IN ('ERROR','FATAL') "
        + "AND service_name IS NOT NULL AND service_name <> '' AND service_name <> 'unknown' ORDER BY id ASC LIMIT #{limit}")

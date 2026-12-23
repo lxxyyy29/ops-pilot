@@ -115,7 +115,7 @@ public class ChangeSignalAdapter implements SignalAdapter {
                     text(c, "author"),
                     pushAuthor);
             String url = safeUrl(text(c, "url"));
-            String ts = text(c, "timestamp", "time");
+            String ts = text(c, "signalTime", "signal_time", "timestamp", "time", "@timestamp");
             List<String> files = collectFiles(c);
 
             Map<String, String> attrs = new LinkedHashMap<>();
@@ -151,7 +151,7 @@ public class ChangeSignalAdapter implements SignalAdapter {
                 text(node, "kind", "eventType", "changeType"),
                 (buildNumber != null || version != null || deployStatus != null) ? "ci_deploy" : "change");
         String url = safeUrl(text(node, "url", "buildUrl", "compareUrl"));
-        String ts = text(node, "timestamp", "time", "deployedAt", "createdAt");
+        String ts = text(node, "signalTime", "signal_time", "timestamp", "time", "@timestamp", "deployedAt", "createdAt");
         String summary = firstNonBlank(text(node, "message", "summary", "description", "title"));
         List<String> files = collectFiles(node);
 

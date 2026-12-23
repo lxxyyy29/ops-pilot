@@ -39,6 +39,8 @@ interface AgentTimelineStageProps {
   events: OpsTicketEvent[];
   actions: OpsTicketAction[];
   mode?: 'live' | 'demo';
+  /** 当前工单是否确实存在于真实后端队列（防 Demo -> Live 切换瞬间用演示号请求 /api/evidence） */
+  isLiveTicket?: boolean;
   loading?: boolean;
   replaying: boolean;
   hitlBusy: boolean;
@@ -316,6 +318,7 @@ export function AgentTimelineStage({
   events,
   actions,
   mode = 'demo',
+  isLiveTicket,
   loading = false,
   replaying,
   hitlBusy,
@@ -354,10 +357,11 @@ export function AgentTimelineStage({
     } finally {
       setPostmortemLoading(false);
     }
-  }, [ticket?.ticketNo, mode]);
+  }, [ticket?.ticketNo, mode, isLiveTicket]);
 
   useEffect(() => {
-    if (mode !== 'live' || !ticket?.ticketNo) {
+    const canQueryLive = mode === 'live' && (isLiveTicket ?? true) && Boolean(ticket?.ticketNo);
+    if (!canQueryLive || !ticket?.ticketNo) {
       setLinkedSignals([]);
       setRecentChanges([]);
       return;

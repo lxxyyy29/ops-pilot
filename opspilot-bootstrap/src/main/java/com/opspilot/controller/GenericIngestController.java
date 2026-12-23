@@ -5,6 +5,7 @@ import com.opspilot.common.exception.BizException;
 import com.opspilot.common.exception.ErrorCode;
 import com.opspilot.common.model.Result;
 import com.opspilot.common.spi.SignalAdapter;
+import com.opspilot.common.spi.UniversalSignal;
 import com.opspilot.service.SignalIngestService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -42,15 +43,28 @@ public class GenericIngestController {
         return Result.ok(adapters.keySet().stream().sorted().toList());
     }
 
+    public Result<IngestResult> ingest(String source, String payload) {
+        return ingest(source, null, payload);
+    }
+
     @PostMapping("/{source}")
-    public Result<IngestResult> ingest(@PathVariable String source, @RequestBody String payload) {
+    public Result<IngestResult> ingest(
+            @PathVariable String source,
+            @RequestParam(value = "service", required = false) String defaultService,
+            @RequestBody String payload) {
         SignalAdapter a = adapters.get(source);
         if (a == null) {
             throw new BizException(
                     ErrorCode.INVALID_ALERT_PAYLOAD,
                     "不支持的接入格式: " + source + "，可用: " + adapters.keySet().stream().sorted().toList());
         }
-        List<OpsSignal> saved = service.persist(a.parse(payload));
+        String fallback = (defaultService != null && !defaultService.isBlank()) ? defaultService.trim() : null;
+        List<UniversalSignal> parsed = a.parse(payload).stream()
+                .map(s -> (fallback != null && (s.serviceName() == null || s.serviceName().isBlank() || "unknown".equals(s.serviceName())))
+                        ? new UniversalSignal(s.source(), fallback, s.severity(), s.message(), s.timestamp(), s.attributes())
+                        : s)
+                .toList();
+        List<OpsSignal> saved = service.persist(parsed);
         return Result.ok(new IngestResult(
                 saved.size(),
                 saved.stream().map(OpsSignal::getId).toList(),

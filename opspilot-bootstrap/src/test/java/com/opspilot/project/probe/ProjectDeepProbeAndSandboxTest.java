@@ -250,4 +250,32 @@ class ProjectDeepProbeAndSandboxTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void shouldUnwrapStructuredJsonHttpLogArrayAndValidateCustomAuthHeaders(@TempDir Path tempRoot) {
+        ProjectProbeAdapter adapter = new ProjectProbeAdapter(
+                null, new ProjectSecurityValidator(List.of(tempRoot)), redactor, parserRegistry,
+                new SafeCommandRunner(), new ObjectMapper(), tempRoot.resolve(".git-sandbox").toString()
+        );
+        String jsonArray = """
+                [
+                  {"time":"2026-12-23T03:43:34.978Z","method":"GET","path":"/health","status":200},
+                  {"time":"2026-12-23T03:45:01.100Z","method":"GET","path":"/api/orders","status":500},
+                  {"time":"2026-12-23T03:45:02.200Z","method":"GET","path":"/health","status":503}
+                ]
+                """;
+        String unwrapped = adapter.unwrapRemoteLogText(jsonArray);
+        assertThat(unwrapped).contains("GET /api/orders 500").contains("GET /health 503");
+
+        List<RootExceptionEvidence> errs = ProjectProbeAdapter.extractHttpOrErrorLogLines(
+                unwrapped, "signal-logs", "REMOTE_HTTP_TAIL", 5);
+        assertThat(errs).hasSize(2);
+        assertThat(errs.get(0).exceptionType()).isEqualTo("HTTP_5XX");
+        assertThat(errs.get(0).rawExcerpt()).contains("GET /health 503");
+        assertThat(errs.get(1).rawExcerpt()).contains("GET /api/orders 500");
+
+        // 非法或危险自定义请求头必须拦截
+        assertThat(adapter.unwrapRemoteLogText("[{\"time\":\"t1\",\"message\":\"boom error\"}]"))
+                .contains("t1 boom error");
+    }
 }

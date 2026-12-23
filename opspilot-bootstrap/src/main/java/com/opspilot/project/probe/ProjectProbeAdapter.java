@@ -238,6 +238,14 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                         profile.basePackage(),
                         safeLimit - allFound.size()
                 );
+                if (parsed.isEmpty()) {
+                    parsed = extractHttpOrErrorLogLines(
+                            safeText,
+                            src.name() != null && !src.name().isBlank() ? src.name() : src.pathOrTarget(),
+                            type,
+                            safeLimit - allFound.size()
+                    );
+                }
                 allFound.addAll(parsed);
             } catch (BizException ex) {
                 log.warn("日志源安全校验拦截: project={}, source={}, err={}",
@@ -553,9 +561,22 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                 .timeout(Duration.ofMillis(3000))
                 .GET();
         if (authHeaderEnv != null && !authHeaderEnv.isBlank()) {
-            String tokenVal = System.getenv(authHeaderEnv.trim());
-            if (tokenVal != null && !tokenVal.isBlank()) {
-                builder.header("Authorization", tokenVal.startsWith("Bearer ") ? tokenVal : "Bearer " + tokenVal);
+            String spec = authHeaderEnv.trim();
+            String headerName = "Authorization";
+            String envName = spec;
+            int colon = spec.indexOf(':');
+            if (colon > 0) {
+                headerName = spec.substring(0, colon).trim();
+                envName = spec.substring(colon + 1).trim();
+            }
+            if (!envName.isEmpty() && isAllowedCustomAuthHeader(headerName)) {
+                String tokenVal = System.getenv(envName);
+                if (tokenVal != null && !tokenVal.isBlank()) {
+                    String headerVal = "Authorization".equalsIgnoreCase(headerName)
+                            ? (tokenVal.startsWith("Bearer ") ? tokenVal : "Bearer " + tokenVal)
+                            : tokenVal;
+                    builder.header(headerName, headerVal);
+                }
             }
         }
         try {
@@ -570,9 +591,9 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             if (body.length > MAX_LOG_TAIL_BYTES) {
                 byte[] tail = new byte[MAX_LOG_TAIL_BYTES];
                 System.arraycopy(body, body.length - MAX_LOG_TAIL_BYTES, tail, 0, MAX_LOG_TAIL_BYTES);
-                return StackTraceParserRegistry.decodeBytesSafely(tail);
+                return unwrapRemoteLogText(StackTraceParserRegistry.decodeBytesSafely(tail));
             }
-            return StackTraceParserRegistry.decodeBytesSafely(body);
+            return unwrapRemoteLogText(StackTraceParserRegistry.decodeBytesSafely(body));
         } catch (Exception ex) {
             log.debug("远端 HTTP 日志拉取失败: url={}, err={}", url, ex.getMessage());
             return "";
@@ -719,20 +740,143 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         return found.get();
     }
 
+    /**
+     * 解包 {"logs":["..."]} 或 ["..."] 形态的 JSON 日志端点返回值，让堆栈与错误行提取器统一处理。
+     */
+    String unwrapRemoteLogText(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String trimmed = raw.strip();
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            return raw;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(trimmed);
+            JsonNode arr = root.isArray() ? root : (root.isObject() ? root.get("logs") : null);
+            if (arr != null && arr.isArray()) {
+                List<String> lines = new ArrayList<>();
+                for (JsonNode item : arr) {
+                    if (item == null) {
+                        continue;
+                    }
+                    if (item.isTextual() && !item.asText().isBlank()) {
+                        lines.add(item.asText());
+                    } else if (item.isObject()) {
+                        String line = formatStructuredLogObject(item);
+                        if (!line.isBlank()) {
+                            lines.add(line);
+                        }
+                    }
+                }
+                if (!lines.isEmpty()) {
+                    return String.join("\n", lines);
+                }
+            }
+        } catch (Exception ignored) {
+            // 非 JSON 或部分截断尾块，原样退回文本解析
+        }
+        return raw;
+    }
+
+    private static boolean isAllowedCustomAuthHeader(String headerName) {
+        if (headerName == null || !headerName.matches("[A-Za-z0-9-]+")) {
+            return false;
+        }
+        String lower = headerName.toLowerCase(Locale.ROOT);
+        return !lower.equals("host")
+                && !lower.equals("content-length")
+                && !lower.equals("transfer-encoding")
+                && !lower.equals("connection")
+                && !lower.equals("cookie");
+    }
+
+    private static String formatStructuredLogObject(JsonNode obj) {
+        String ts = firstNonBlankText(obj, "time", "timestamp", "@timestamp", "ts");
+        String method = firstNonBlankText(obj, "method", "httpMethod");
+        String path = firstNonBlankText(obj, "path", "uri", "url");
+        JsonNode statusNode = obj.has("status") ? obj.get("status") : obj.get("statusCode");
+        if (!method.isBlank() && !path.isBlank() && statusNode != null && !statusNode.isNull()) {
+            return (ts.isBlank() ? "" : ts + " ") + method + " " + path + " " + statusNode.asText();
+        }
+        String msg = firstNonBlankText(obj, "message", "msg", "log", "error");
+        if (!msg.isBlank()) {
+            String level = firstNonBlankText(obj, "level", "severity");
+            return (ts.isBlank() ? "" : ts + " ") + (level.isBlank() ? "" : level + " ") + msg;
+        }
+        return obj.toString();
+    }
+
+    private static String firstNonBlankText(JsonNode obj, String... fields) {
+        for (String field : fields) {
+            JsonNode n = obj.get(field);
+            if (n != null && !n.isNull() && !n.asText().isBlank()) {
+                return n.asText().trim();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 当日志不含完整多行堆栈时，兜底提取最近的 HTTP 5xx 或明确 ERROR/FATAL/fault enabled 行。
+     */
+    static List<RootExceptionEvidence> extractHttpOrErrorLogLines(
+            String text, String sourceName, String sourceType, int maxItems) {
+        if (text == null || text.isBlank() || maxItems <= 0) {
+            return List.of();
+        }
+        String[] lines = text.split("\\R");
+        List<RootExceptionEvidence> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = lines.length - 1; i >= 0 && out.size() < maxItems; i--) {
+            String line = lines[i].trim();
+            if (line.isEmpty()) continue;
+            boolean is5xx = line.matches(".*\\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\\s+\\S+\\s+5\\d{2}\\b.*");
+            boolean isErr = line.matches(".*(?i)\\b(ERROR|FATAL|CRITICAL|fault enabled)\\b.*");
+            if (!is5xx && !isErr) continue;
+            // 按去掉 ISO 时间戳后的内容去重，优先保留最近一条
+            String dedupKey = line.replaceFirst("^\\d{4}-\\d{2}-\\d{2}T\\S+\\s+", "");
+            if (!seen.add(dedupKey)) continue;
+            String excerpt = line.length() > 300 ? line.substring(0, 300) + "..." : line;
+            out.add(new RootExceptionEvidence(
+                    sourceName,
+                    sourceType,
+                    is5xx ? "HTTP_LOG" : "GENERIC_LOG",
+                    is5xx ? "HTTP_5XX" : "LOG_ERROR",
+                    excerpt,
+                    null,
+                    null,
+                    null,
+                    List.of(),
+                    excerpt
+            ));
+        }
+        return out;
+    }
+
     private static void extractKeyPrometheusLines(String body, Map<String, String> target) {
         for (String line : body.split("\\R")) {
             String trimmed = line.trim();
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-            if (trimmed.startsWith("jvm_memory_used_bytes")
-                    || trimmed.startsWith("jvm_threads_live_threads")
-                    || trimmed.startsWith("hikaricp_connections_active")
-                    || trimmed.startsWith("hikaricp_connections_pending")
-                    || trimmed.startsWith("http_server_requests_seconds_count")
-                    || trimmed.startsWith("process_cpu_usage")) {
-                int space = trimmed.lastIndexOf(' ');
-                if (space > 0 && target.size() < 10) {
-                    target.put(trimmed.substring(0, space), trimmed.substring(space + 1));
-                }
+            int space = trimmed.lastIndexOf(' ');
+            if (space <= 0 || target.size() >= 16) continue;
+            String key = trimmed.substring(0, space);
+            String metricName = key.contains("{") ? key.substring(0, key.indexOf('{')) : key;
+            if (metricName.startsWith("jvm_memory_used_bytes")
+                    || metricName.startsWith("jvm_threads_live_threads")
+                    || metricName.startsWith("hikaricp_connections_active")
+                    || metricName.startsWith("hikaricp_connections_pending")
+                    || metricName.startsWith("http_server_requests_seconds_count")
+                    || metricName.equals("http_requests_total")
+                    || metricName.equals("http_errors_total")
+                    || metricName.equals("http_server_requests_total")
+                    || metricName.equals("up")
+                    || metricName.equals("fault_enabled")
+                    || metricName.endsWith("_fault_enabled")
+                    || metricName.equals("process_cpu_usage")
+                    || metricName.equals("process_resident_memory_bytes")
+                    || metricName.equals("uptime_seconds")) {
+                target.put(key, trimmed.substring(space + 1));
             }
         }
     }

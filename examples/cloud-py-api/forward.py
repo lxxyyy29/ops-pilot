@@ -68,8 +68,8 @@ def run_once(target: str, base: str, api_key: str, dry_run: bool) -> bool:
         return True
     ok = True
     for source, body, ctype in (
-        ("health", json.dumps(health), "application/json"),
-        ("prometheus", metrics, "text/plain"),
+        ("health?service=cloud-py-api", json.dumps(health), "application/json"),
+        ("prometheus?service=cloud-py-api", metrics, "text/plain"),
     ):
         status, resp = post(base, source, body, api_key, ctype)
         print(f"  ingest/{source} HTTP {status} {resp[:200]}")

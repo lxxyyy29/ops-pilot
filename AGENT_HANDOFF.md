@@ -1,6 +1,107 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
-更新：2026-12-21（**`1.5.0`**：修桌面 WebView 不吃 agent 点击/输入、接入页点不进去。下方 1.4.0 段保留作历史，如冲突以 1.5.0 段为准）。
+更新：2026-12-23 14:05 CST（**`1.6.0` 已完成全仓升版、60/60 单测、前端构建、Docker 重构刷新重启并本地提交**；注：`:8080` 冒烟时发现已切为 `cloud-node-api` `uptime_seconds=645`，暂未接入新项目，待指令/Muse 交接）。
+
+## 当前最新状态（2026-12-23 14:05 CST · `1.6.0` 升版与重构刷新完成 · 先读这一段）
+- **升版决定**：按用户 `2026-12-23 13:47 CST`「直接进行升版」指令，结束第 2 种等待期，全仓 **`1.5.0` → `1.6.0`**（精准替换 15 文件 17 处：根 `pom.xml`、6 子模块 `pom.xml`、`opspilot-web`/`opspilot-desktop` 的 `package.json` 与 `package-lock.json` 头部、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 仅 `opspilot-desktop` 条目、`docker-compose.yml` 镜像标签 `opspilot-web:1.6.0`；未误改 npm 传递依赖）。
+- **`1.6.0` 包含的实测修复与改进（汇总自 12-21 `cloud-py-api` + 12-23 `cloud-java-api` 实测）**：
+  1. **通用关联与证据**：`projectKey` 兜底关联（中文 `displayName` vs 上报 `service`）；`ChangeSignalAdapter` 保留 `signalTime`、`EvidenceController` 查最近 50 条变更并统一 `Asia/Shanghai` 窗口（`minutesBeforeTicket=0`）。
+  2. **多源信号与日志解析**：`GenericIngestController` 支持 `?service=` 填充 `unknown`；`PrometheusTextSignalAdapter` 支持 `fault_enabled>0`→`ERROR`；`ProjectProbeAdapter` 支持 `HeaderName:ENV_VAR` 自定义鉴权头（如 `X-Test-Token:CLOUD_JAVA_API_TOKEN`，拦截危险头）、解包 `{"logs":[...]}` 与 JSON 对象数组、`extractHttpOrErrorLogLines` 提取 `HTTP_5XX`/`fault enabled`、`extractKeyPrometheusLines` 扩展通用指标；`JsonLogSignalAdapter` 支持 `{"logs":[...]}` 与顶层 `[...]` 对象数组并过滤 `2xx/3xx` 噪音；`TargetProjectService` 修正 HTTP 503 健康探测说明。
+  3. **Web 控制台与容器修复**：`docker/nginx/nginx.conf` 3 处 `Host $http_host` 修复同源 `:18088` 登录 `403 Invalid CORS`；`docker-compose.yml` 后端加 `TZ: Asia/Shanghai`；`AgentTimelineStage` 加 `isLiveTicket` 守卫消除切直连演示号 `400` 报错；`ProjectAccessView` 改「在线节点」与加宽下拉；`TicketQueuePanel`/`App` 统一 `RESOLVED`→「已解决」；`opspilotApi` 补 `401/403` 中文提示。
+  4. **转发脚本**：`examples/cloud-py-api/forward.py` 附带 `?service=cloud-py-api`。
+- **验证与运行态核对（重构刷新铁律已走完）**：
+  - **CI 全量非 Spring 单测**：14 个测试类 **`60/60` 通过**（`Failures: 0, Errors: 0, Skipped: 0`）。
+  - **前端构建**：`opspilot-web` `npm run build`（`tsc -b && vite build` + PWA）通过。
+  - **Docker 重构与重启**：保留本地 `.env`（DeepSeek Key `len=35`、`CLOUD_JAVA_API_TOKEN len=48` 均完整）与数据卷，`docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build` 成功：
+    - `ops-pilot-opspilot-backend:latest`（`45f427baaa80`，`2026-12-23 14:02:33 +0800 CST`，`opspilot-bootstrap-1.6.0.jar`），`healthy`。
+    - `opspilot-web:1.6.0`（`6984b70335ad`，`2026-12-23 13:52:31 +0800 CST`），`healthy`。
+    - `GET http://127.0.0.1:18088/actuator/health` → `200 {"status":"UP"}`（`+10s` 就绪）。
+  - **密钥扫描**：`git diff` 零密钥命中，`.env` 确认受 `.gitignore:24:.env` 保护。
+- **重要观测（待接手第 3 种）**：冒烟检查 `GET /api/projects/28/deep-status` 时，发现 `http://35.201.208.251:8080/metrics` 已出现 **`up{service="cloud-node-api",job="cloud-node-api"}=1`**、`uptime_seconds=645`（`http_requests_total=63`、`fault_enabled=0`），说明云端 `:8080` 已切换为 **`cloud-node-api`**。按分工未擅自改项目 `28` 或拉取新令牌，**待用户/Muse 确认第 3 种信息后接入**。
+- **未完成 / 下一步**：
+  - 本地已提交 `1.6.0`，**未推送 GitHub / 未打 `v1.6.0` tag**（待用户批准后推送并触发 `Release Desktop` 打包更新桌面端 `1.6.0`）。
+  - **第 2 种已升版为 `v1.6.0`，待 Muse 交接第 3 种（`cloud-node-api`）**。
+  - 待办小优化：接入表单补 `authHeaderEnv` 输入框、项目节点标签 `APP · ` 多余分隔点、复盘弹窗 Markdown 预览切换、Dockerfile Maven BuildKit 缓存挂载（减少升版重拉耗时）。
+- **风险**：`ops_cloud.pub.txt` 为未跟踪公钥（未纳入提交）；GCP $300 赠金 2027-02-21 到期。
+
+## 历史最新状态（2026-12-23 13:43 CST · 第 2 种 `cloud-java-api` 全链路补测通过）
+- **补测全部通过（不重复 12:08 已验项）**：
+  - **活跃期去重**：故障注入后调 `diagnose(autoInvestigate=false)` 建活跃单 **`OPS-20261223-B5ADCA`（`id=489`，`PENDING`）**，再调一次返回 **`deduplicated=true, alertCount=2`**。
+  - **API Key + PUSH 4 类信号落库与审计**：临时签发 `ONCALL_SRE` API Key 实调 `POST /api/ingest/{health,prometheus,jsonlog,change}?service=cloud-java-api`（4 条调用均落审计表，测完已禁用删除临时 Key）。`health`（`#66 ERROR`）与 `prometheus`（`#69 ERROR fault_enabled=1`）实时挂到 `#489`；`change`（`#72 INFO`）命中故障窗口且 **`minutesBeforeTicket=0`**（北京时间无时差）。
+  - **新抓出并修复真实缺陷：`JsonLogSignalAdapter` 吞掉顶层 JSON 对象数组**：
+    - 现象：把 `cloud-java-api` 的 `[{"time":...,"method":...,"path":...,"status":...}]`（100 条）推给 `/api/ingest/jsonlog` 时，整包被吞成 1 条 `UNKNOWN`（`tid=None`）。
+    - 修复：在 `JsonLogSignalAdapter.java` 新增顶层 `[...]` 数组解析与对象条目提取（`>=500`→`ERROR`、`>=400`→`WARN`、过滤 `2xx/3xx` 噪音），补单测 `jsonLogTopLevelObjectArrayFilters2xxAndParses5xx`。
+    - 验证：`SignalAdapterTest` / `ProjectDeepProbeAndSandboxTest` / `EvidenceControllerTest` / `SignalIngestServiceTest` 共 **`31/31` 通过**；`ops-pilot-opspilot-backend:latest` 重构于 `2026-12-23 13:40:22 +0800 CST`（`3f1cc4a0a7d7`），`18088` `+14s` 返回 `UP`。复测 100 条真实 `/logs` 过滤掉 96 条 `200 OK`，精确提取 **`4` 条 `ERROR`**（`#73–#76`，`GET /health 503` 与 `GET /api/orders 500`）并自动挂接 `#489`。
+  - **证据链与一键复盘（Postmortem）**：`GET /api/evidence/tickets/OPS-20261223-B5ADCA` 返回 **`linked=6`、`sources=['health','jsonlog','prometheus']`、`changes=1`（`minutesBeforeTicket=0`）**；`OPS-20261223-76F584`（`id=488`）复盘报告 `HTTP 200`、`3950` 字、北京时间 `13:37:27`、`✅ 已通过台账校验`（`#489` 复盘 `865` 字）。
+  - **Playwright Web UI 实测**：项目 `28`（`云端 Java API` `正常在线 1/1`、指标 `fault_enabled=0`、根异常 2 条）、工单 `488`（`已解决`、`12:07:13`、真 DeepSeek 结论 `EV-1/3/4`）、工单 `489`（`合并 2 条`、`13:37:27`）均渲染正常；`OVERFLOW_X=0`、**`CONSOLE_ERRORS=[]`**、**`FAILED_REQS=[]`**。
+  - **云端现场已恢复**：`POST /fault/off` 后 `GET /health` = `200 {"status":"ok","fault":false,"uptime_seconds":7065}`。
+- **本轮新增记录的微小 UI 瑕疵（暂未改，入 12-26 升版清单）**：
+  - `ProjectAccessView` 节点 `cloud-java-api HTTP (:8080)` 下方小标签显示 `APP · `（尾部多余分隔点，可能因 `probeType` 未渲染）。
+- **未测 / 待完成**：`cloud-java-api` 无白名单容器/Webhook，HITL 审批流不适用；**仅剩 3 天稳定性观察**（`2026-12-23 12:07 CST` 起算，预计 **`2026-12-26`** 满 3 天）。期间保持 `1.5.0` 不升版、不自行部署第 3 种。
+- **风险**：本地未提交改动含 12-21 修复 + 本轮 `ProjectProbeAdapter.java`、`JsonLogSignalAdapter.java` 与单测 + 交接文档（待 12-26 升版/批准时处理）；`ops_cloud.pub.txt` 未跟踪；GCP 赠金 2027-02-21 到期。
+
+## 历史最新状态（2026-12-23 12:08 CST · 第 2 种 `cloud-java-api` 接入与端到端实测）
+- **已完成 / 已验证**：
+  - **令牌静默同步（不写值/不打印/不入库）**：已通过 `ops_cloud` SSH 读取 VM `/opt/cloud-java-api/token.env`（`600 www-data:www-data`，`TEST_TOKEN` 长度 `48`）写入本地 `.env` 变量 `CLOUD_JAVA_API_TOKEN`（受 `.gitignore:24:.env` 保护），并重建后端容器加载；VM `cloud-java-api` systemd 为 `active`。
+  - **安全核验**：无令牌 `GET /logs`、`POST /fault/on`、`POST /fault/off` 均 `401`；无令牌 `GET /health` `200`（`fault=false`）、`/api/orders` `200`、`/metrics` `200`。
+  - **旧项目停巡检 + 新项目接入**：已将项目 `25`（`cloud-py-api`）设为 `patrolEnabled=false`（保留历史数据，避免双倍轮询 `:8080`）；新建项目 **`28`（`cloud-java-api`，`displayName="云端 Java API"`，`projectType=GENERIC`，`patrolEnabled=true, patrolIntervalSec=15`）**，`logSources[0].authHeaderEnv="X-Test-Token:CLOUD_JAVA_API_TOKEN"`。
+  - **单测与镜像重构**：`ProjectDeepProbeAndSandboxTest`、`SignalAdapterTest`、`EvidenceControllerTest`、`SignalIngestServiceTest` 共 **`30/30` 通过**；`ops-pilot-opspilot-backend:latest` 已于 **`2026-12-23 12:06:14 +0800 CST`** 重构（镜像 `69dc1ca98886`），`http://127.0.0.1:18088/actuator/health` `+10s` 返回 `200 {"status":"UP"}`（`opspilot-web:1.5.0` 未变）。
+  - **端到端实测全绿**：
+    - 正常基线：`HEALTHY 1/1`，`keyMetrics={fault_enabled=0, http_errors_total=12, http_requests_total=126}`，`rootExceptions=0`。
+    - 注入故障（带 `X-Test-Token` 调 `/fault/on`）：`/health` `503 fault=true`、`/api/orders` `500`；本地 `/status` 判定 `DOWN 0/1`（`服务在线但健康检查返回 HTTP 503（status=fault，应用故障/自检异常）`）；`/deep-status` 通过 `X-Test-Token` 成功拉取 `/logs` 并提取 **`rootExceptions=2`**（`GET /health 503`、`GET /api/orders 500`），指标 `fault_enabled=1, http_errors_total=17`。
+    - 自动巡检建单 + 真 DeepSeek RCA：`ProjectPatrolScheduler` 自动建单 **`OPS-20261223-76F584`（`id=488`，`P0`，`云端 Java API`）**，状态 **`RESOLVED`**、`28` 条事件、准确锁定 `cloud-java-api HTTP (:8080) 应用故障开关 fault_enabled=1`（`lockLevel=CONFIG`、`confidence=MEDIUM`、`recommendedAction=MANUAL_CHECK`，引用 `[EV-1][EV-3][EV-4]`）。
+    - 恢复：已调 `POST /fault/off`（带 `X-Test-Token`），云端 `/health` = `200 {"status":"ok","fault":false,"uptime_seconds":1432}`，本地 `/status` = **`HEALTHY 1/1`**。
+- **本轮发现的真实卡点（供 12-26 升版清单汇总）**：
+  1. **鉴权头不兼容（OpsPilot 端已修）**：`cloud-java-api` 只认 `X-Test-Token`（`Authorization: Bearer` 返回 `401`），而 `ProjectProbeAdapter.fetchRemoteHttpLog` 原先写死 `Authorization: Bearer`。现已兼容 `HeaderName:ENV_VAR`（`X-Test-Token:CLOUD_JAVA_API_TOKEN`，拦截 `host/cookie/content-length/transfer-encoding/connection` 危险头），兼容旧格式。
+  2. **`/logs` 格式差异（OpsPilot 端已修）**：`cloud-java-api` 返回 JSON 对象数组 `[{"time":...,"method":...,"path":...,"status":...}]` 而非字符串数组；已在 `unwrapRemoteLogText` 增加结构化对象转行逻辑（含 `message/msg/log` 兜底），成功提取 `HTTP_5XX`。
+  3. **云端靶机 `Main.java` 小缺陷（仅记录，未擅改 VM）**：`auth()` 用 `token.equals(t)` 非常量时间比较、未限制 HTTP 方法（`GET /fault/on` 也能触发）、`/api/orders` 每次 GET 都 `orders.addAndGet(2)`、`/health` 缺 `service` 字段。
+  4. **前端接入表单 UX 缺口（待 12-26 升版补）**：接入页表单尚未暴露 `logSources[].authHeaderEnv` 输入框（目前需通过 API 配 `X-Test-Token:ENV_VAR`）。
+- **观察周期与下一步**：
+  - 第 2 种 `cloud-java-api` 自 **`2026-12-23 12:07 CST`** 起算日历 3 天观察，预计 **`2026-12-26`** 满 3 天；期间保持 **`1.5.0`** 不升版，持续盯巡检稳定、误报/漏报，并视需要再做短时注入复测；满 3 天后汇总优化升版（走重构刷新铁律），再由 Muse 更替第 3 种。**不要自行部署第 3 种**。
+  - 注：第 1 种 `cloud-py-api` 已被用户与 Muse 替换为第 2 种（此前有效观察未满 72h 的说明保留在下方历史段）。
+- **风险**：本地未提交改动含 12-21 修复 + 本轮 `ProjectProbeAdapter.java` 与单测 + 交接文档（待升版/批准时处理）；`ops_cloud.pub.txt` 为未跟踪公钥文件；GCP $300 赠金 2027-02-21 到期。
+
+## 历史最新状态（2026-12-23 10:56 CST · 自动化巡检核验）
+- **已完成 / 已验证（独立复核，不重复 12-21 已验 5 层）**：
+  - **云端令牌鉴权复核通过**（未打印/未写入值）：公网实测无令牌 `POST /fault/on` → `401`、`POST /fault/off` → `401`、`GET /logs` → `401`、错 `X-Test-Token` → `401`、无令牌 `GET /health` → `200`（`fault=false, uptime_seconds=640.1`）。经 `ops_cloud` SSH 确认 `cloud-py-api` systemd `active`、`/etc/cloud-py-api/token.env` 权限 `600 root:root`（长度 `43`）、带 `X-Test-Token` 与 `Authorization: Bearer` 调 `/logs` 均 `200`。
+  - **本地 `.env` 与容器一致**：`.env` 与 `opspilot-backend` 容器中 `CLOUD_PY_API_TOKEN` 长度均为 `43`；后端日志无 `ERROR`/`Exception`/`401`/`403`。
+  - **Docker 与 `18088` 健康**：8 容器均运行（`opspilot-backend`、`opspilot-web:1.5.0`、mysql/postgres/redis 均 `healthy`）；`GET http://127.0.0.1:18088/actuator/health` → `200 {"status":"UP"}`。镜像与 `10:45` 段一致（`backend` `8d8a494c91f9` created `2026-12-21 17:42:38 +0800 CST`、`web:1.5.0` `a5e6a327b46e` created `2026-12-21 19:28:38 +0800 CST`）。
+  - **带令牌巡检连续正常**：项目 `25`（`cloud-py-api`）`HEALTHY 1/1`，`fault_enabled=0`、`http_errors_total=1`、`http_requests_total=70`（与 10:45 重启后无异常增长），`rootExceptions` 仍 2 条（说明带令牌 `/logs` 拉取持续通畅）；VM `/logs` 确认 15s 精确节奏 `02:54:35Z`、`02:54:50Z`、`02:55:06Z`、`02:55:21Z`、`02:55:36Z`、`02:55:51Z GET /health 200` 及 `02:55:51Z GET /logs 200`。无新增误报工单（工单仍为 `484`–`487`）。
+- **有效观察计时**：
+  - 恢复起点：`2026-12-23 10:27 CST`（其中 `10:45 CST` 起带令牌连续巡检）。
+  - 本轮累计有效时长：自恢复起 **29 分钟**（带令牌连续 **11 分钟**；若折算 12-21 停栈前约 3h，合计约 3h29m，保守不计入纯连续口径）。
+  - 还差多久满 3 天（72h）：约 **71 小时 31 分钟**，预计 **`2026-12-26 10:27 CST`** 满有效 3 天。
+- **未完成 / 下一步**：保持 `1.5.0` 与 Docker 持续运行，继续观察第 1 种至 `2026-12-26 10:27 CST`（期间可按需补 1–2 次带令牌短时故障注入/恢复闭环复测）；**未满 3 天不升版、不自行部署第 2 种（第 2 种归 Muse）**。
+- **风险**：远端 GitHub `main` 仍停在 `95e028a`（1.5.0），本地未提交含修复与交接文档（待升版/批准时处理）；`ops_cloud.pub.txt` 为未跟踪公钥文件（提交前可删或忽略）；GCP 赠金 2027-02-21 到期。
+
+## 历史最新状态（2026-12-23 10:45 CST · SSH/令牌落地 + 恢复补观察）
+- **长期 SSH 已开通**：本机专用 ed25519 密钥对 `C:\Users\19795\.ssh\ops_cloud`（指纹 `SHA256:rZzv+hgLoGF4loMINxaMMuftksY03Z6X4NvUBKVVJnw`，私钥仅本机且已收紧 ACL），公钥已加入 GCP VM `ops-pilot`（`35.201.208.251`），用户名 **`xyl36301`**；实测 `whoami=xyl36301`、`hostname=ops-pilot`、`sudo -n` 正常。
+- **云端令牌鉴权已上线（值严禁写入文档/聊天/GitHub）**：
+  - VM 端：`/opt/cloud-py-api/app.py` 已备份至 `/opt/cloud-py-api/app.py.bak-20261223`，改为 fail-closed 常量时间鉴权（`hmac.compare_digest`，同时接受 `X-Test-Token` 与 `Authorization: Bearer`），保护 `/fault/on`、`/fault/off`、`/logs`；`/health`、`/metrics`、`/api/orders` 保持公开 `200`。随机令牌仅存 `/etc/cloud-py-api/token.env`（`root:root` `600`），通过 systemd drop-in `/etc/systemd/system/cloud-py-api.service.d/token.conf` 注入，`cloud-py-api` 已重启 `active`。
+  - 本地端：令牌已静默同步至本地 `.env` 变量 `CLOUD_PY_API_TOKEN`（受 `.gitignore:24:.env` 保护，未入库/未回显）；`opspilot-backend` 已于 `10:45 CST` `--force-recreate` 加载该变量；项目 `25`（`cloud-py-api`）、`26`（`cloud-py-verify`）、`27`（`cloud-py-llm-test`）的 `logSources[0].authHeaderEnv` 均设为 `"CLOUD_PY_API_TOKEN"`（复用 `ProjectProbeAdapter.fetchRemoteHttpLog` 的 `Authorization: Bearer` 拉取机制，DB/UI 不存令牌明文）。
+  - 验证结果：无令牌 `/logs`、`/fault/on`、`/fault/off` 均 `401`；错 `X-Test-Token` / 错 `Bearer` 均 `401`；无令牌 `/health` `200`（`fault=false`）；带 `X-Test-Token` 调 `/fault/on` `200`（`/health` 变 `503 fault=true`）、读 `/logs` `200`（含 `fault enabled`）；带 `Authorization: Bearer` 读 `/logs` `200`；测完已调 `/fault/off` 恢复 `/health` `200 fault=false`。
+- **本地 Docker 已恢复并核验**：`2026-12-23 10:27 CST` 拉起 Docker Desktop（`28.5.1`），保留本地 `.env`（含 DeepSeek Key 与新 `CLOUD_PY_API_TOKEN`，未用 `.env.example` 覆盖）与全部未提交修复文件/数据卷，执行 `docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build`（命中缓存，未改版本号）：
+  - `ops-pilot-opspilot-backend:latest`（`8d8a494c91f9`，created `2026-12-21 17:42:38 +0800 CST`），`healthy`，`TZ=Asia/Shanghai`。
+  - `opspilot-web:1.5.0`（`a5e6a327b46e`，created `2026-12-21 19:28:38 +0800 CST`），`healthy`。
+  - 其余 6 容器（mysql/postgres/redis/rmq-namesrv/rmq-broker/demo-service）均正常运行。
+  - `GET http://127.0.0.1:18088/actuator/health` → `200 {"status":"UP"}`（`10:27` 就绪，重建后端后 `+14s` 再次就绪）。
+- **带令牌巡检重连与有效观察计时**：
+  - 项目 `25`（`cloud-py-api`，`patrolEnabled=true, patrolIntervalSec=15`）状态 `HEALTHY 1/1`；`/deep-status` 已通过带令牌 `/logs` 拉取提取 `rootExceptions` 2 条（`2026-12-23T02:43:31Z GET /health 503`、`02:43:30Z fault enabled`）；VM `/logs` 尾部记录连续 15s `GET /health 200`（`02:45:10Z`、`02:45:25Z`、`02:45:30Z`）与 `GET /logs 200`（`02:45:30Z`）。`/metrics`：`fault_enabled=0`、`http_errors_total=1`、`http_requests_total=30`（重启服务后计数重置）。
+  - **有效观察计时**：12-21 19:52 CST 停栈至 12-23 10:27 CST 中断约 **38.6 小时**；从 **`2026-12-23 10:27 CST`** 重新起算连续有效观察，保守按纯连续 72 小时计，**还差约 72 小时**，预计 **`2026-12-26 10:27 CST`** 满有效 3 天（若折算 12-21 已跑的约 3h 巡检仍至少差约 69h）。期间仍保持 `1.5.0` 不升版；满 3 天再汇总优化并升一版。
+- **风险与提醒**：远端 GitHub `main` 仍停在 `95e028a`（1.5.0），本地未提交改动含 12-21 修复 + 本轮文档更新（先测不推）；仓库根目录 `ops_cloud.pub.txt` 仅公钥，提交前可删除或忽略；Google Cloud $300 赠金 2027-02-21 到期，到期前清理 VM/盘/静态 IP。
+
+## 历史最新状态（2026-12-23 02:38 · 云端实测第 1 种日历第 3 天）
+- **已验证（2026-12-23 02:38 Muse 云端观察，不依赖本地容器）**：`GET /health` 200 `status=ok fault=false uptime_seconds=126214.7`（约 35.1 小时未重启）；`/metrics` 200（http_requests_total=963、http_errors_total=44 与昨日相同、无新增错误、fault_enabled=0、orders_total=2）；`/api/orders` 200 两单正常。`/logs` 尾部仍以外部扫描为主（`/.env` 系列、`/login`、`/phpinfo`、`/geoserver` 等均 404，无泄露证据），本地 15s 巡检自 2026-12-21 19:52 CST 停栈后未恢复；本机进程列表无 Docker/vmmem，判断 ops Docker 仍按用户要求停着，**未擅自重启占内存**。
+- **诚实口径（纠正昨日计划）**：12-21 部署、12-23 是日历第 3 天，但服务 uptime 约 35 小时、本地 ops 巡检只在 12-21 白天/晚上跑过、停栈后近 31 小时无本地观察，不能宣称「认真测满 3 天」。因此今天不升版、不凑每日版本；有效 3 天观察需本地容器恢复后补足巡检/建单/恢复记录，再汇总升小版本并走重构刷新铁律（同步代码→重构镜像→重启→核对 18088 健康→更新桌面版）。
+- **未完成 / 下一步**：① 待用户明确恢复 Docker（或改版时）后，补第 1 种剩余观察：巡检连续性、故障注入→建单→恢复闭环复测、误报/漏报记录；② `/fault/on|off`、`/logs` 公网无鉴权问题仍开着（12-22 已提议立即加令牌，用户尚未决定），升版清单含信号/故障端点令牌或防火墙限源、接入指引补此要求；③ 第 1 种测完升版后再选第 2 种（建议 Java Spring Boot 单体+MySQL，优先用户仓库）；④ 月底 `2.0` 规划（API Key 配额+OTLP Metrics+前端拆分）与实测结论合并排期。
+- **风险**：远端 GitHub main 仍停在 `95e028a`（1.5.0），12-22 文档更新推送卡批准未完成，本地与 stage 已同步、远端落后；Google Cloud $300 赠金 2027-02-21 到期，VM 约 $118.28/月，不新增付费资源，到期前删 VM/盘/静态 IP 并核实。
+
+## 当前最新状态（2026-12-22 02:38 · 云端实测第 1 种第 2 天 · 先读这一段）
+- **已完成（2026-12-21 晚，反重力实测、用户转述，Muse 未独立复核）**：直连云端 `35.201.208.251:8080` 与本地容器 `127.0.0.1:18088` 分 5 层端到端通过——①云端故障注入+15s 自动巡检建单、中文项目名兜底关联、去重合并；②多源信号 ingest/backfill，证据 API 关联 30 条、`minutesBeforeTicket` 修时差后 0；③真 DeepSeek `/diagnose` 9.69s、28 条事件、引用 [EV-1..6]、判定 fault_enabled=1 并标记已解决；④临时 ONCALL_SRE Key 跑 forward.py --once 落库+审计，测完已禁用删除；⑤Playwright 全流程零报错（顺带修 Nginx 同源 403、切直连 400、UTC/北京时间混排），后端单测 39/39、前端 build 通过，每次测完 `/fault/off` 恢复。此前「接入/建单/证据未验证」以此为准更新为已验，不要重复这 5 层。真实 DeepSeek Key 已写入本地 `.env`（gitignore 保护，占位符状态解除；值不进聊天/文档/GitHub）。
+- **已验证（2026-12-22 02:38 Muse 云端观察，不依赖本地容器）**：`GET /health` 200 `status=ok fault=false uptime_seconds=39830.7`（约 11.1 小时未重启）；`/metrics` 200（http_requests_total=844、http_errors_total=44 均为故障注入期、fault_enabled=0、orders_total=2）；`/api/orders` 200 两单正常。`/logs` 显示本地 15s 巡检 `GET /health 200` 持续到 2026-12-21 19:52 CST 后停止，与用户 19:37 要求停 ops Docker 释放内存一致；本机进程无 vmmem、Docker Desktop 仅剩少量进程，判断容器已停（未直接读容器状态）。**按用户指令未擅自重启容器占内存**；恢复或改版重构时再执行重构刷新铁律（同步代码→重构镜像→重启→核对 18088 健康→再测）。
+- **新发现（安全）**：云端 8080 公网无鉴权，`/logs` 出现外部扫描 `GET /.env 404`、`GET /system_stats 404`、`GET /api/config 404`（均 404、无泄露证据）；但 `/fault/on|off`、`/logs` 同样无鉴权，任何人可开关故障、读日志。后续接入指引应要求测试/生产服务信号端点加令牌或防火墙限源，cloud-py-api 故障开关至少加共享令牌（待第 1 种测完升版时一并改，不要中途改被测对象）。
+- **未完成 / 下一步**：第 1 种 3 天观察到 2026-12-23（12-21 部署、12-22 第 2 天、12-23 第 3 天）；期间本地容器停着，只做云端观察与记录，不为凑每日升版打断测试。12-23 观察满后汇总卡点/误报/漏报，按结果优化并升一个小版本（改动多可升大版），升版必须走重构刷新铁律并更新桌面版；随后选第 2 种项目（建议 Java Spring Boot 单体+MySQL，覆盖语言/架构差异，优先用户仓库）。月底 `2.0` 规划仍为 API Key 配额+OTLP Metrics+前端拆分，与 10 类实测结论合并排期。
+- **风险**：本地与远端交接文档此前都停在 1.5.0 段、反重力 5 层结果未落文档，本段补齐；之后每个 agent 测完必须当场写回本文件。Google Cloud $300 赠金 2027-02-21 到期，VM 约 $118.28/月，不新增付费资源，到期前删 VM/盘/静态 IP 并核实。
 
 ## 当前最新状态（2026-12-21 · `1.5.0` · 先读这一段）
 - **根因判断**：用户手点正常、Muse（UIA/合成输入）点/打不进去——WebView2 默认不建无障碍树，自动化找不到/调用不了控件；且启动后主窗口未主动聚焦，键盘输入落空；导航按钮可访问名含描述+短标签重复文本，精确匹配失败。

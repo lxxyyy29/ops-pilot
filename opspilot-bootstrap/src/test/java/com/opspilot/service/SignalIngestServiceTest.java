@@ -92,4 +92,14 @@ class SignalIngestServiceTest {
         assertNull(saved.get(0).getTicketId());
         verifyNoInteractions(tickets);
     }
+
+    @Test
+    void linksViaProjectKeyFallbackWhenDisplayNameDiffers() {
+        OpsTicketMapper tickets = mock(OpsTicketMapper.class);
+        when(tickets.selectActiveByService("cloud-py-api", 2)).thenReturn(List.of());
+        when(tickets.selectActiveByProjectKey("cloud-py-api", 2)).thenReturn(List.of(ticket(42L)));
+        var sig = new UniversalSignal("health", "cloud-py-api", "ERROR", "health=fault", null, Map.of());
+        var saved = service(tickets).persist(List.of(sig));
+        assertEquals(42L, saved.get(0).getTicketId());
+    }
 }

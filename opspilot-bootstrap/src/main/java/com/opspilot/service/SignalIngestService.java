@@ -62,6 +62,9 @@ public class SignalIngestService {
         if (serviceName == null || serviceName.isBlank() || "unknown".equals(serviceName)) return null;
         if (!"ERROR".equals(severity) && !"FATAL".equals(severity)) return null;
         List<OpsTicket> active = ticketMapper.selectActiveByService(serviceName, 2);
+        if (active == null || active.isEmpty()) {
+            active = ticketMapper.selectActiveByProjectKey(serviceName, 2);
+        }
         return active != null && active.size() == 1 ? active.get(0).getId() : null;
     }
 

@@ -43,7 +43,7 @@ export function formatStatusLabel(status: string): { text: string; badgeClass: s
     case 'VERIFYING':
       return { text: '正在复查', badgeClass: 'ops-badge-volt' };
     case 'RESOLVED':
-      return { text: '已修好', badgeClass: 'ops-badge-ok' };
+      return { text: '已解决', badgeClass: 'ops-badge-ok' };
     case 'DEGRADED_DONE':
       return { text: '规则降级完成', badgeClass: 'ops-badge-ok' };
     case 'REJECTED':

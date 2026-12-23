@@ -328,7 +328,10 @@ public class TargetProjectService {
             if (alive) {
                 detail = "服务在线（HTTP " + code + "，" + elapsed + "ms）";
             } else if (code == 503) {
-                detail = "服务在线但健康检查返回 HTTP 503（依赖处于 DOWN）";
+                String bodyHint = describe503Body(resp.body());
+                detail = bodyHint != null
+                        ? "服务在线但健康检查返回 HTTP 503（" + bodyHint + "）"
+                        : "服务在线但健康检查返回 HTTP 503（依赖处于 DOWN）";
             } else {
                 detail = "响应异常（HTTP " + code + "）";
             }
@@ -340,6 +343,27 @@ public class TargetProjectService {
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
             return new ProbeOutcome(false, elapsed, "连接失败（服务未启动或端口未监听）");
         }
+    }
+
+    private String describe503Body(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
+            if (!root.isObject()) return null;
+            boolean faultFlag = root.path("fault").asBoolean(false);
+            String status = root.path("status").asText("");
+            if (faultFlag) {
+                return (status.isBlank() ? "fault=true" : "status=" + status) + "，应用故障/自检异常";
+            }
+            if (!status.isBlank() && !status.equalsIgnoreCase("DOWN")) {
+                return "status=" + status;
+            }
+        } catch (Exception ignored) {
+            // 非 JSON 返回体走默认文案
+        }
+        return null;
     }
 
     private ProbeOutcome probeTcp(String endpoint) {

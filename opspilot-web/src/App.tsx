@@ -2379,7 +2379,7 @@ export default function App() {
                   { value: 'ALL', label: '全部状态' },
                   { value: 'PENDING_APPROVAL', label: '等你确认 (HITL)' },
                   { value: 'IN_PROGRESS', label: '排查 / 修复中' },
-                  { value: 'RESOLVED', label: '已修好 (RESOLVED)' },
+                  { value: 'RESOLVED', label: '已解决 (RESOLVED)' },
                   { value: 'DEGRADED_DONE', label: '规则降级完成' },
                   { value: 'FAILED_GROUP', label: '需人工处理 / 关闭' },
                 ]}
@@ -2434,6 +2434,7 @@ export default function App() {
                 events={selectedEvents}
                 actions={selectedActions}
                 mode={mode}
+                isLiveTicket={mode === 'live' && selectedTicketId !== null && liveTicketIdsRef.current.has(selectedTicketId)}
                 loading={eventsLoading}
                 replaying={replaying}
                 hitlBusy={hitlBusy}

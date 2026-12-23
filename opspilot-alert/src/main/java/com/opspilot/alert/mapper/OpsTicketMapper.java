@@ -26,6 +26,11 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
     @Select("SELECT * FROM ops_ticket WHERE service_name = #{serviceName} AND active_fingerprint IS NOT NULL ORDER BY id DESC LIMIT #{limit}")
     List<OpsTicket> selectActiveByService(@Param("serviceName") String serviceName, @Param("limit") int limit);
 
+    /** 兜底：按关联项目的 project_key 查活跃工单（兼容中文 displayName 与上报 service 不一致的场景）。 */
+    @Select("SELECT t.* FROM ops_ticket t INNER JOIN ops_target_project p ON t.target_project_id = p.id "
+          + "WHERE p.project_key = #{projectKey} AND t.active_fingerprint IS NOT NULL ORDER BY t.id DESC LIMIT #{limit}")
+    List<OpsTicket> selectActiveByProjectKey(@Param("projectKey") String projectKey, @Param("limit") int limit);
+
     @Select("""
             SELECT * FROM ops_ticket
             WHERE status IN ('INVESTIGATING', 'EXECUTING', 'VERIFYING')

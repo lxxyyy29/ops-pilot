@@ -898,7 +898,7 @@ export function ProjectAccessView({
                 </div>
 
                 <div className="pl-4 border-l border-line-1 flex items-baseline gap-2">
-                  <span className="text-xs text-ink-3">正常在线</span>
+                  <span className="text-xs text-ink-3">{overall === 'HEALTHY' ? '正常在线' : '在线节点'}</span>
                   <span className="ops-mono text-[20px] font-semibold ops-tabular">
                     <span className={overall === 'HEALTHY' ? 'text-mint' : 'text-flame'}>
                       <AnimatedNumber value={upCount} />
@@ -1000,7 +1000,7 @@ export function ProjectAccessView({
           <Select
             id="proj-filter-select"
             aria-label="切换监控项目"
-            className="w-full sm:w-[210px]"
+            className="w-full sm:w-[260px]"
             placeholder="选择已接入项目"
             value={selectedProject?.id}
             onChange={onSelectProject}

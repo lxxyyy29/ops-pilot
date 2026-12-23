@@ -190,4 +190,54 @@ class SignalAdapterTest {
         assertEquals("ERROR", out.get(0).severity());
         assertEquals("backup", out.get(0).serviceName());
     }
+
+    @Test void jsonLogWrappedLogsArrayFiltersInfoAndExtractsTs() {
+        String payload = "{\"logs\":["
+            + "\"2026-12-21T09:06:20Z GET /health 200\","
+            + "\"2026-12-21T09:06:22Z fault enabled\","
+            + "\"2026-12-21T09:06:23Z GET /api/orders 500\","
+            + "\"2026-12-21T09:06:24Z GET /missing 404\""
+            + "]}";
+        var out = new JsonLogSignalAdapter(mapper).parse(payload);
+        assertEquals(3, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("2026-12-21T09:06:22Z", out.get(0).timestamp());
+        assertEquals("ERROR", out.get(1).severity());
+        assertEquals("GET /api/orders 500", out.get(1).message());
+        assertEquals("WARN", out.get(2).severity());
+    }
+
+    @Test void prometheusFaultEnabledMetricIsError() {
+        String payload = "fault_enabled 1\nhttp_errors_total 5\nfault_enabled 0\n";
+        var out = new PrometheusTextSignalAdapter().parse(payload);
+        assertEquals(3, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("INFO", out.get(1).severity());
+        assertEquals("INFO", out.get(2).severity());
+    }
+
+    @Test void changeAdapterPreservesSignalTime() {
+        String payload = "{\"service\":\"cloud-py-api\",\"kind\":\"config_change\",\"summary\":\"POST /fault/on\",\"signalTime\":\"2026-12-21T09:06:22Z\"}";
+        var out = new ChangeSignalAdapter(mapper).parse(payload);
+        assertEquals(1, out.size());
+        assertEquals("2026-12-21T09:06:22Z", out.get(0).timestamp());
+    }
+
+    @Test void jsonLogTopLevelObjectArrayFilters2xxAndParses5xx() {
+        String payload = "["
+            + "{\"time\":\"2026-12-23T05:13:00Z\",\"method\":\"GET\",\"path\":\"/health\",\"status\":200},"
+            + "{\"time\":\"2026-12-23T05:13:01Z\",\"method\":\"GET\",\"path\":\"/missing\",\"status\":404},"
+            + "{\"time\":\"2026-12-23T05:13:02Z\",\"method\":\"GET\",\"path\":\"/api/orders\",\"status\":500},"
+            + "{\"time\":\"2026-12-23T05:13:03Z\",\"method\":\"GET\",\"path\":\"/health\",\"status\":503}"
+            + "]";
+        var out = new JsonLogSignalAdapter(mapper).parse(payload);
+        assertEquals(3, out.size());
+        assertEquals("WARN", out.get(0).severity());
+        assertEquals("GET /missing 404", out.get(0).message());
+        assertEquals("ERROR", out.get(1).severity());
+        assertEquals("GET /api/orders 500", out.get(1).message());
+        assertEquals("2026-12-23T05:13:02Z", out.get(1).timestamp());
+        assertEquals("ERROR", out.get(2).severity());
+        assertEquals("GET /health 503", out.get(2).message());
+    }
 }
