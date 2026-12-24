@@ -180,23 +180,40 @@ public class ProjectDiagnosisTriggerService {
     }
 
     /**
-     * 确定性计算一级根因集合短哈希（保证同一故障集合在持续期间始终产出完全一致的指纹）
+     * 确定性计算一级根因集合短哈希（纳入节点 ID + 归一化 /health 异常组件/active_faults/状态摘要，
+     * 保证同一故障持续期间收敛、同节点不同故障绝不合并回旧终态单）
      */
     public static String computeRootCauseHash(ProjectStatusSnapshot snapshot) {
         if (snapshot == null) {
             return "unknown";
         }
-        List<String> rootIds = snapshot.rootCauseCandidates() != null
+        List<String> rootKeys = snapshot.rootCauseCandidates() != null
                 ? snapshot.rootCauseCandidates().stream()
-                        .map(ComponentHealthStatus::id)
-                        .filter(id -> id != null && !id.isBlank())
+                        .filter(c -> c.id() != null && !c.id().isBlank())
+                        .map(c -> c.id().trim() + "|" + normalizeFaultDetailForHash(c.detail()))
                         .sorted()
                         .toList()
                 : List.of();
-        String canonical = !rootIds.isEmpty()
-                ? String.join(",", rootIds)
+        String canonical = !rootKeys.isEmpty()
+                ? String.join(";", rootKeys)
                 : (snapshot.overallStatus() != null ? snapshot.overallStatus().toLowerCase(Locale.ROOT) : "healthy");
         return sha256Short(canonical, 12);
+    }
+
+    static String normalizeFaultDetailForHash(String detail) {
+        if (detail == null || detail.isBlank()) {
+            return "";
+        }
+        return detail.trim()
+                .replaceAll("\\d{4}-\\d{2}-\\d{2}T\\S+", "<ts>")
+                .replaceAll("\\b\\d+(?:\\.\\d+)?ms\\b", "<ms>")
+                .replaceAll("\\bage=\\d+(?:\\.\\d+)?s\\b", "age=<s>")
+                .replaceAll("\\b(?:queue_)?depth=-?\\d+(?:\\.\\d+)?\\b", "depth=<n>")
+                .replaceAll("\\bworker_heartbeat_age_seconds=\\d+(?:\\.\\d+)?s\\b", "worker_heartbeat_age_seconds=<s>")
+                .replaceAll("\\bbatch_last_success_age_seconds=\\d+(?:\\.\\d+)?s\\b", "batch_last_success_age_seconds=<s>")
+                .replaceAll("\\bbatch_consecutive_failures=\\d+\\b", "batch_consecutive_failures=<n>")
+                .replaceAll("\\s+", " ")
+                .toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -270,9 +287,16 @@ public class ProjectDiagnosisTriggerService {
                     .toList();
             payload.put("rootCauseCandidates", rootNames);
             payload.put("cascadingNodes", cascadingNames);
+            boolean allReachableHealthDown = !snapshot.rootCauseCandidates().isEmpty()
+                    && snapshot.rootCauseCandidates().stream()
+                    .allMatch(c -> c.detail() != null
+                            && (c.detail().contains("服务在线但健康检查返回")
+                            || c.detail().contains("服务在线但健康检查语义断言异常")
+                            || c.detail().contains("服务进程在线但健康检查超时")));
+            String issueSuffix = allReachableHealthDown ? " 健康检查异常" : " 不可达";
             String summary = rootNames.isEmpty()
                     ? profile.displayName() + " 深度巡检诊断（在线 " + snapshot.upCount() + "/" + snapshot.totalCount() + "）"
-                    : profile.displayName() + " 故障锁定：" + String.join("、", rootNames) + " 不可达";
+                    : profile.displayName() + " 故障锁定：" + String.join("、", rootNames) + issueSuffix;
             payload.put("summary", summary);
         } else {
             payload.put("summary", profile.displayName() + " 深度故障诊断");

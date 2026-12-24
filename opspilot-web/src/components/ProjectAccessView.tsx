@@ -577,7 +577,7 @@ export function ProjectAccessView({
             <div className="text-[13.5px] font-semibold text-ink-1 truncate">{comp.name}</div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="ops-domain-code">
-                {comp.domain} · {comp.protocol}
+                {comp.domain}{comp.protocol ? ` · ${comp.protocol}` : ''}
               </span>
               {comp.dependsOn.length > 0 && (
                 <span className="ops-mono text-[11px] text-ink-4 truncate">
@@ -879,8 +879,11 @@ export function ProjectAccessView({
                           <FolderSearch size={11} aria-hidden="true" /> 本机项目
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1">
-                          <Globe size={11} aria-hidden="true" /> 远端监控
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title="sourceMode=NONE：仅探测运行态接口与日志，未关联源码仓库"
+                        >
+                          <Globe size={11} aria-hidden="true" /> 远端监控（无源码）
                         </span>
                       )}
                     </span>
@@ -921,12 +924,16 @@ export function ProjectAccessView({
                 <button
                   type="button"
                   className="ops-btn-volt"
-                  disabled={busy}
-                  title="一键体检找故障 (深度 RCA)"
+                  disabled={busy || overall === 'HEALTHY'}
+                  title={
+                    overall === 'HEALTHY'
+                      ? `当前项目拓扑健康（${upCount}/${totalNodes} 在线），无需故障诊断`
+                      : '触发故障深度诊断 (RCA)'
+                  }
                   onClick={() => onDiagnoseProject(selectedProject.id)}
                 >
                   <Stethoscope size={14} aria-hidden="true" />
-                  <span>{busy ? '体检中...' : '立即体检'}</span>
+                  <span>{busy ? '诊断中...' : '故障诊断'}</span>
                 </button>
                 <button
                   type="button"
@@ -1231,7 +1238,7 @@ export function ProjectAccessView({
                   </div>
 
                   <div className="ops-mono text-xs text-ink-3 truncate" title={comp.endpoint}>
-                    [{comp.domain} · {comp.protocol}] {comp.endpoint}
+                    [{comp.domain}{comp.protocol ? ` · ${comp.protocol}` : ''}] {comp.endpoint}
                   </div>
 
                   {comp.containerName && (
@@ -1372,11 +1379,11 @@ export function ProjectAccessView({
             <div className="flex items-center gap-2">
               <Bug size={15} className="text-flame shrink-0" aria-hidden="true" />
               <strong className="text-sm text-ink-1">
-                日志里的真实报错（4 语言堆栈去噪 · 已揪出 {deepStatus.rootExceptions.length} 条根异常）
+                日志里的真实报错（5 语言堆栈去噪 · 已揪出 {deepStatus.rootExceptions.length} 条根异常）
               </strong>
             </div>
             <span className="ops-mono text-[11px] text-ink-3">
-              Java / Python / Node / Go · 自动过滤杂音并密钥脱敏
+              Java / Python / Node / Go / PHP · 自动过滤杂音并密钥脱敏
             </span>
           </div>
 
@@ -1400,15 +1407,24 @@ export function ProjectAccessView({
                         <strong className="ops-mono text-xs text-flame">{ex.exceptionType}</strong>
                       </div>
                       {ex.sourceFile && (
-                        <button
-                          type="button"
-                          className="ops-btn-volt-link !min-h-[30px] !text-xs"
-                          disabled={snippetLoadingKey === key}
-                          onClick={() => handleLoadSnippet(key, ex.sourceFile!, ex.lineNumber)}
-                        >
-                          <Code2 size={13} aria-hidden="true" />
-                          <span>{snippetLoadingKey === key ? '读取中...' : '看报错代码 (脱敏 ±25 行)'}</span>
-                        </button>
+                        selectedProject?.sourceMode === 'NONE' ? (
+                          <span
+                            className="ops-mono text-[11px] text-ink-3"
+                            title="当前项目未关联源码仓库（sourceMode=NONE），请在项目配置中关联 Git 或本机目录后查看代码"
+                          >
+                            未关联源码仓库（仅定位路径）
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ops-btn-volt-link !min-h-[30px] !text-xs"
+                            disabled={snippetLoadingKey === key}
+                            onClick={() => handleLoadSnippet(key, ex.sourceFile!, ex.lineNumber)}
+                          >
+                            <Code2 size={13} aria-hidden="true" />
+                            <span>{snippetLoadingKey === key ? '读取中...' : '看报错代码 (脱敏 ±25 行)'}</span>
+                          </button>
+                        )
                       )}
                     </div>
 
@@ -2031,7 +2047,7 @@ export function ProjectAccessView({
                       <Input
                         size="small"
                         className="ops-mono"
-                        placeholder="密码环境变量名(选填)"
+                        placeholder="ENV_VAR 或 X-Test-Token:ENV_VAR"
                         value={src.authHeaderEnv ?? ''}
                         onChange={(e) => updateLogSource(idx, { authHeaderEnv: e.target.value || null })}
                       />

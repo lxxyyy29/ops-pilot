@@ -195,6 +195,81 @@ class ExternalProjectOrchestratorVerdictTest {
         assertThat(verdict.recommendedAction().type()).isEqualTo(RcaVerdict.ACTION_HITL_CONTAINER_START);
     }
 
+    @Test
+    void shouldFallbackMissingProjectIdFromTraceContextAndRejectWhenUnbound() {
+        ProjectProbePort projectProbePort = mockProjectProbePort();
+        TargetProbePort simProbePort = mock(TargetProbePort.class);
+        ReadOnlyToolkitRegistry registry = new ReadOnlyToolkitRegistry(simProbePort, null, projectProbePort);
+        var readSourceTool = registry.projectTools().stream()
+                .filter(t -> "readProjectSourceOrConfig".equals(t.name()))
+                .findFirst().orElseThrow();
+
+        com.opspilot.common.trace.TraceContext.clearProjectId();
+        try {
+            // 未传 projectId 且未绑定上下文时，给出明确参数错误而非查询 id=0
+            com.fasterxml.jackson.databind.JsonNode missingArgs = objectMapper.readTree(
+                    "{\"relativePath\":\"com/acme/OrderService.java\",\"focusLine\":42}");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> readSourceTool.executor().apply(missingArgs))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("projectId");
+
+            // 绑定当前工单 projectId 后，即使 LLM 漏传也能安全回退至当前工单 projectId
+            com.opspilot.common.trace.TraceContext.bindProjectId(9L);
+            Object res = readSourceTool.executor().apply(missingArgs);
+            assertThat(res).isNotNull();
+            verify(projectProbePort).readProjectSourceOrConfig(eq(9L), eq("com/acme/OrderService.java"), eq(42), eq(25));
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        } finally {
+            com.opspilot.common.trace.TraceContext.clearProjectId();
+        }
+    }
+
+    @Test
+    void shouldSuppressVectorOnlyRagHitsWhenUsingPlaceholderEmbeddingOnExternalProject() throws Exception {
+        TicketStateMachineService ticketService = mock(TicketStateMachineService.class);
+        TargetProbePort simProbePort = mock(TargetProbePort.class);
+        ProjectProbePort projectProbePort = mockProjectProbePort();
+        com.opspilot.rag.retrieval.HybridSearchService rag = mock(com.opspilot.rag.retrieval.HybridSearchService.class);
+
+        var vecOnlyHit = new com.opspilot.rag.retrieval.HybridSearchService.SearchHit(
+                1L, 1L, "SOP-RAGENT-01", "REDIS", "1.1", "Ragent content", 1, 0.42, null, null, 0.0, 0.016);
+        when(rag.hybridSearch(any(), any(), eq(3))).thenReturn(
+                new com.opspilot.rag.retrieval.HybridSearchService.SearchResponse(
+                        "q", "q", "UNKNOWN", "LOCAL_DETERMINISTIC_1024", 1, 0, List.of(vecOnlyHit)));
+
+        OpsTicket ticket = buildExternalTicket(303L, 37L, "cloud-full-matrix");
+        when(ticketService.getById(303L)).thenReturn(ticket);
+        when(ticketService.transition(eq(303L), eq(TicketStatus.PENDING), eq(TicketStatus.INVESTIGATING), any()))
+                .thenReturn(ticket);
+        when(ticketService.transition(eq(303L), eq(TicketStatus.INVESTIGATING), eq(TicketStatus.RESOLVED), any()))
+                .thenReturn(ticket);
+
+        java.util.concurrent.atomic.AtomicReference<String> seenUserPrompt = new java.util.concurrent.atomic.AtomicReference<>("");
+        AtomicInteger callSeq = new AtomicInteger(0);
+        LlmClient llm = (messages, tools) -> {
+            if (callSeq.incrementAndGet() == 1) {
+                seenUserPrompt.set(messages.stream()
+                        .filter(m -> "user".equals(m.get("role")))
+                        .map(m -> m.get("content") != null ? String.valueOf(m.get("content")) : "")
+                        .reduce("", String::concat));
+                return new LlmClient.LlmResponse("probe", List.of(
+                        new LlmClient.ToolCallRequest("tc1", "probeProjectTopology", "{\"projectId\":37}")
+                ), 10, 10, 5);
+            }
+            return new LlmClient.LlmResponse("报告 [EV-1]", List.of(), 10, 10, 5);
+        };
+
+        ReadOnlyToolkitRegistry registry = new ReadOnlyToolkitRegistry(simProbePort, null, projectProbePort);
+        LightweightAgentRuntime runtime = new LightweightAgentRuntime(llm, objectMapper, null);
+        InvestigationOrchestrator orchestrator = new InvestigationOrchestrator(
+                ticketService, runtime, registry, null, null, null, null, null, rag, null,
+                new RcaVerdictSynthesizer(objectMapper), Runnable::run, 5000L);
+
+        orchestrator.investigateSync(303L);
+        assertThat(seenUserPrompt.get()).doesNotContain("SOP-RAGENT-01");
+    }
+
     private OpsTicket buildExternalTicket(Long id, Long projectId, String serviceName) {
         OpsTicket t = new OpsTicket();
         t.setId(id);

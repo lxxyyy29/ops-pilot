@@ -15,6 +15,7 @@ import com.opspilot.project.TargetProjectModels.TopologyNode;
 import com.opspilot.project.TargetProjectService;
 import com.opspilot.project.probe.SafeCommandRunner.CommandOutput;
 import com.opspilot.project.probe.SensitiveDataRedactor.RedactionResult;
+import com.opspilot.project.probe.stack.LogTimestampParser;
 import com.opspilot.project.probe.stack.StackTraceParserRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,8 +35,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -43,6 +46,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 六边形架构 · 通用外部项目 6 大只读深度探针适配器（实现 ProjectProbePort）：
@@ -59,6 +64,24 @@ public class ProjectProbeAdapter implements ProjectProbePort {
     private static final Logger log = LoggerFactory.getLogger(ProjectProbeAdapter.class);
     private static final int MAX_LOG_TAIL_BYTES = 262_144; // 256KB
     private static final int MAX_SOURCE_RADIUS = 25;
+    private static final int MAX_ACTUATOR_SUMMARY_CHARS = 2048;
+    static final int MAX_KEY_METRICS = 64;
+    static final Duration DEFAULT_STACK_MAX_AGE = Duration.ofMinutes(5);
+    private static final Pattern PROM_LINE_PATTERN = Pattern.compile(
+            "^([a-zA-Z_:][a-zA-Z0-9_:]*(?:\\{[^}]*})?)\\s+([^\\s]+)(?:\\s+[^\\s]+)?$");
+    private static final Pattern REDUNDANT_TRACEBACK_HEADER = Pattern.compile(
+            "(?i)^exception\\s+at\\s+\\d{10,13}\\s*\\(see\\s+traceback\\s+below\\)$");
+    private static final Pattern HTTP_5XX_PATTERN = Pattern.compile(
+            "\\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\\s+\\S+\\s+5\\d{2}\\b");
+    private static final Pattern ERROR_TEXT_PATTERN = Pattern.compile(
+            "(?i)\\b(ERROR|FATAL|CRITICAL|fault enabled)\\b");
+    private static final Pattern WARN_TEXT_PATTERN = Pattern.compile(
+            "(?i)\\b(WARN|WARNING)\\b");
+    private static final List<String> PRIORITY_HEALTH_FIELDS = List.of(
+            "status", "service", "version", "fault", "active_faults", "uptime_seconds",
+            "down_components", "degraded_components", "components", "queue", "batch",
+            "cert_days_remaining", "leaked_mb", "ws_active_connections", "last_error"
+    );
     private static final Set<String> SKIP_SEARCH_DIRS = Set.of(
             ".git", "node_modules", "target", "dist", "build", "__pycache__", ".venv", "venv"
     );
@@ -231,21 +254,16 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                     continue;
                 }
                 String safeText = redactor.redact(rawText);
-                List<RootExceptionEvidence> parsed = stackParserRegistry.parse(
+                String srcName = src.name() != null && !src.name().isBlank() ? src.name() : src.pathOrTarget();
+                List<RootExceptionEvidence> parsed = extractFromLogText(
                         safeText,
-                        src.name() != null && !src.name().isBlank() ? src.name() : src.pathOrTarget(),
+                        srcName,
                         type,
                         profile.basePackage(),
-                        safeLimit - allFound.size()
+                        safeLimit - allFound.size(),
+                        Instant.now(),
+                        DEFAULT_STACK_MAX_AGE
                 );
-                if (parsed.isEmpty()) {
-                    parsed = extractHttpOrErrorLogLines(
-                            safeText,
-                            src.name() != null && !src.name().isBlank() ? src.name() : src.pathOrTarget(),
-                            type,
-                            safeLimit - allFound.size()
-                    );
-                }
                 allFound.addAll(parsed);
             } catch (BizException ex) {
                 log.warn("日志源安全校验拦截: project={}, source={}, err={}",
@@ -266,11 +284,13 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             int radiusLines) {
         ProjectProfileDto profile = projectService.getProject(projectId);
         Path repoRoot = resolveReadableRepoRoot(profile);
-        return readSourceWindowFromRoot(profile.projectKey(), repoRoot, relativePath, focusLine, radiusLines);
+        boolean allowContainerAbs = "REMOTE_GIT".equalsIgnoreCase(profile.sourceMode());
+        return readSourceWindowFromRoot(
+                profile.projectKey(), repoRoot, relativePath, focusLine, radiusLines, allowContainerAbs);
     }
 
     /**
-     * 核心只读源码/配置最小窗口读取（可供单测直接验证沙箱、黑名单、脱敏与 ±25 行截断）
+     * 核心只读源码/配置最小窗口读取（默认严格禁止绝对路径，保持 LOCAL_PATH 安全边界）
      */
     public SourceSnippetEvidence readSourceWindowFromRoot(
             String projectKey,
@@ -278,26 +298,68 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             String relativePath,
             Integer focusLine,
             int radiusLines) {
+        return readSourceWindowFromRoot(projectKey, verifiedRoot, relativePath, focusLine, radiusLines, false);
+    }
+
+    /**
+     * 核心只读源码/配置最小窗口读取：
+     * - allowContainerAbsolute=false（LOCAL_PATH 默认）：严格拒绝绝对路径，防止越权探测宿主机文件。
+     * - allowContainerAbsolute=true（REMOTE_GIT 隔离浅克隆沙箱）：允许剥离容器内 POSIX 前缀
+     *   （如 /app/app.py、/opt/cloud-ws-gateway/app.py）并仅在 verifiedRoot 沙箱内安全匹配；
+     *   仍然严格拦截 .. 穿越、系统目录、符号链接逃逸及敏感文件黑名单。
+     */
+    public SourceSnippetEvidence readSourceWindowFromRoot(
+            String projectKey,
+            Path verifiedRoot,
+            String relativePath,
+            Integer focusLine,
+            int radiusLines,
+            boolean allowContainerAbsolute) {
         if (relativePath == null || relativePath.isBlank() || relativePath.indexOf('\0') >= 0) {
             throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED, "目标相对路径不能为空");
         }
         String normalizedRel = relativePath.trim().replace('\\', '/');
-        if (normalizedRel.startsWith("/") || normalizedRel.matches("^[A-Za-z]:/.*")) {
+        if (hasParentTraversalSegment(normalizedRel)) {
             throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED,
-                    "安全沙箱拦截：仅允许传入项目内相对路径，禁止绝对路径: " + relativePath);
+                    "路径穿越拦截：禁止包含 .. 上级目录引用: " + relativePath);
         }
 
-        Path candidate = verifiedRoot.resolve(normalizedRel).normalize();
-        if (!candidate.startsWith(verifiedRoot)) {
+        Path candidate;
+        if (normalizedRel.matches("^[A-Za-z]:/.*")) {
             throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED,
-                    "路径穿越拦截：目标文件超出项目根目录范围: " + relativePath);
-        }
+                    "安全沙箱拦截：仅允许传入项目内相对路径，禁止 Windows 绝对路径: " + relativePath);
+        } else if (normalizedRel.startsWith("/")) {
+            if (!allowContainerAbsolute) {
+                throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED,
+                        "安全沙箱拦截：仅允许传入项目内相对路径，禁止绝对路径: " + relativePath);
+            }
+            if (isBlockedSystemAbsolutePrefix(normalizedRel)) {
+                throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED,
+                        "安全沙箱拦截：禁止访问系统目录路径: " + relativePath);
+            }
+            Path mapped = mapContainerAbsolutePath(verifiedRoot, projectKey, normalizedRel);
+            if (mapped == null) {
+                throw new BizException(ErrorCode.PROJECT_NOT_FOUND,
+                        "容器绝对路径未能映射到仓库内文件: " + relativePath);
+            }
+            candidate = mapped;
+        } else {
+            candidate = verifiedRoot.resolve(normalizedRel).normalize();
+            if (!candidate.startsWith(verifiedRoot)) {
+                throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED,
+                        "路径穿越拦截：目标文件超出项目根目录范围: " + relativePath);
+            }
 
-        // 若直接相对路径不存在（例如堆栈只给出 com/acme/OrderService.java），在项目内按后缀安全定位
-        if (!Files.exists(candidate)) {
-            Path located = locateByRelativeSuffix(verifiedRoot, normalizedRel);
-            if (located != null) {
-                candidate = located;
+            // 若直接相对路径不存在（例如堆栈只给出 com/acme/OrderService.java，或 Go -trimpath 带模块前缀 cloud-go-api/internal/orders/orders.go），
+            // 先按后缀安全定位，再尝试剥离 go.mod module 或 projectKey 前缀。
+            if (!Files.exists(candidate)) {
+                Path located = locateByRelativeSuffix(verifiedRoot, normalizedRel);
+                if (located == null) {
+                    located = locateStrippingGoModulePrefix(verifiedRoot, projectKey, normalizedRel);
+                }
+                if (located != null) {
+                    candidate = located;
+                }
             }
         }
 
@@ -364,6 +426,8 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         try {
             repoRoot = resolveReadableRepoRoot(profile);
         } catch (BizException ex) {
+            log.warn("读取近期 Git 变更失败，已回退为空列表: projectKey={}, sourceMode={}, err={}",
+                    profile.projectKey(), profile.sourceMode(), ex.getMessage());
             return List.of();
         }
         return inspectGitChangesFromRoot(repoRoot, safeLimit);
@@ -428,19 +492,52 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         String actuatorStatus = "UNKNOWN";
         String actuatorSummary = "";
         if (cfg.actuatorHealthUrl() != null && !cfg.actuatorHealthUrl().isBlank()) {
+            URI uri = null;
             try {
-                URI uri = securityValidator.validateRemoteHttpUrl(cfg.actuatorHealthUrl(), "actuatorHealthUrl");
+                uri = securityValidator.validateRemoteHttpUrl(cfg.actuatorHealthUrl(), "actuatorHealthUrl");
                 HttpResponse<String> resp = httpClient.send(
                         HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(5000)).GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 // 收到任意 HTTP 响应都说明 Actuator 端口可达，即使健康状态是 503 DOWN
                 actuatorReachable = true;
-                String safeBody = redactor.redact(resp.body());
-                actuatorSummary = safeBody.length() > 400 ? safeBody.substring(0, 400) + "..." : safeBody;
+                actuatorSummary = summarizeActuatorBody(resp.body());
                 try {
                     actuatorStatus = objectMapper.readTree(resp.body()).path("status").asText("HTTP_" + resp.statusCode());
                 } catch (Exception ignored) {
                     actuatorStatus = "HTTP_" + resp.statusCode();
+                }
+                if (resp.statusCode() >= 200 && resp.statusCode() < 400) {
+                    TargetProjectService.HealthAssertionResult assertion =
+                            TargetProjectService.evaluateHealthBodyAssertions(resp.body(), objectMapper);
+                    if (!assertion.healthy()) {
+                        actuatorStatus = "DEGRADED";
+                        actuatorSummary = "[语义断言覆写] 原端点 HTTP 200 虽返回 status=ok / 组件 UP（可能为硬编码存活），但语义断言已检出真实异步故障，请以本断言为准（非探针冲突）："
+                                + assertion.summary()
+                                + (actuatorSummary.isBlank() ? "" : "\nraw=" + actuatorSummary);
+                    }
+                }
+            } catch (java.net.http.HttpTimeoutException ex) {
+                if (uri != null && TargetProjectService.isHealthCheckUri(uri)) {
+                    TargetProjectService.OriginLiveness liveness =
+                            TargetProjectService.probeOriginLiveness(uri, httpClient);
+                    if (liveness.httpAlive()) {
+                        actuatorReachable = true;
+                        actuatorStatus = "DEPENDENCY_TIMEOUT";
+                        actuatorSummary = "健康检查端点超时（>5000ms），但根路径 / 响应 HTTP " + liveness.statusCode()
+                                + "（" + liveness.latencyMs() + "ms）— 服务进程存活，高度疑似下游依赖（Redis/DB/上游）不可达阻塞健康检查，请结合日志根异常定位具体依赖。";
+                    } else if (liveness.tcpConnectable()) {
+                        actuatorReachable = false;
+                        actuatorStatus = "TIMEOUT_PORT_OPEN";
+                        actuatorSummary = "健康检查与根路径均超时（>5000ms），但端口可连接 — 服务可能假死或连接池/线程池耗尽。";
+                    } else {
+                        actuatorReachable = false;
+                        actuatorStatus = "UNREACHABLE";
+                        actuatorSummary = "健康检查超时且端口不可达：" + ex.getMessage();
+                    }
+                } else {
+                    actuatorReachable = false;
+                    actuatorStatus = "UNREACHABLE";
+                    actuatorSummary = ex.getMessage();
                 }
             } catch (Exception ex) {
                 actuatorReachable = false;
@@ -486,7 +583,7 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             return syncRemoteGitToSandbox(profile.projectKey(), profile.gitRepoUrl(), profile.gitBranch());
         }
         throw new BizException(ErrorCode.PROJECT_SECURITY_BLOCKED,
-                "当前项目 sourceMode=NONE，未配置本地源码或远端 Git 仓库");
+                "当前项目未关联源码仓库（sourceMode=NONE），不支持读取源码片段；如需行级代码查看，请编辑项目档案切换为 REMOTE_GIT 或 LOCAL_PATH（本机路径须在 allowed-roots 白名单内）");
     }
 
     public Path syncRemoteGitToSandbox(String projectKey, String gitRepoUrl, String branch) {
@@ -560,25 +657,8 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMillis(3000))
                 .GET();
-        if (authHeaderEnv != null && !authHeaderEnv.isBlank()) {
-            String spec = authHeaderEnv.trim();
-            String headerName = "Authorization";
-            String envName = spec;
-            int colon = spec.indexOf(':');
-            if (colon > 0) {
-                headerName = spec.substring(0, colon).trim();
-                envName = spec.substring(colon + 1).trim();
-            }
-            if (!envName.isEmpty() && isAllowedCustomAuthHeader(headerName)) {
-                String tokenVal = System.getenv(envName);
-                if (tokenVal != null && !tokenVal.isBlank()) {
-                    String headerVal = "Authorization".equalsIgnoreCase(headerName)
-                            ? (tokenVal.startsWith("Bearer ") ? tokenVal : "Bearer " + tokenVal)
-                            : tokenVal;
-                    builder.header(headerName, headerVal);
-                }
-            }
-        }
+        com.opspilot.project.AuthHeaderResolver.resolveFromEnv(authHeaderEnv)
+                .ifPresent(h -> builder.header(h.name(), h.value()));
         try {
             HttpResponse<byte[]> resp = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
@@ -712,6 +792,130 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         return status.toUpperCase(Locale.ROOT) + " (ExitCode " + exitCode + ")";
     }
 
+    private static final Set<String> BLOCKED_SYSTEM_PREFIXES = Set.of(
+            "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/bin/", "/sbin/", "/var/run/", "/boot/"
+    );
+
+    private static boolean hasParentTraversalSegment(String normalizedPath) {
+        if (normalizedPath == null) {
+            return false;
+        }
+        for (String seg : normalizedPath.split("/")) {
+            if ("..".equals(seg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBlockedSystemAbsolutePrefix(String normalizedAbsPath) {
+        String lower = normalizedAbsPath.toLowerCase(Locale.ROOT);
+        for (String prefix : BLOCKED_SYSTEM_PREFIXES) {
+            if (lower.startsWith(prefix) || lower.equals(prefix.substring(0, prefix.length() - 1))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Path mapContainerAbsolutePath(Path verifiedRoot, String projectKey, String normalizedAbsPath) {
+        String withoutLeadingSlash = normalizedAbsPath.replaceFirst("^/+", "");
+        if (withoutLeadingSlash.isBlank()) {
+            return null;
+        }
+        List<String> prefixes = new ArrayList<>();
+        if (projectKey != null && !projectKey.isBlank()) {
+            prefixes.add("opt/" + projectKey.trim() + "/");
+            prefixes.add("srv/" + projectKey.trim() + "/");
+            prefixes.add("app/" + projectKey.trim() + "/");
+        }
+        prefixes.addAll(List.of("usr/src/app/", "app/", "workspace/", "code/", "src/", "srv/app/", "srv/"));
+        for (String prefix : prefixes) {
+            if (withoutLeadingSlash.startsWith(prefix)) {
+                String stripped = withoutLeadingSlash.substring(prefix.length());
+                Path exact = resolveFileWithinRoot(verifiedRoot, stripped);
+                if (exact != null) {
+                    return exact;
+                }
+            }
+        }
+        String[] segments = withoutLeadingSlash.split("/");
+        for (int i = 0; i < segments.length; i++) {
+            if (segments[i].isBlank()) {
+                continue;
+            }
+            String rel = String.join("/", java.util.Arrays.copyOfRange(segments, i, segments.length));
+            Path exact = resolveFileWithinRoot(verifiedRoot, rel);
+            if (exact != null) {
+                return exact;
+            }
+        }
+        // 仅对 >= 2 段相对后缀执行目录搜索，避免单文件名误命中 tests/ 等无关同名文件
+        for (int i = 0; i <= segments.length - 2; i++) {
+            if (segments[i].isBlank()) {
+                continue;
+            }
+            String rel = String.join("/", java.util.Arrays.copyOfRange(segments, i, segments.length));
+            Path suffixHit = locateByRelativeSuffix(verifiedRoot, rel);
+            if (suffixHit != null && suffixHit.startsWith(verifiedRoot)) {
+                return suffixHit;
+            }
+        }
+        return null;
+    }
+
+    private static Path resolveFileWithinRoot(Path verifiedRoot, String relativePath) {
+        if (relativePath == null || relativePath.isBlank()) {
+            return null;
+        }
+        Path candidate = verifiedRoot.resolve(relativePath).normalize();
+        if (candidate.startsWith(verifiedRoot) && Files.isRegularFile(candidate)) {
+            return candidate;
+        }
+        return null;
+    }
+
+    private static Path locateStrippingGoModulePrefix(Path root, String projectKey, String normalizedRel) {
+        if (normalizedRel == null || !normalizedRel.contains("/")) {
+            return null;
+        }
+        List<String> prefixes = new ArrayList<>();
+        Path goMod = root.resolve("go.mod");
+        if (Files.isRegularFile(goMod)) {
+            try {
+                for (String line : Files.readAllLines(goMod, java.nio.charset.StandardCharsets.UTF_8)) {
+                    String trimmed = line.trim();
+                    if (trimmed.startsWith("module ")) {
+                        String mod = trimmed.substring("module ".length()).trim();
+                        if (!mod.isEmpty()) {
+                            prefixes.add(mod + "/");
+                        }
+                        break;
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        if (projectKey != null && !projectKey.isBlank()) {
+            String keyPrefix = projectKey.trim() + "/";
+            if (!prefixes.contains(keyPrefix)) {
+                prefixes.add(keyPrefix);
+            }
+        }
+        for (String prefix : prefixes) {
+            if (normalizedRel.startsWith(prefix)) {
+                String stripped = normalizedRel.substring(prefix.length());
+                if (!stripped.isBlank()) {
+                    Path candidate = root.resolve(stripped).normalize();
+                    if (candidate.startsWith(root) && Files.isRegularFile(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private static Path locateByRelativeSuffix(Path root, String suffixPath) {
         String normalizedSuffix = "/" + suffixPath.replace('\\', '/');
         AtomicReference<Path> found = new AtomicReference<>();
@@ -779,18 +983,6 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         return raw;
     }
 
-    private static boolean isAllowedCustomAuthHeader(String headerName) {
-        if (headerName == null || !headerName.matches("[A-Za-z0-9-]+")) {
-            return false;
-        }
-        String lower = headerName.toLowerCase(Locale.ROOT);
-        return !lower.equals("host")
-                && !lower.equals("content-length")
-                && !lower.equals("transfer-encoding")
-                && !lower.equals("connection")
-                && !lower.equals("cookie");
-    }
-
     private static String formatStructuredLogObject(JsonNode obj) {
         String ts = firstNonBlankText(obj, "time", "timestamp", "@timestamp", "ts");
         String method = firstNonBlankText(obj, "method", "httpMethod");
@@ -818,10 +1010,259 @@ public class ProjectProbeAdapter implements ProjectProbePort {
     }
 
     /**
-     * 当日志不含完整多行堆栈时，兜底提取最近的 HTTP 5xx 或明确 ERROR/FATAL/fault enabled 行。
+     * 综合提取结构化多语言堆栈与 HTTP 5xx / ERROR / WARN 日志证据：
+     * 1) 对带时间戳的堆栈和日志做新鲜度过滤（无时间戳保持兼容不丢弃）；
+     * 2) 命中堆栈后不再跳过 extractHttpOrErrorLogLines，确保慢 SQL / 内存泄漏 / CPU / 限流等 WARN 指标日志不丢失；
+     * 3) 按时间戳倒序合并去重，并在 WARN 刷屏时保留少量槽位给新鲜堆栈/ERROR 证据。
+     */
+    List<RootExceptionEvidence> extractFromLogText(
+            String safeText,
+            String sourceName,
+            String sourceType,
+            String basePackage,
+            int maxItems,
+            Instant referenceNow,
+            Duration maxAge) {
+        if (safeText == null || safeText.isBlank() || maxItems <= 0) {
+            return List.of();
+        }
+        int fetchLimit = Math.max(maxItems * 2, 12);
+        List<RootExceptionEvidence> rawStacks = stackParserRegistry.parse(
+                safeText, sourceName, sourceType, basePackage, fetchLimit);
+        List<RootExceptionEvidence> freshStacks = new ArrayList<>();
+        Set<String> stackTimestamps = new LinkedHashSet<>();
+        Set<String> stackErrorTypes = new LinkedHashSet<>();
+        for (RootExceptionEvidence ev : rawStacks) {
+            Instant ts = parseEvidenceTimestamp(ev.timestamp());
+            if (LogTimestampParser.isStale(ts, referenceNow, maxAge)) {
+                continue;
+            }
+            if (ev.timestamp() != null && !"GENERIC".equals(ev.language())) {
+                stackTimestamps.add(ev.timestamp());
+            }
+            if (!"GENERIC".equals(ev.language()) && ev.exceptionType() != null && !ev.exceptionType().isBlank()) {
+                stackErrorTypes.add(ev.exceptionType());
+            }
+            freshStacks.add(ev);
+        }
+
+        List<RootExceptionEvidence> logLines = extractHttpOrErrorLogLines(
+                safeText, sourceName, sourceType, fetchLimit, referenceNow, maxAge);
+
+        List<RootExceptionEvidence> combined = new ArrayList<>();
+        Set<String> dedup = new LinkedHashSet<>();
+        for (RootExceptionEvidence ev : freshStacks) {
+            if ("GENERIC".equals(ev.language()) && !logLines.isEmpty()) {
+                continue; // 无堆栈时避免与下方更精确的 extractHttpOrErrorLogLines 重复
+            }
+            if (dedup.add(evidenceDedupKey(ev))) {
+                combined.add(ev);
+            }
+        }
+        for (RootExceptionEvidence ev : logLines) {
+            if (ev.timestamp() != null && stackTimestamps.contains(ev.timestamp())
+                    && isRedundantTracebackHeader(ev.rootMessage())) {
+                continue;
+            }
+            if (ev.timestamp() == null && "LOG_ERROR".equals(ev.exceptionType())
+                    && isBareStackErrorEcho(ev.rootMessage(), stackErrorTypes)) {
+                continue;
+            }
+            if (dedup.add(evidenceDedupKey(ev))) {
+                combined.add(ev);
+            }
+        }
+
+        boolean hasAnyTimestamp = combined.stream().anyMatch(e -> parseEvidenceTimestamp(e.timestamp()) != null);
+        if (hasAnyTimestamp) {
+            combined.sort(Comparator
+                    .comparing((RootExceptionEvidence e) -> parseEvidenceTimestamp(e.timestamp()),
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparingInt(ProjectProbeAdapter::evidencePriority));
+        }
+
+        if (combined.size() <= maxItems) {
+            return List.copyOf(combined);
+        }
+        List<RootExceptionEvidence> topSlice = new ArrayList<>(combined.subList(0, maxItems));
+        boolean allWarn = topSlice.stream().allMatch(e -> "LOG_WARN".equals(e.exceptionType()));
+        if (allWarn) {
+            List<RootExceptionEvidence> nonWarnTail = combined.subList(maxItems, combined.size()).stream()
+                    .filter(e -> !"LOG_WARN".equals(e.exceptionType()))
+                    .limit(Math.max(1, maxItems / 3))
+                    .toList();
+            if (!nonWarnTail.isEmpty()) {
+                int keepWarn = Math.max(1, maxItems - nonWarnTail.size());
+                List<RootExceptionEvidence> balanced = new ArrayList<>(topSlice.subList(0, keepWarn));
+                balanced.addAll(nonWarnTail);
+                return List.copyOf(balanced);
+            }
+        }
+        return List.copyOf(topSlice);
+    }
+
+    /**
+     * 摘要化 /health 响应体：先脱敏；<= 2048 字原样保留；超长 JSON 时优先压缩保留关键组件与诊断字段，避免截断丢失字段。
+     */
+    String summarizeActuatorBody(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return "";
+        }
+        String safeBody = redactor.redact(rawBody);
+        String trimmed = safeBody.strip();
+        if (trimmed.startsWith("{")) {
+            try {
+                JsonNode root = objectMapper.readTree(trimmed);
+                if (root.isObject()) {
+                    List<String> ranking = computeMultiFaultRanking(root);
+                    if (safeBody.length() <= MAX_ACTUATOR_SUMMARY_CHARS) {
+                        if (ranking.isEmpty()) {
+                            return safeBody;
+                        }
+                        if (root instanceof com.fasterxml.jackson.databind.node.ObjectNode objNode) {
+                            com.fasterxml.jackson.databind.node.ArrayNode arr = objectMapper.createArrayNode();
+                            ranking.forEach(arr::add);
+                            objNode.set("multi_fault_ranking", arr);
+                            String enriched = objectMapper.writeValueAsString(objNode);
+                            if (enriched.length() <= MAX_ACTUATOR_SUMMARY_CHARS) {
+                                return enriched;
+                            }
+                        }
+                        return safeBody;
+                    }
+                    Map<String, Object> compact = new LinkedHashMap<>();
+                    for (String field : PRIORITY_HEALTH_FIELDS) {
+                        JsonNode node = root.get(field);
+                        if (node == null || node.isNull()) {
+                            continue;
+                        }
+                        if ("components".equals(field) && node.isObject()) {
+                            Map<String, String> compStatuses = new LinkedHashMap<>();
+                            node.fields().forEachRemaining(e -> {
+                                JsonNode v = e.getValue();
+                                String st = v != null && v.isObject()
+                                        ? v.path("status").asText("UNKNOWN")
+                                        : (v != null && v.isTextual() ? v.asText("UNKNOWN") : "UNKNOWN");
+                                compStatuses.put(e.getKey(), st);
+                            });
+                            compact.put(field, compStatuses);
+                        } else {
+                            compact.put(field, node);
+                        }
+                    }
+                    if (!ranking.isEmpty()) {
+                        compact.put("multi_fault_ranking", ranking);
+                    }
+                    root.fields().forEachRemaining(e -> {
+                        if (!compact.containsKey(e.getKey()) && e.getValue() != null && !e.getValue().isNull()) {
+                            if (e.getValue().isValueNode() && e.getValue().asText("").length() <= 128) {
+                                compact.put(e.getKey(), e.getValue());
+                            }
+                        }
+                    });
+                    String compactedJson = objectMapper.writeValueAsString(compact);
+                    if (compactedJson.length() <= MAX_ACTUATOR_SUMMARY_CHARS) {
+                        return compactedJson;
+                    }
+                    return compactedJson.substring(0, MAX_ACTUATOR_SUMMARY_CHARS - 3) + "...";
+                }
+            } catch (Exception ignored) {
+                // 回退纯文本截断
+            }
+        }
+        if (safeBody.length() <= MAX_ACTUATOR_SUMMARY_CHARS) {
+            return safeBody;
+        }
+        return safeBody.substring(0, MAX_ACTUATOR_SUMMARY_CHARS - 3) + "...";
+    }
+
+    /**
+     * 多故障 / 级联（cascade）主次排序：
+     * 按严重度（DOWN > DEGRADED）与依赖影响面（基础存储/缓存 > 核心服务/异步链路 > 外部/边缘/配置与资源）输出有序列表。
+     */
+    static List<String> computeMultiFaultRanking(JsonNode root) {
+        if (root == null || !root.isObject()) {
+            return List.of();
+        }
+        Map<String, String> abnormal = new LinkedHashMap<>();
+        JsonNode downArr = root.get("down_components");
+        if (downArr != null && downArr.isArray()) {
+            for (JsonNode n : downArr) {
+                if (n != null && n.isTextual() && !n.asText().isBlank()) {
+                    abnormal.put(n.asText().trim(), "DOWN");
+                }
+            }
+        }
+        JsonNode degArr = root.get("degraded_components");
+        if (degArr != null && degArr.isArray()) {
+            for (JsonNode n : degArr) {
+                if (n != null && n.isTextual() && !n.asText().isBlank()) {
+                    abnormal.putIfAbsent(n.asText().trim(), "DEGRADED");
+                }
+            }
+        }
+        JsonNode comps = root.get("components");
+        if (comps != null && comps.isObject()) {
+            comps.fields().forEachRemaining(e -> {
+                JsonNode v = e.getValue();
+                String st = v != null && v.isObject()
+                        ? v.path("status").asText("")
+                        : (v != null && v.isTextual() ? v.asText("") : "");
+                String upper = st.trim().toUpperCase(Locale.ROOT);
+                if ("DOWN".equals(upper)) {
+                    abnormal.put(e.getKey(), "DOWN");
+                } else if ("DEGRADED".equals(upper) || "OUT_OF_SERVICE".equals(upper)) {
+                    abnormal.putIfAbsent(e.getKey(), upper);
+                }
+            });
+        }
+        if (abnormal.size() < 2) {
+            return List.of();
+        }
+        List<Map.Entry<String, String>> sorted = new ArrayList<>(abnormal.entrySet());
+        sorted.sort(Comparator
+                .comparingInt((Map.Entry<String, String> e) -> "DOWN".equals(e.getValue()) ? 0 : 1)
+                .thenComparingInt(e -> blastRadiusTier(e.getKey()))
+                .thenComparing(Map.Entry::getKey));
+        List<String> ranked = new ArrayList<>(sorted.size());
+        for (int i = 0; i < sorted.size(); i++) {
+            Map.Entry<String, String> e = sorted.get(i);
+            int tier = blastRadiusTier(e.getKey());
+            String tierLabel = switch (tier) {
+                case 1 -> "Tier1-基础依赖";
+                case 2 -> "Tier2-异步/核心链路";
+                default -> "Tier3-外部/边缘";
+            };
+            ranked.add("#" + (i + 1) + " " + e.getKey() + "(" + e.getValue() + "," + tierLabel + ")");
+        }
+        return List.copyOf(ranked);
+    }
+
+    private static int blastRadiusTier(String component) {
+        String c = component == null ? "" : component.trim().toLowerCase(Locale.ROOT);
+        if (c.contains("redis") || c.contains("db") || c.contains("mysql") || c.contains("postgres")
+                || c.contains("mongo") || c.contains("storage") || c.contains("dns") || c.contains("net")) {
+            return 1;
+        }
+        if (c.contains("api") || c.contains("gateway") || c.contains("queue") || c.contains("mq")
+                || c.contains("kafka") || c.contains("worker") || c.contains("consumer")
+                || c.contains("batch") || c.contains("scheduler")) {
+            return 2;
+        }
+        return 3;
+    }
+
+    /**
+     * 当日志不含完整多行堆栈或需要补充最新状态时，提取最近的 HTTP 5xx、ERROR/FATAL 与 WARN 指标日志行。
      */
     static List<RootExceptionEvidence> extractHttpOrErrorLogLines(
             String text, String sourceName, String sourceType, int maxItems) {
+        return extractHttpOrErrorLogLines(text, sourceName, sourceType, maxItems, null, null);
+    }
+
+    static List<RootExceptionEvidence> extractHttpOrErrorLogLines(
+            String text, String sourceName, String sourceType, int maxItems,
+            Instant referenceNow, Duration maxAge) {
         if (text == null || text.isBlank() || maxItems <= 0) {
             return List.of();
         }
@@ -829,55 +1270,211 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         List<RootExceptionEvidence> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (int i = lines.length - 1; i >= 0 && out.size() < maxItems; i--) {
-            String line = lines[i].trim();
+            String rawLine = lines[i];
+            String line = rawLine.trim();
             if (line.isEmpty()) continue;
-            boolean is5xx = line.matches(".*\\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\\s+\\S+\\s+5\\d{2}\\b.*");
-            boolean isErr = line.matches(".*(?i)\\b(ERROR|FATAL|CRITICAL|fault enabled)\\b.*");
-            if (!is5xx && !isErr) continue;
-            // 按去掉 ISO 时间戳后的内容去重，优先保留最近一条
-            String dedupKey = line.replaceFirst("^\\d{4}-\\d{2}-\\d{2}T\\S+\\s+", "");
+            // 跳过 Python Traceback 内部缩进帧/源码回显行（避免把堆栈里的 "error" 字符串误提取为独立 LOG_ERROR）
+            if (rawLine.startsWith("  File \"") || rawLine.startsWith("    ")) {
+                continue;
+            }
+
+            String jsonLevel = extractJsonField(line, "level", "severity");
+            String jsonMsg = extractJsonField(line, "msg", "message", "event", "error");
+            String inspectText = (jsonMsg != null && !jsonMsg.isBlank()) ? jsonMsg : line;
+
+            boolean is5xx = HTTP_5XX_PATTERN.matcher(inspectText).find();
+            boolean isErr;
+            boolean isWarn;
+            if (jsonLevel != null && !jsonLevel.isBlank()) {
+                String lvl = jsonLevel.trim().toUpperCase(Locale.ROOT);
+                isErr = "ERROR".equals(lvl) || "FATAL".equals(lvl) || "CRITICAL".equals(lvl) || "ERR".equals(lvl)
+                        || inspectText.toLowerCase(Locale.ROOT).contains("fault enabled");
+                isWarn = !isErr && ("WARN".equals(lvl) || "WARNING".equals(lvl));
+            } else {
+                isErr = ERROR_TEXT_PATTERN.matcher(inspectText).find();
+                isWarn = !isErr && WARN_TEXT_PATTERN.matcher(inspectText).find();
+            }
+            if (!is5xx && !isErr && !isWarn) continue;
+
+            Instant ts = LogTimestampParser.extractTimestamp(line);
+            if (LogTimestampParser.isStale(ts, referenceNow, maxAge)) {
+                continue;
+            }
+            String tsIso = ts != null ? ts.toString() : null;
+
+            // 按去掉 ISO / Unix epoch 时间戳后的内容去重，优先保留最近一条
+            String dedupKey = line
+                    .replaceFirst("^\\d{4}-\\d{2}-\\d{2}T\\S+\\s+", "")
+                    .replaceAll("\"ts\"\\s*:\\s*\\d+(?:\\.\\d+)?", "\"ts\":0")
+                    .replaceAll("\"timestamp\"\\s*:\\s*\\d+(?:\\.\\d+)?", "\"timestamp\":0")
+                    .replaceAll("\"@timestamp\"\\s*:\\s*\"[^\"]+\"", "\"@timestamp\":\"\"")
+                    .replaceAll("\"time\"\\s*:\\s*\"[^\"]+\"", "\"time\":\"\"");
             if (!seen.add(dedupKey)) continue;
+
             String excerpt = line.length() > 300 ? line.substring(0, 300) + "..." : line;
+            String rootMsg = (jsonMsg != null && !jsonMsg.isBlank())
+                    ? (jsonMsg.length() > 300 ? jsonMsg.substring(0, 300) + "..." : jsonMsg)
+                    : excerpt;
+            String exType = is5xx ? "HTTP_5XX" : (isErr ? "LOG_ERROR" : "LOG_WARN");
             out.add(new RootExceptionEvidence(
                     sourceName,
                     sourceType,
                     is5xx ? "HTTP_LOG" : "GENERIC_LOG",
-                    is5xx ? "HTTP_5XX" : "LOG_ERROR",
-                    excerpt,
+                    exType,
+                    rootMsg,
                     null,
                     null,
                     null,
                     List.of(),
-                    excerpt
+                    excerpt,
+                    tsIso
             ));
         }
         return out;
     }
 
-    private static void extractKeyPrometheusLines(String body, Map<String, String> target) {
+    static void extractKeyPrometheusLines(String body, Map<String, String> target) {
+        if (body == null || body.isBlank() || target == null) {
+            return;
+        }
+        List<Map.Entry<String, String>> tier1 = new ArrayList<>();
+        List<Map.Entry<String, String>> tier2 = new ArrayList<>();
         for (String line : body.split("\\R")) {
             String trimmed = line.trim();
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-            int space = trimmed.lastIndexOf(' ');
-            if (space <= 0 || target.size() >= 16) continue;
-            String key = trimmed.substring(0, space);
+            Matcher m = PROM_LINE_PATTERN.matcher(trimmed);
+            if (!m.matches()) continue;
+            String key = m.group(1);
+            String value = m.group(2);
             String metricName = key.contains("{") ? key.substring(0, key.indexOf('{')) : key;
-            if (metricName.startsWith("jvm_memory_used_bytes")
-                    || metricName.startsWith("jvm_threads_live_threads")
-                    || metricName.startsWith("hikaricp_connections_active")
-                    || metricName.startsWith("hikaricp_connections_pending")
-                    || metricName.startsWith("http_server_requests_seconds_count")
-                    || metricName.equals("http_requests_total")
-                    || metricName.equals("http_errors_total")
-                    || metricName.equals("http_server_requests_total")
-                    || metricName.equals("up")
-                    || metricName.equals("fault_enabled")
-                    || metricName.endsWith("_fault_enabled")
-                    || metricName.equals("process_cpu_usage")
-                    || metricName.equals("process_resident_memory_bytes")
-                    || metricName.equals("uptime_seconds")) {
-                target.put(key, trimmed.substring(space + 1));
+            if (isNoisyPrometheusMetric(metricName)) {
+                continue;
+            }
+            if (isHighSignalPrometheusMetric(metricName, value)) {
+                tier1.add(Map.entry(key, value));
+            } else {
+                tier2.add(Map.entry(key, value));
             }
         }
+        for (Map.Entry<String, String> e : tier1) {
+            if (target.size() >= MAX_KEY_METRICS) return;
+            target.put(e.getKey(), e.getValue());
+        }
+        for (Map.Entry<String, String> e : tier2) {
+            if (target.size() >= MAX_KEY_METRICS) return;
+            target.put(e.getKey(), e.getValue());
+        }
+    }
+
+    private static boolean isNoisyPrometheusMetric(String name) {
+        return name.endsWith("_bucket")
+                || name.endsWith("_created")
+                || name.startsWith("go_gc_")
+                || name.startsWith("python_gc_")
+                || name.equals("python_info")
+                || name.startsWith("jvm_classes_")
+                || name.startsWith("jvm_buffer_");
+    }
+
+    private static boolean isHighSignalPrometheusMetric(String metricName, String value) {
+        if (metricName.equals("up")
+                || metricName.endsWith("_up")
+                || metricName.equals("fault_enabled")
+                || metricName.endsWith("_fault_enabled")
+                || metricName.equals("active_faults")
+                || metricName.startsWith("fault_")
+                || metricName.startsWith("db_")
+                || metricName.startsWith("redis_")
+                || metricName.startsWith("cache_")
+                || metricName.startsWith("degraded_")
+                || metricName.startsWith("queue_")
+                || metricName.startsWith("dlq_")
+                || metricName.startsWith("jobs_")
+                || metricName.startsWith("batch_")
+                || metricName.startsWith("ws_")
+                || metricName.startsWith("upstream_")
+                || metricName.startsWith("cert_")
+                || metricName.startsWith("tls_")
+                || metricName.startsWith("leaked_")
+                || metricName.startsWith("memory_")
+                || metricName.startsWith("cpu_")
+                || metricName.startsWith("rate_limited")
+                || metricName.startsWith("request_rate")
+                || metricName.startsWith("compose_")
+                || metricName.startsWith("downstream_")
+                || metricName.startsWith("worker_")
+                || metricName.startsWith("origin_")
+                || metricName.startsWith("http_")
+                || metricName.startsWith("jvm_memory_used_bytes")
+                || metricName.startsWith("jvm_threads_live_threads")
+                || metricName.startsWith("hikaricp_connections_active")
+                || metricName.startsWith("hikaricp_connections_pending")
+                || metricName.equals("process_cpu_usage")
+                || metricName.equals("process_resident_memory_bytes")
+                || metricName.equals("uptime_seconds")) {
+            return true;
+        }
+        if (metricName.contains("_error") || metricName.contains("_failure") || metricName.contains("_reject")) {
+            try {
+                return Double.parseDouble(value) > 0.0;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static Instant parseEvidenceTimestamp(String ts) {
+        return ts == null || ts.isBlank() ? null : LogTimestampParser.parseIsoFlexible(ts);
+    }
+
+    private static int evidencePriority(RootExceptionEvidence e) {
+        if (e.sourceFile() != null && !e.sourceFile().isBlank()) return 0;
+        if ("HTTP_5XX".equals(e.exceptionType())) return 1;
+        if ("LOG_ERROR".equals(e.exceptionType())) return 2;
+        if ("LOG_WARN".equals(e.exceptionType())) return 3;
+        return 4;
+    }
+
+    private static String evidenceDedupKey(RootExceptionEvidence e) {
+        return e.exceptionType() + "|" + e.sourceFile() + "|" + e.lineNumber() + "|"
+                + (e.rootMessage() != null ? e.rootMessage() : "");
+    }
+
+    private static boolean isRedundantTracebackHeader(String msg) {
+        if (msg == null) return false;
+        String trimmed = msg.trim();
+        if (REDUNDANT_TRACEBACK_HEADER.matcher(trimmed).matches()) {
+            return true;
+        }
+        return trimmed.contains("(see traceback below)");
+    }
+
+    private static boolean isBareStackErrorEcho(String msg, Set<String> stackErrorTypes) {
+        if (msg == null || stackErrorTypes.isEmpty()) return false;
+        String trimmed = msg.trim();
+        for (String errType : stackErrorTypes) {
+            if (trimmed.equals(errType) || trimmed.startsWith(errType + ":")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String extractJsonField(String line, String... fields) {
+        if (line == null || !line.startsWith("{")) {
+            return null;
+        }
+        for (String f : fields) {
+            Pattern p = Pattern.compile("\"" + Pattern.quote(f) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+            Matcher m = p.matcher(line);
+            if (m.find()) {
+                return m.group(1)
+                        .replace("\\\"", "\"")
+                        .replace("\\n", " ")
+                        .replace("\\\\", "\\");
+            }
+        }
+        return null;
     }
 }

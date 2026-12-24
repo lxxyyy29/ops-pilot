@@ -89,4 +89,23 @@ class ProjectRemediationAdapterTest {
 
         verifyNoInteractions(mock(SafeCommandRunner.class));
     }
+
+    @Test
+    void shouldResolveCustomAuthHeadersAndBlockDangerousHeaders() {
+        var env = java.util.Map.of("MY_TOKEN", "secret-val", "BEARER_TOK", "jwt-val");
+
+        var custom = com.opspilot.project.AuthHeaderResolver.resolve("X-Test-Token:MY_TOKEN", env::get);
+        assertThat(custom).isPresent();
+        assertThat(custom.get().name()).isEqualTo("X-Test-Token");
+        assertThat(custom.get().value()).isEqualTo("secret-val");
+
+        var bearer = com.opspilot.project.AuthHeaderResolver.resolve("BEARER_TOK", env::get);
+        assertThat(bearer).isPresent();
+        assertThat(bearer.get().name()).isEqualTo("Authorization");
+        assertThat(bearer.get().value()).isEqualTo("Bearer jwt-val");
+
+        assertThat(com.opspilot.project.AuthHeaderResolver.resolve("Host:MY_TOKEN", env::get)).isEmpty();
+        assertThat(com.opspilot.project.AuthHeaderResolver.resolve("Cookie:MY_TOKEN", env::get)).isEmpty();
+        assertThat(com.opspilot.project.AuthHeaderResolver.resolve("X-Test-Token:MISSING_ENV", env::get)).isEmpty();
+    }
 }

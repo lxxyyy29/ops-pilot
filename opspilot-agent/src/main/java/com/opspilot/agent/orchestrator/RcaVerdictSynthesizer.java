@@ -13,6 +13,7 @@ import com.opspilot.common.model.RcaVerdict.RecommendedAction;
 import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
 import com.opspilot.common.spi.ProjectProbePort.ProjectTopologyEvidence;
 import com.opspilot.common.spi.ProjectProbePort.RootExceptionEvidence;
+import com.opspilot.common.spi.ProjectProbePort.RuntimeMetricsEvidence;
 import com.opspilot.common.spi.ProjectProbePort.SourceSnippetEvidence;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -154,12 +155,31 @@ public class RcaVerdictSynthesizer {
             SourceSnippetEvidence snippet,
             String snippetEvId,
             String triggerReason) {
+        return buildDeterministicProjectVerdict(
+                projectLabel, topology, topologyEvId, containers, containerEvId,
+                exceptions, exceptionEvId, snippet, snippetEvId, null, null, triggerReason);
+    }
+
+    public DeterministicProjectDiagnosis buildDeterministicProjectVerdict(
+            String projectLabel,
+            ProjectTopologyEvidence topology,
+            String topologyEvId,
+            List<ContainerRuntimeInfo> containers,
+            String containerEvId,
+            List<RootExceptionEvidence> exceptions,
+            String exceptionEvId,
+            SourceSnippetEvidence snippet,
+            String snippetEvId,
+            RuntimeMetricsEvidence metrics,
+            String metricsEvId,
+            String triggerReason) {
 
         List<String> evidenceIds = new ArrayList<>();
         if (topologyEvId != null) evidenceIds.add(topologyEvId);
         if (containerEvId != null) evidenceIds.add(containerEvId);
         if (exceptionEvId != null) evidenceIds.add(exceptionEvId);
         if (snippetEvId != null) evidenceIds.add(snippetEvId);
+        if (metricsEvId != null) evidenceIds.add(metricsEvId);
 
         List<ContainerRuntimeInfo> safeContainers = containers != null ? containers : List.of();
         List<RootExceptionEvidence> safeExceptions = exceptions != null ? exceptions : List.of();
@@ -230,7 +250,88 @@ public class RcaVerdictSynthesizer {
         String actionType;
         String actionSummary;
 
-        if (primaryDownContainer != null || hasDownRootNodes) {
+        boolean healthReachableButDown = primaryDownContainer == null
+                && hasDownRootNodes
+                && metrics != null
+                && metrics.actuatorReachable();
+        boolean faultFlagOn = metrics != null && metrics.keyMetrics() != null
+                && metrics.keyMetrics().entrySet().stream()
+                .anyMatch(e -> (e.getKey().equals("fault_enabled") || e.getKey().endsWith("_fault_enabled"))
+                        && "1".equals(e.getValue() != null ? e.getValue().trim() : ""));
+
+        if (healthReachableButDown) {
+            if (topException != null) {
+                if (isLikelyConfigError(topException)) {
+                    lockLevel = RcaVerdict.LEVEL_CONFIG;
+                    actionType = RcaVerdict.ACTION_CONFIG_FIX;
+                } else if (isLikelyResourceError(topException)) {
+                    lockLevel = RcaVerdict.LEVEL_RESOURCE;
+                    actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                } else if (isLikelyExternalDepError(topException)) {
+                    lockLevel = RcaVerdict.LEVEL_EXTERNAL_DEP;
+                    actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                } else if (topException.sourceFile() != null && !topException.sourceFile().isBlank()) {
+                    lockLevel = RcaVerdict.LEVEL_CODE_LINE;
+                    actionType = RcaVerdict.ACTION_CODE_FIX;
+                } else {
+                    lockLevel = faultFlagOn ? RcaVerdict.LEVEL_CONFIG : RcaVerdict.LEVEL_RESOURCE;
+                    actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                }
+                confidence = (topException.sourceFile() != null && topException.lineNumber() != null)
+                        ? RcaVerdict.CONF_HIGH
+                        : RcaVerdict.CONF_MEDIUM;
+                target = topException.sourceFile() != null && !topException.sourceFile().isBlank()
+                        ? topException.sourceFile() + (topException.lineNumber() != null ? ":" + topException.lineNumber() : "")
+                        : String.join("、", topology.rootCauseNodeNames()) + " (" + topException.exceptionType() + ")";
+                StringBuilder s = new StringBuilder();
+                s.append("服务端口可达，但健康检查返回 ").append(metrics.actuatorStatus() != null ? metrics.actuatorStatus() : "DOWN")
+                        .append("（非容器停止或端口不可达");
+                if (metricsEvId != null) s.append("，依据 [").append(metricsEvId).append("]");
+                s.append("）");
+                if (faultFlagOn) {
+                    s.append("，且指标 fault_enabled=1");
+                }
+                s.append("；日志源 ").append(topException.sourceName())
+                        .append("（").append(topException.language()).append("）捕获根异常 ")
+                        .append(topException.exceptionType());
+                if (topException.rootMessage() != null && !topException.rootMessage().isBlank()) {
+                    s.append("：").append(truncate(topException.rootMessage(), 140));
+                }
+                if (exceptionEvId != null) s.append("（依据 [").append(exceptionEvId).append("]）");
+                if (codeLoc != null && codeLoc.file() != null) {
+                    s.append("，定位到 ").append(codeLoc.file())
+                            .append(codeLoc.line() != null ? ":" + codeLoc.line() : "");
+                }
+                s.append("。");
+                summary = s.toString();
+                actionSummary = switch (actionType) {
+                    case RcaVerdict.ACTION_CODE_FIX ->
+                            "请核查 " + target + " 处理根异常 `" + topException.exceptionType() + "`（系统严禁自动改盘，仅提供只读定位建议）。";
+                    case RcaVerdict.ACTION_CONFIG_FIX ->
+                            "请检查故障开关 fault_enabled 或相关配置项，修复/复位后重新执行巡检确认恢复。";
+                    default ->
+                            "进程存活但应用自检异常，请优先排查日志指出的数据库/锁/连接池问题"
+                                    + (faultFlagOn ? "并确认 fault_enabled=1 是否为演练注入" : "") + "。";
+                };
+            } else {
+                lockLevel = faultFlagOn ? RcaVerdict.LEVEL_CONFIG : RcaVerdict.LEVEL_RESOURCE;
+                confidence = RcaVerdict.CONF_MEDIUM;
+                target = String.join("、", topology.rootCauseNodeNames());
+                StringBuilder s = new StringBuilder();
+                s.append("服务端口可达，但健康检查返回 ").append(metrics.actuatorStatus() != null ? metrics.actuatorStatus() : "DOWN")
+                        .append("（在线 ").append(topology.upCount()).append("/").append(topology.totalCount());
+                if (topologyEvId != null) s.append("，依据 [").append(topologyEvId).append("]");
+                if (metricsEvId != null) s.append("、[") .append(metricsEvId).append("]");
+                s.append("）");
+                if (faultFlagOn) s.append("，指标 fault_enabled=1");
+                s.append("，非端口不可达或容器停止。");
+                summary = s.toString();
+                actionType = faultFlagOn ? RcaVerdict.ACTION_CONFIG_FIX : RcaVerdict.ACTION_MANUAL_CHECK;
+                actionSummary = "请排查应用健康检查组件状态"
+                        + (faultFlagOn ? "并确认故障开关 fault_enabled=1" : "") + "，修复后复查。";
+                codeLoc = null;
+            }
+        } else if (primaryDownContainer != null || hasDownRootNodes) {
             lockLevel = RcaVerdict.LEVEL_INFRA_CONTAINER;
             confidence = (primaryDownContainer != null && primaryDownContainer.found())
                     ? RcaVerdict.CONF_HIGH
@@ -577,6 +678,8 @@ public class RcaVerdictSynthesizer {
         String exceptionEvId = null;
         SourceSnippetEvidence snippet = null;
         String snippetEvId = null;
+        RuntimeMetricsEvidence metrics = null;
+        String metricsEvId = null;
 
         for (EvidenceEntry entry : ledger.snapshot()) {
             switch (entry.toolName()) {
@@ -605,18 +708,25 @@ public class RcaVerdictSynthesizer {
                         snippetEvId = entry.evidenceId();
                     }
                 }
+                case "probeProjectRuntimeMetrics" -> {
+                    RuntimeMetricsEvidence parsed = convertSafe(entry.result(), RuntimeMetricsEvidence.class);
+                    if (parsed != null) {
+                        metrics = parsed;
+                        metricsEvId = entry.evidenceId();
+                    }
+                }
                 default -> {
                     // ignore other tools
                 }
             }
         }
 
-        if (topology == null && containers.isEmpty() && exceptions.isEmpty() && snippet == null) {
+        if (topology == null && containers.isEmpty() && exceptions.isEmpty() && snippet == null && metrics == null) {
             return null;
         }
         String label = ticket != null && ticket.getServiceName() != null ? ticket.getServiceName() : "external-project";
         return buildDeterministicProjectVerdict(
-                label, topology, topologyEvId, containers, containerEvId, exceptions, exceptionEvId, snippet, snippetEvId, null);
+                label, topology, topologyEvId, containers, containerEvId, exceptions, exceptionEvId, snippet, snippetEvId, metrics, metricsEvId, null);
     }
 
     private SourceSnippetEvidence findLatestSnippet(EvidenceLedger ledger) {
@@ -687,7 +797,9 @@ public class RcaVerdictSynthesizer {
                 || combined.contains("oom")
                 || combined.contains("too many open files")
                 || combined.contains("no space left")
-                || combined.contains("pool exhausted");
+                || combined.contains("pool exhausted")
+                || combined.contains("database is locked")
+                || combined.contains("table write lock");
     }
 
     private static String guessLanguageFromFile(String file) {
@@ -697,6 +809,7 @@ public class RcaVerdictSynthesizer {
         if (lower.endsWith(".py")) return "PYTHON";
         if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".mjs")) return "NODE";
         if (lower.endsWith(".go")) return "GO";
+        if (lower.endsWith(".php")) return "PHP";
         return "CONFIG";
     }
 

@@ -18,6 +18,7 @@ public final class TraceContext {
     public static final String MDC_TICKET_NO = "ticketNo";
 
     private static final TransmittableThreadLocal<TraceSnapshot> HOLDER = new TransmittableThreadLocal<>();
+    private static final TransmittableThreadLocal<Long> CURRENT_PROJECT_ID = new TransmittableThreadLocal<>();
 
     private TraceContext() {
     }
@@ -99,8 +100,25 @@ public final class TraceContext {
         return snapshot != null ? snapshot.ticketNo() : MDC.get(MDC_TICKET_NO);
     }
 
+    public static void bindProjectId(Long projectId) {
+        if (projectId == null || projectId <= 0L) {
+            CURRENT_PROJECT_ID.remove();
+        } else {
+            CURRENT_PROJECT_ID.set(projectId);
+        }
+    }
+
+    public static Long getProjectId() {
+        return CURRENT_PROJECT_ID.get();
+    }
+
+    public static void clearProjectId() {
+        CURRENT_PROJECT_ID.remove();
+    }
+
     public static void clear() {
         HOLDER.remove();
+        CURRENT_PROJECT_ID.remove();
         MDC.remove(MDC_TRACE_ID);
         MDC.remove(MDC_TICKET_ID);
         MDC.remove(MDC_TICKET_NO);

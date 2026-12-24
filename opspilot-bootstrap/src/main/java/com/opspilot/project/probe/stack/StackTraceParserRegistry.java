@@ -91,7 +91,6 @@ public class StackTraceParserRegistry {
         for (int i = lines.length - 1; i >= 0 && results.size() < maxBlocks; i--) {
             String trimmed = lines[i].trim();
             if (trimmed.isEmpty()) continue;
-            String upper = trimmed.toUpperCase(Locale.ROOT);
             if (trimmed.equals("[ERROR]")
                     || trimmed.startsWith("[ERROR] [Help ")
                     || trimmed.startsWith("[ERROR] For more information")
@@ -99,16 +98,54 @@ public class StackTraceParserRegistry {
                     || trimmed.startsWith("[ERROR] To see the full stack trace")) {
                 continue;
             }
-            if (upper.contains(" ERROR ") || upper.startsWith("[ERROR]") || upper.contains("FATAL") || upper.contains("FAILED TO ")) {
+            boolean isErrorLine;
+            if (trimmed.startsWith("{")) {
+                String jsonLevel = extractJsonLevel(trimmed);
+                if (jsonLevel != null && !jsonLevel.isBlank()) {
+                    String lvl = jsonLevel.trim().toUpperCase(Locale.ROOT);
+                    isErrorLine = "ERROR".equals(lvl) || "FATAL".equals(lvl)
+                            || "CRITICAL".equals(lvl) || "ERR".equals(lvl);
+                } else {
+                    String upper = trimmed.toUpperCase(Locale.ROOT);
+                    isErrorLine = upper.contains(" ERROR ") || upper.contains("FATAL");
+                }
+            } else {
+                String plainLevel = extractPlainLeadingLevel(trimmed);
+                if (plainLevel != null) {
+                    isErrorLine = "ERROR".equals(plainLevel) || "FATAL".equals(plainLevel)
+                            || "CRITICAL".equals(plainLevel) || "ERR".equals(plainLevel);
+                } else {
+                    String upper = trimmed.toUpperCase(Locale.ROOT);
+                    isErrorLine = upper.contains(" ERROR ") || upper.startsWith("[ERROR]")
+                            || upper.contains("FATAL") || upper.contains("FAILED TO ");
+                }
+            }
+            if (isErrorLine) {
+                java.time.Instant ts = LogTimestampParser.extractTimestamp(trimmed);
                 String safeLine = trimmed.length() > 300 ? trimmed.substring(0, 300) + "..." : trimmed;
                 if (seen.add(safeLine)) {
                     results.add(new RootExceptionEvidence(
                             sourceName, sourceType, "GENERIC", "LogError", safeLine,
-                            null, null, null, List.of(), safeLine
+                            null, null, null, List.of(), safeLine, ts != null ? ts.toString() : null
                     ));
                 }
             }
         }
         return results;
+    }
+
+    private static String extractJsonLevel(String jsonLine) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"(?:level|severity|severityText)\"\\s*:\\s*\"([^\"]+)\"")
+                .matcher(jsonLine);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String extractPlainLeadingLevel(String line) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^(?:\\d{4}-\\d{2}-\\d{2}[T ]\\S+\\s+)?\\[?(INFO|DEBUG|TRACE|NOTICE|WARN|WARNING|ERROR|ERR|FATAL|CRITICAL)\\]?(?:\\s|:|$)",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(line);
+        return m.find() ? m.group(1).toUpperCase(Locale.ROOT) : null;
     }
 }

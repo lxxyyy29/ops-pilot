@@ -315,19 +315,27 @@ public class TargetProjectService {
 
     private ProbeOutcome probeHttp(String url, boolean accept4xxAsAlive) {
         long start = System.currentTimeMillis();
+        URI uri = URI.create(url);
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+            HttpRequest req = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofMillis(2500))
                     .GET()
                     .build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
             int code = resp.statusCode();
-            boolean alive = (code >= 200 && code < 400) || (accept4xxAsAlive && code >= 400 && code < 500);
+            boolean httpOk = (code >= 200 && code < 400) || (accept4xxAsAlive && code >= 400 && code < 500);
+            if (httpOk) {
+                if (code >= 200 && code < 400) {
+                    HealthAssertionResult assertion = evaluateHealthBodyAssertions(resp.body(), objectMapper);
+                    if (!assertion.healthy()) {
+                        return new ProbeOutcome(false, elapsed, assertion.summary());
+                    }
+                }
+                return new ProbeOutcome(true, elapsed, "服务在线（HTTP " + code + "，" + elapsed + "ms）");
+            }
             String detail;
-            if (alive) {
-                detail = "服务在线（HTTP " + code + "，" + elapsed + "ms）";
-            } else if (code == 503) {
+            if (code == 503) {
                 String bodyHint = describe503Body(resp.body());
                 detail = bodyHint != null
                         ? "服务在线但健康检查返回 HTTP 503（" + bodyHint + "）"
@@ -335,9 +343,22 @@ public class TargetProjectService {
             } else {
                 detail = "响应异常（HTTP " + code + "）";
             }
-            return new ProbeOutcome(alive, elapsed, detail);
+            return new ProbeOutcome(false, elapsed, detail);
         } catch (HttpTimeoutException ex) {
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            if (isHealthCheckUri(uri)) {
+                OriginLiveness liveness = probeOriginLiveness(uri, httpClient);
+                if (liveness.httpAlive()) {
+                    return new ProbeOutcome(false, elapsed,
+                            "服务进程在线但健康检查超时（>2500ms，根路径 / 响应 HTTP " + liveness.statusCode()
+                                    + "，" + liveness.latencyMs() + "ms，疑似下游依赖不可达导致健康检查阻塞）");
+                }
+                if (liveness.tcpConnectable()) {
+                    return new ProbeOutcome(false, elapsed,
+                            "端口可连接但健康检查超时（>2500ms，根路径无响应，服务可能假死或连接池/线程池耗尽）");
+                }
+                return new ProbeOutcome(false, elapsed, "请求超时且端口不可达（>2500ms，目标服务可能离线或网络中断）");
+            }
             return new ProbeOutcome(false, elapsed, "请求超时（>2500ms，服务可能假死或健康检查阻塞）");
         } catch (Exception ex) {
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
@@ -345,7 +366,186 @@ public class TargetProjectService {
         }
     }
 
-    private String describe503Body(String body) {
+    public record HealthAssertionResult(boolean healthy, List<String> anomalyTags, String summary) {
+    }
+
+    public record OriginLiveness(boolean httpAlive, boolean tcpConnectable, int statusCode, long latencyMs) {
+    }
+
+    public static final double WORKER_HEARTBEAT_STALE_SEC = 15.0;
+    public static final double WORKER_HEARTBEAT_STALLED_WITH_BACKLOG_SEC = 10.0;
+    public static final double QUEUE_BACKLOG_THRESHOLD = 10.0;
+    public static final double BATCH_SUCCESS_STALE_SEC = 120.0;
+
+    public static HealthAssertionResult evaluateHealthBodyAssertions(String body, ObjectMapper mapper) {
+        if (body == null || body.isBlank() || mapper == null) {
+            return new HealthAssertionResult(true, List.of(), null);
+        }
+        String trimmed = body.strip();
+        if (!trimmed.startsWith("{")) {
+            return new HealthAssertionResult(true, List.of(), null);
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(trimmed);
+            if (!root.isObject()) {
+                return new HealthAssertionResult(true, List.of(), null);
+            }
+            List<String> tags = new ArrayList<>();
+            List<String> details = new ArrayList<>();
+            boolean workerIssue = false;
+
+            String status = root.path("status").asText("").trim().toUpperCase(Locale.ROOT);
+            if ("DOWN".equals(status) || "DEGRADED".equals(status)
+                    || "OUT_OF_SERVICE".equals(status) || "ERROR".equals(status) || "UNHEALTHY".equals(status)) {
+                tags.add("health:status=" + status);
+            }
+
+            com.fasterxml.jackson.databind.JsonNode comps = root.get("components");
+            if (comps != null && comps.isObject()) {
+                comps.fields().forEachRemaining(entry -> {
+                    String name = entry.getKey();
+                    com.fasterxml.jackson.databind.JsonNode val = entry.getValue();
+                    String compStatus = val != null && val.isObject()
+                            ? val.path("status").asText("")
+                            : (val != null && val.isTextual() ? val.asText("") : "");
+                    String upper = compStatus.trim().toUpperCase(Locale.ROOT);
+                    if ("DOWN".equals(upper) || "DEGRADED".equals(upper) || "OUT_OF_SERVICE".equals(upper)) {
+                        tags.add("component:" + name + "=" + upper);
+                    }
+                });
+            }
+
+            com.fasterxml.jackson.databind.JsonNode queueNode = root.get("queue");
+            Double hbAge = firstNumericField(queueNode, "worker_heartbeat_age_seconds");
+            if (hbAge == null) {
+                hbAge = firstNumericField(root, "worker_heartbeat_age_seconds");
+            }
+            Double queueDepth = firstNumericField(queueNode, "depth");
+            if (queueDepth == null) {
+                queueDepth = firstNumericField(root, "queue_depth");
+            }
+            String consumerStatus = queueNode != null && queueNode.isObject()
+                    ? queueNode.path("consumer").asText("").trim().toUpperCase(Locale.ROOT)
+                    : "";
+            if ("DOWN".equals(consumerStatus) || "DEGRADED".equals(consumerStatus)) {
+                tags.add("queue:consumer=" + consumerStatus);
+                workerIssue = true;
+            }
+            if (hbAge != null && hbAge >= WORKER_HEARTBEAT_STALE_SEC) {
+                tags.add("queue:worker_heartbeat_stale");
+                details.add("worker_heartbeat_age_seconds=" + formatNum(hbAge) + "s");
+                workerIssue = true;
+            } else if (hbAge != null && hbAge >= WORKER_HEARTBEAT_STALLED_WITH_BACKLOG_SEC
+                    && queueDepth != null && queueDepth > 0.0) {
+                tags.add("queue:worker_stalled_with_backlog");
+                details.add("worker_heartbeat_age_seconds=" + formatNum(hbAge) + "s");
+                workerIssue = true;
+            }
+            if (queueDepth != null && queueDepth >= QUEUE_BACKLOG_THRESHOLD) {
+                tags.add("queue:backlog");
+                details.add("queue_depth=" + formatNum(queueDepth));
+                workerIssue = true;
+            } else if (queueDepth != null && queueDepth > 0.0 && workerIssue) {
+                details.add("queue_depth=" + formatNum(queueDepth));
+            }
+
+            com.fasterxml.jackson.databind.JsonNode batchNode = root.get("batch");
+            Double consecFail = firstNumericField(batchNode, "consecutive_failures");
+            if (consecFail == null) {
+                consecFail = firstNumericField(root, "batch_consecutive_failures");
+            }
+            if (consecFail != null && consecFail > 0.0) {
+                tags.add("batch:consecutive_failures");
+                details.add("batch_consecutive_failures=" + formatNum(consecFail));
+                workerIssue = true;
+            }
+            Double batchAge = firstNumericField(batchNode, "last_success_age_seconds");
+            if (batchAge == null) {
+                batchAge = firstNumericField(root, "batch_last_success_age_seconds");
+            }
+            if (batchAge != null && batchAge >= BATCH_SUCCESS_STALE_SEC) {
+                tags.add("batch:last_success_stale");
+                details.add("batch_last_success_age_seconds=" + formatNum(batchAge) + "s");
+                workerIssue = true;
+            }
+
+            if (tags.isEmpty()) {
+                return new HealthAssertionResult(true, List.of(), null);
+            }
+            StringBuilder summary = new StringBuilder();
+            summary.append("服务在线但健康检查语义断言异常（status=DEGRADED, anomalies=[")
+                    .append(String.join(",", tags)).append("]");
+            if (!details.isEmpty()) {
+                summary.append(", detail={").append(String.join(", ", details)).append("}");
+            }
+            if (workerIssue) {
+                summary.append("，疑似 queue/batch worker 心跳陈旧或消费停滞");
+            }
+            summary.append("）");
+            return new HealthAssertionResult(false, List.copyOf(tags), summary.toString());
+        } catch (Exception ignored) {
+            return new HealthAssertionResult(true, List.of(), null);
+        }
+    }
+
+    public static boolean isHealthCheckUri(URI uri) {
+        if (uri == null || uri.getPath() == null) {
+            return false;
+        }
+        String p = uri.getPath().toLowerCase(Locale.ROOT);
+        return p.endsWith("/health") || p.endsWith("/healthz")
+                || p.endsWith("/ready") || p.endsWith("/readyz")
+                || p.endsWith("/live") || p.endsWith("/livez")
+                || p.contains("/actuator/health");
+    }
+
+    public static OriginLiveness probeOriginLiveness(URI uri, HttpClient client) {
+        if (uri == null || uri.getHost() == null || uri.getScheme() == null) {
+            return new OriginLiveness(false, false, -1, 0L);
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        int port = uri.getPort();
+        int effectivePort = port > 0 ? port : ("https".equalsIgnoreCase(scheme) ? 443 : 80);
+        long start = System.currentTimeMillis();
+        try {
+            URI rootUri = URI.create(scheme + "://" + host + (port > 0 ? ":" + port : "") + "/");
+            HttpRequest rootReq = HttpRequest.newBuilder(rootUri)
+                    .timeout(Duration.ofMillis(1200))
+                    .GET()
+                    .build();
+            HttpResponse<Void> resp = client.send(rootReq, HttpResponse.BodyHandlers.discarding());
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new OriginLiveness(true, true, resp.statusCode(), elapsed);
+        } catch (Exception ignored) {
+            // 回退 TCP 连通性检测，区分进程卡死 vs 端口不可达
+        }
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, effectivePort), 800);
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new OriginLiveness(false, true, -1, elapsed);
+        } catch (Exception ignored) {
+            long elapsed = Math.max(1L, System.currentTimeMillis() - start);
+            return new OriginLiveness(false, false, -1, elapsed);
+        }
+    }
+
+    private static Double firstNumericField(com.fasterxml.jackson.databind.JsonNode obj, String field) {
+        if (obj == null || !obj.isObject()) {
+            return null;
+        }
+        com.fasterxml.jackson.databind.JsonNode n = obj.get(field);
+        if (n == null || !n.isNumber()) {
+            return null;
+        }
+        return n.asDouble();
+    }
+
+    private static String formatNum(double value) {
+        return value == Math.rint(value) ? String.valueOf((long) value) : String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    String describe503Body(String body) {
         if (body == null || body.isBlank()) {
             return null;
         }
@@ -353,17 +553,70 @@ public class TargetProjectService {
             com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
             if (!root.isObject()) return null;
             boolean faultFlag = root.path("fault").asBoolean(false);
-            String status = root.path("status").asText("");
-            if (faultFlag) {
-                return (status.isBlank() ? "fault=true" : "status=" + status) + "，应用故障/自检异常";
+            String status = root.path("status").asText("").trim();
+
+            java.util.TreeSet<String> down = new java.util.TreeSet<>();
+            java.util.TreeSet<String> degraded = new java.util.TreeSet<>();
+            java.util.TreeSet<String> activeFaults = new java.util.TreeSet<>();
+
+            collectStringArray(root.get("down_components"), down);
+            collectStringArray(root.get("degraded_components"), degraded);
+            collectStringArray(root.get("active_faults"), activeFaults);
+
+            com.fasterxml.jackson.databind.JsonNode comps = root.get("components");
+            if (comps != null && comps.isObject()) {
+                comps.fields().forEachRemaining(entry -> {
+                    String name = entry.getKey();
+                    com.fasterxml.jackson.databind.JsonNode val = entry.getValue();
+                    String compStatus = val != null && val.isObject()
+                            ? val.path("status").asText("")
+                            : (val != null && val.isTextual() ? val.asText("") : "");
+                    String upper = compStatus.trim().toUpperCase(Locale.ROOT);
+                    if ("DOWN".equals(upper)) {
+                        down.add(name);
+                    } else if ("DEGRADED".equals(upper) || "OUT_OF_SERVICE".equals(upper)) {
+                        degraded.add(name);
+                    }
+                });
             }
-            if (!status.isBlank() && !status.equalsIgnoreCase("DOWN")) {
-                return "status=" + status;
+
+            List<String> parts = new ArrayList<>();
+            if (!status.isBlank()) {
+                parts.add("status=" + status);
             }
+            if (!down.isEmpty()) {
+                parts.add("down=[" + String.join(",", down) + "]");
+            }
+            if (!degraded.isEmpty()) {
+                parts.add("degraded=[" + String.join(",", degraded) + "]");
+            }
+            if (!activeFaults.isEmpty()) {
+                parts.add("active_faults=[" + String.join(",", activeFaults) + "]");
+            } else if (faultFlag) {
+                parts.add("fault=true");
+            }
+            if (parts.isEmpty()) {
+                return null;
+            }
+            if (parts.size() == 1 && status.equalsIgnoreCase("DOWN") && down.isEmpty() && degraded.isEmpty()
+                    && activeFaults.isEmpty() && !faultFlag) {
+                return null;
+            }
+            return String.join(", ", parts);
         } catch (Exception ignored) {
             // 非 JSON 返回体走默认文案
         }
         return null;
+    }
+
+    private static void collectStringArray(com.fasterxml.jackson.databind.JsonNode node, java.util.Set<String> target) {
+        if (node != null && node.isArray()) {
+            for (com.fasterxml.jackson.databind.JsonNode item : node) {
+                if (item != null && item.isTextual() && !item.asText().isBlank()) {
+                    target.add(item.asText().trim());
+                }
+            }
+        }
     }
 
     private ProbeOutcome probeTcp(String endpoint) {

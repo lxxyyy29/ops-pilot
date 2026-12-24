@@ -4,6 +4,7 @@ import com.opspilot.common.spi.ProjectProbePort.RootExceptionEvidence;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -27,6 +28,9 @@ public class PythonStackTraceParser implements StackTraceParser {
             "^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt|Warning))(?::\\s*(.*))?$"
     );
 
+    private record TracebackBlock(List<String> lines, Instant timestamp) {
+    }
+
     @Override
     public String language() {
         return "PYTHON";
@@ -45,39 +49,50 @@ public class PythonStackTraceParser implements StackTraceParser {
             String basePackage,
             int maxBlocks) {
         String[] lines = content.split("\\R");
-        List<List<String>> blocks = new ArrayList<>();
+        List<TracebackBlock> blocks = new ArrayList<>();
         List<String> current = null;
+        Instant currentTs = null;
+        Instant prevBlockTs = null;
 
-        for (String line : lines) {
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
             if (line.contains("Traceback (most recent call last):")) {
                 if (current != null && !current.isEmpty()) {
-                    blocks.add(current);
+                    blocks.add(new TracebackBlock(current, currentTs));
+                    prevBlockTs = currentTs;
                 }
+                Instant headerTs = resolveBlockTimestamp(lines, i, prevBlockTs);
                 current = new ArrayList<>();
                 current.add(line);
+                currentTs = headerTs;
                 continue;
             }
             if (current != null) {
                 current.add(line);
                 if (PY_ERROR_LINE.matcher(line.trim()).matches() && !line.startsWith(" ")) {
-                    blocks.add(current);
+                    blocks.add(new TracebackBlock(current, currentTs));
+                    prevBlockTs = currentTs;
                     current = null;
+                    currentTs = null;
                 } else if (current.size() > 80) {
-                    blocks.add(current);
+                    blocks.add(new TracebackBlock(current, currentTs));
+                    prevBlockTs = currentTs;
                     current = null;
+                    currentTs = null;
                 }
             }
         }
         if (current != null && !current.isEmpty()) {
-            blocks.add(current);
+            blocks.add(new TracebackBlock(current, currentTs));
         }
 
         Collections.reverse(blocks);
         List<RootExceptionEvidence> results = new ArrayList<>();
         Set<String> dedup = new LinkedHashSet<>();
 
-        for (List<String> block : blocks) {
+        for (TracebackBlock tb : blocks) {
             if (results.size() >= maxBlocks) break;
+            List<String> block = tb.lines();
             String errType = "PythonException";
             String errMsg = "";
             String appFile = null;
@@ -123,13 +138,34 @@ public class PythonStackTraceParser implements StackTraceParser {
             String key = errType + "|" + chosenFile + "|" + chosenLine + "|" + errMsg;
             if (dedup.add(key)) {
                 List<String> tailFrames = frames.size() > 5 ? frames.subList(frames.size() - 5, frames.size()) : frames;
-                String excerpt = String.join("\n", block.stream().limit(14).toList());
+                String tsIso = tb.timestamp() != null ? tb.timestamp().toString() : null;
+                String excerptBody = String.join("\n", block.stream().limit(14).toList());
+                String excerpt = tsIso != null ? "[ts=" + tsIso + "] " + excerptBody : excerptBody;
                 results.add(new RootExceptionEvidence(
                         sourceName, sourceType, language(), errType, errMsg,
-                        chosenFunc, chosenFile, chosenLine, List.copyOf(tailFrames), excerpt
+                        chosenFunc, chosenFile, chosenLine, List.copyOf(tailFrames), excerpt, tsIso
                 ));
             }
         }
         return results;
+    }
+
+    private static Instant resolveBlockTimestamp(String[] lines, int tracebackIdx, Instant prevBlockTs) {
+        Instant inlineTs = LogTimestampParser.extractTimestamp(lines[tracebackIdx]);
+        if (inlineTs != null) {
+            return inlineTs;
+        }
+        for (int j = tracebackIdx - 1; j >= 0 && j >= tracebackIdx - 3; j--) {
+            String prev = lines[j].trim();
+            if (prev.isEmpty()) {
+                continue;
+            }
+            if (prev.startsWith("During handling of the above exception")
+                    || prev.startsWith("The above exception was the direct cause")) {
+                return prevBlockTs;
+            }
+            return LogTimestampParser.extractTimestamp(prev);
+        }
+        return null;
     }
 }

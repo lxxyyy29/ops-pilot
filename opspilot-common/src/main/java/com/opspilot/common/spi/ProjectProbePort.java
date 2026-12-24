@@ -100,8 +100,24 @@ public interface ProjectProbePort {
             String sourceFile,
             Integer lineNumber,
             List<String> keyFrames,
-            String rawExcerpt
+            String rawExcerpt,
+            String timestamp
     ) {
+        /** 兼容无时间戳的旧构造器 */
+        public RootExceptionEvidence(
+                String sourceName,
+                String sourceType,
+                String language,
+                String exceptionType,
+                String rootMessage,
+                String businessClassOrFunc,
+                String sourceFile,
+                Integer lineNumber,
+                List<String> keyFrames,
+                String rawExcerpt) {
+            this(sourceName, sourceType, language, exceptionType, rootMessage,
+                    businessClassOrFunc, sourceFile, lineNumber, keyFrames, rawExcerpt, null);
+        }
     }
 
     record SourceSnippetEvidence(

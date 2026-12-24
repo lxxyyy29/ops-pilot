@@ -153,4 +153,46 @@ class RcaVerdictSynthesizerContainerBindingTest {
         assertThat(verdict.primaryRootCause().summary()).contains("发生 OOM 内存溢出被系统强杀");
         assertThat(verdict.recommendedAction().summary()).contains("调大容器");
     }
+
+    @Test
+    void shouldDiagnoseReachableHttp503WithPhpSqliteLockWithoutInfraContainerMislabel() {
+        ProjectTopologyEvidence topology = new ProjectTopologyEvidence(
+                30L, "cloud-php-api", "云端 PHP API", "DOWN", 0, 1,
+                List.of("cloud-php-api-http"),
+                List.of("cloud-php-api HTTP (:8080)"),
+                List.of(),
+                "2026-12-23T06:57:33Z",
+                Map.of()
+        );
+        List<ProjectProbePort.RootExceptionEvidence> phpExceptions = List.of(
+                new ProjectProbePort.RootExceptionEvidence(
+                        "PHP 远端日志", "REMOTE_HTTP_TAIL", "PHP",
+                        "PhpLogError", "OrderService.list failed: database is locked at /opt/cloud-php-api/src/db.php:31",
+                        null, "/opt/cloud-php-api/src/db.php", 31,
+                        List.of("/opt/cloud-php-api/src/db.php:31"), "OrderService.list failed")
+        );
+        ProjectProbePort.RuntimeMetricsEvidence metrics = new ProjectProbePort.RuntimeMetricsEvidence(
+                true, "http://35.201.208.251:8080/health", true, "DOWN",
+                "{\"status\":\"DOWN\"}", "http://35.201.208.251:8080/metrics", true,
+                Map.of("fault_enabled", "1", "up{service=\"cloud-php-api\"}", "0")
+        );
+
+        RcaVerdict verdict = synthesizer.buildDeterministicProjectVerdict(
+                "云端 PHP API", topology, "EV-1", List.of(), "EV-2",
+                phpExceptions, "EV-3", null, null, metrics, "EV-4", "budget").verdict();
+
+        assertThat(verdict.lockLevel()).isEqualTo(RcaVerdict.LEVEL_RESOURCE);
+        assertThat(verdict.confidence()).isEqualTo(RcaVerdict.CONF_HIGH);
+        assertThat(verdict.primaryRootCause().target()).isEqualTo("/opt/cloud-php-api/src/db.php:31");
+        assertThat(verdict.primaryRootCause().summary())
+                .contains("服务端口可达")
+                .contains("非容器停止或端口不可达")
+                .contains("fault_enabled=1")
+                .contains("EV-3")
+                .contains("EV-4")
+                .doesNotContain("不可达（在线");
+        assertThat(verdict.codeOrConfigLocation()).isNotNull();
+        assertThat(verdict.codeOrConfigLocation().language()).isEqualTo("PHP");
+        assertThat(verdict.codeOrConfigLocation().line()).isEqualTo(31);
+    }
 }

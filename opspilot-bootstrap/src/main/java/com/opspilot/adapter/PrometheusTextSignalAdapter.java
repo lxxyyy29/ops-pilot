@@ -39,6 +39,7 @@ public class PrometheusTextSignalAdapter implements SignalAdapter {
         if (payload == null || payload.isBlank()) {
             return out;
         }
+        Map<String, Double> composeTotalByService = new LinkedHashMap<>();
         for (String rawLine : payload.split("\\R")) {
             String line = rawLine.trim();
             if (line.isEmpty() || line.startsWith("#")) {
@@ -64,6 +65,13 @@ public class PrometheusTextSignalAdapter implements SignalAdapter {
                 service = "unknown";
             }
 
+            if ("compose_services_total".equals(metric)) {
+                Double parsed = parseDouble(value);
+                if (parsed != null) {
+                    composeTotalByService.put(service, parsed);
+                }
+            }
+
             Map<String, String> attrs = new LinkedHashMap<>();
             attrs.put("metric", metric);
             attrs.put("value", value);
@@ -79,34 +87,61 @@ public class PrometheusTextSignalAdapter implements SignalAdapter {
                     : metric + "{" + labelBlock.trim() + "}=" + value;
             out.add(new UniversalSignal(source(), service, severity, message, timestamp, attrs));
         }
+
+        if (!composeTotalByService.isEmpty()) {
+            for (int i = 0; i < out.size(); i++) {
+                UniversalSignal s = out.get(i);
+                if ("compose_services_up".equals(s.attributes().get("metric"))) {
+                    Double upVal = parseDouble(s.attributes().get("value"));
+                    Double totalVal = composeTotalByService.get(s.serviceName());
+                    if (upVal != null && totalVal != null && upVal < totalVal && "INFO".equals(s.severity())) {
+                        out.set(i, new UniversalSignal(
+                                s.source(), s.serviceName(), "ERROR", s.message(), s.timestamp(), s.attributes()));
+                    }
+                }
+            }
+        }
         return out;
     }
 
     static String resolveSeverity(String metric, String value) {
-        if ("up".equals(metric) && isZeroValue(value)) {
+        if (metric == null || metric.isBlank()) {
+            return "INFO";
+        }
+        Double num = parseDouble(value);
+        if (num == null) {
+            return "INFO";
+        }
+        // 可用性布尔指标（up / *_up）：0 视为 ERROR
+        if (("up".equals(metric) || metric.endsWith("_up")) && num == 0.0) {
             return "ERROR";
         }
-        if (metric != null && ("fault_enabled".equals(metric) || metric.endsWith("_fault_enabled")) && isPositiveValue(value)) {
+        // 主动故障开关与活跃故障计数：>0 视为 ERROR
+        if (("fault_enabled".equals(metric) || metric.endsWith("_fault_enabled")
+                || "active_faults".equals(metric) || metric.startsWith("fault_")) && num > 0.0) {
             return "ERROR";
         }
-        return "INFO";
+        // 状态型异常阈值指标（非终身累计 *_total 计数器，避免历史误差永久误报）
+        return switch (metric) {
+            case "batch_consecutive_failures", "db_pool_waiting", "leaked_memory_bytes" ->
+                    num > 0.0 ? "ERROR" : "INFO";
+            case "dlq_depth" -> num != 0.0 ? "ERROR" : "INFO";
+            case "queue_depth" -> (num < 0.0 || num >= 10.0) ? "ERROR" : "INFO";
+            case "worker_heartbeat_age_seconds" -> num >= 15.0 ? "ERROR" : (num >= 10.0 ? "WARN" : "INFO");
+            case "batch_last_success_age_seconds" -> num >= 120.0 ? "ERROR" : "INFO";
+            case "cert_days_remaining" -> num <= 0.0 ? "ERROR" : (num <= 7.0 ? "WARN" : "INFO");
+            case "upstream_latency_ms", "redis_latency_ms" -> num >= 500.0 ? "ERROR" : "INFO";
+            case "request_rate_rps" -> num >= 1000.0 ? "ERROR" : "INFO";
+            default -> "INFO";
+        };
     }
 
-    private static boolean isPositiveValue(String value) {
-        if (value == null) return false;
+    private static Double parseDouble(String value) {
+        if (value == null) return null;
         try {
-            return Double.parseDouble(value) > 0.0;
+            return Double.parseDouble(value.trim());
         } catch (NumberFormatException ignored) {
-            return false;
-        }
-    }
-
-    private static boolean isZeroValue(String value) {
-        if (value == null) return false;
-        try {
-            return Double.parseDouble(value) == 0.0;
-        } catch (NumberFormatException ignored) {
-            return false;
+            return null;
         }
     }
 

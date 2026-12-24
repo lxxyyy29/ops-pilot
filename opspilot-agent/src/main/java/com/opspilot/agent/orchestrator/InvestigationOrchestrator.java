@@ -260,6 +260,7 @@ public class InvestigationOrchestrator {
         }
 
         List<SearchHit> ragHits = recallSopFromRag(ticket, FaultDomain.UNKNOWN, "ProjectFaultLocalizer");
+        String ragEmbeddingMode = lastRagEmbeddingMode.get();
         EvidenceLedger ledger = new EvidenceLedger();
 
         AgentSpec spec = new AgentSpec(
@@ -275,7 +276,7 @@ public class InvestigationOrchestrator {
                 TraceContext.getTraceId(),
                 FaultDomain.UNKNOWN,
                 parseSeverity(ticket.getSeverity()),
-                buildExternalProjectUserPrompt(ticket, projectId, ragHits),
+                buildExternalProjectUserPrompt(ticket, projectId, ragHits, ragEmbeddingMode),
                 ledger
         );
 
@@ -283,7 +284,14 @@ public class InvestigationOrchestrator {
                 ticket.getId(), ticket.getTicketNo(), projectId,
                 projectTools.stream().map(ToolDefinition::name).toList());
 
-        AgentExecutionResult result = agentRuntime.run(spec, context, projectTools);
+        AgentExecutionResult result;
+        TraceContext.bindProjectId(projectId);
+        try {
+            result = agentRuntime.run(spec, context, projectTools);
+        } finally {
+            TraceContext.clearProjectId();
+            lastRagEmbeddingMode.remove();
+        }
         RcaVerdict verdict = verdictSynthesizer.extractOrSynthesize(result.finalReport(), ledger, ticket);
         String verdictJson = verdictSynthesizer.toJson(verdict);
         String cleanSummary = verdictSynthesizer.stripVerdictJsonBlock(result.finalReport());
@@ -319,20 +327,28 @@ public class InvestigationOrchestrator {
         );
     }
 
+    private final ThreadLocal<String> lastRagEmbeddingMode = new ThreadLocal<>();
+
     private String buildExternalProjectSystemPrompt() {
         return """
                 你是 OpsPilot 企业级通用项目深度故障锁定专家（ProjectFaultLocalizer）。
-                你的任务是对接入的真实外部项目（Java / Python / Node / Go / Docker Compose）逐层下钻并精准锁定故障根因，严禁只给泛泛排障思路。
+                你的任务是对接入的真实外部项目（Java / Python / Node / Go / PHP / Docker Compose）逐层下钻并精准锁定故障根因，严禁只给泛泛排障思路。
                 严格遵守以下铁律：
                 1. 必须先调用系统提供的通用只读深度探针采集真实证据（传入工单中的 projectId）：
                    - 第一步优先调用 `probeProjectTopology` 获取拓扑状态与「一级根因候选 / 连带受影响」归约结果；
                    - 第二步调用 `inspectProjectContainers` 核查白名单 Docker 容器的 ExitCode / OOMKilled / 尾部日志；只能将拓扑根因候选节点通过 `containerNamesByNodeId` 绑定的容器作为根因容器证据，严禁把未参与拓扑的长期 Exited 容器当作根因；ExitCode=137 仅在 OOMKilled=true 时才可判定为 OOM，否则只表述为 SIGKILL/人工停止待确认；
-                   - 第三步调用 `extractProjectRootExceptions` 提取去噪后的 4 语言底层根异常与业务代码 文件:行号；
-                   - 若提取到具体业务代码或配置文件与行号，进一步调用 `readProjectSourceOrConfig`（radiusLines=25）获取脱敏上下文；需要时可查 `inspectProjectRecentGitChanges` 或 `probeProjectRuntimeMetrics`。
-                2. 每次工具返回都会登记真实证据编号（EV-1、EV-2...），你在最终结论与 JSON 的 `evidenceIds` 中必须严格引用真实存在的 [EV-x]，严禁伪造编号。
-                3. 严禁建议自动修改源码或自动改盘；代码/配置问题只输出精确文件、行号与修改建议，绝不调用修复工具。
-                4. 若已拿到明确证据证明一级根因是可自愈的基础设施离线容器或预登记自愈 Webhook，在取证完成后可发起 `startOrRestartProjectContainer` 或 `invokeProjectRemediationWebhook` 提案（系统 HITL 闸门会自动拦截挂起并交由人工审批，绝不会绕过审批直接执行）。
-                5. 收集足够证据后，先输出简洁的中文《故障锁定分析报告》，然后在报告末尾附上**严格符合以下结构的 ```json 代码块**（用于前端「故障锁定结论卡」直接渲染）：
+                   - 第三步调用 `extractProjectRootExceptions` 提取去噪后的 5 语言底层根异常与业务代码 文件:行号；
+                   - 第四步按需调用 `probeProjectRuntimeMetrics` 获取健康检查摘要、组件级状态与指标；若提取到具体业务代码或配置文件与行号且项目有关联源码，进一步调用 `readProjectSourceOrConfig`（radiusLines=25）获取脱敏上下文；需要时可查 `inspectProjectRecentGitChanges`。
+                2. 特殊健康检查语义识别：
+                   - 若拓扑或 `probeProjectRuntimeMetrics` 返回 `DEPENDENCY_TIMEOUT` 或提示「服务进程在线但健康检查超时、根路径 / 可达」，说明**应用进程存活**，切勿误判为"服务不可达"；必须结合日志/根异常定位是哪个下游依赖（如 Redis / DB / 上游支付网关）DNS 或连接超时阻塞了 `/health`。
+                   - 若健康检查 HTTP 200 但语义断言触发异常（含 `[语义断言覆写]` 或 `worker_heartbeat_age_seconds` 陈旧、`queue_depth` 积压、`batch.last_success_age_seconds` 超龄），即使原 JSON 内 `status=ok`、`up=1`、`consumer=UP` 也属靶机硬编码盲区，**绝非探针判定冲突**；必须直接判定为异步 worker/批处理静默停滞（`RESOURCE` 或 `EXTERNAL_DEP`，置信度 `MEDIUM`/`HIGH`），明确点出 `queue` 与/或 `batch` 子系统，不得误判为 `INCONCLUSIVE` 探针口径冲突。
+                3. 多故障/级联（cascade）主次排序规则：
+                   - 当同时存在 >=2 个 DOWN/DEGRADED 子系统或多种活跃故障时，禁止只写"无单一根因"或笼统混列历史与当前异常；
+                   - 必须结合 `multi_fault_ranking` 并按「严重度（DOWN > DEGRADED）→ 依赖影响面（基础存储/缓存依赖如 redis/db > 异步队列/批处理/核心服务如 queue/batch/api > 外部/边缘/资源如 upstream/ws/tls）→ 证据新鲜度（最新时间戳优先，历史过期异常显式剔除）」排出 **主因 #1 / 次因 #2 / 次因 #3**，在 `primaryRootCause.summary` 写明主次与联动关系，并在 `cascadingImpacts` 中按顺序列出受连带或独立的故障。
+                4. 每次工具返回都会登记真实证据编号（EV-1、EV-2...），你在最终结论与 JSON 的 `evidenceIds` 中必须严格引用真实存在的 [EV-x]，严禁伪造编号。
+                5. 严禁建议自动修改源码或自动改盘；代码/配置问题只输出精确文件、行号与修改建议，绝不调用修复工具。
+                6. 若已拿到明确证据证明一级根因是可自愈的基础设施离线容器或预登记自愈 Webhook，在取证完成后可发起 `startOrRestartProjectContainer` 或 `invokeProjectRemediationWebhook` 提案（系统 HITL 闸门会自动拦截挂起并交由人工审批，绝不会绕过审批直接执行）。
+                7. 收集足够证据后，先输出简洁的中文《故障锁定分析报告》，然后在报告末尾附上**严格符合以下结构的 ```json 代码块**（用于前端「故障锁定结论卡」直接渲染）：
                 ```json
                 {
                   "lockLevel": "INFRA_CONTAINER | CONFIG | CODE_LINE | RESOURCE | EXTERNAL_DEP | INCONCLUSIVE",
@@ -344,7 +360,7 @@ public class InvestigationOrchestrator {
                   },
                   "cascadingImpacts": ["被上游拖垮的连带受影响节点描述（无则空数组）"],
                   "codeOrConfigLocation": {
-                    "language": "JAVA | PYTHON | NODE | GO | CONFIG",
+                    "language": "JAVA | PYTHON | NODE | GO | PHP | CONFIG",
                     "file": "相对项目根路径（无则 null）",
                     "line": 42,
                     "snippet": "脱敏后的关键代码或配置上下文（无则 null）"
@@ -358,7 +374,7 @@ public class InvestigationOrchestrator {
                 """;
     }
 
-    private String buildExternalProjectUserPrompt(OpsTicket ticket, Long projectId, List<SearchHit> ragHits) {
+    private String buildExternalProjectUserPrompt(OpsTicket ticket, Long projectId, List<SearchHit> ragHits, String embeddingMode) {
         StringBuilder sb = new StringBuilder();
         sb.append("""
                 收到一条通用接入项目的故障锁定工单，请你立即使用项目深度探针取证并锁定一级根因：
@@ -378,7 +394,7 @@ public class InvestigationOrchestrator {
                 ticket.getAlertCount(),
                 ticket.getAlertPayload()
         ));
-        appendRagHits(sb, ragHits);
+        appendRagHits(sb, ragHits, embeddingMode);
         return sb.toString();
     }
 
@@ -564,7 +580,15 @@ public class InvestigationOrchestrator {
             String query = buildRagQuery(ticket, domain);
             SearchResponse response = hybridSearchService.hybridSearch(query, domain, RAG_TOP_K);
             long costMs = System.currentTimeMillis() - startMs;
-            List<SearchHit> hits = response != null && response.hits() != null ? response.hits() : List.of();
+            String embeddingMode = response != null ? response.embeddingMode() : null;
+            boolean degradedEmbedding = isLocalPlaceholderEmbedding(embeddingMode);
+            lastRagEmbeddingMode.set(embeddingMode);
+            List<SearchHit> rawHits = response != null && response.hits() != null ? response.hits() : List.of();
+            // 占位 Embedding（未配置真实 Key）对外部项目易误召回（如 SOP-RAGENT-*）；
+            // 仅保留同时具备全文关键词命中的候选，并显式标注低可信降级语义。
+            List<SearchHit> hits = (degradedEmbedding && ticket.getTargetProjectId() != null)
+                    ? rawHits.stream().filter(h -> h.ftsRank() != null).toList()
+                    : rawHits;
 
             if (!hits.isEmpty()) {
                 List<Map<String, Object>> hitSummaries = hits.stream().map(h -> {
@@ -578,12 +602,20 @@ public class InvestigationOrchestrator {
                     return item;
                 }).toList();
 
+                Map<String, Object> ragMeta = new LinkedHashMap<>();
+                ragMeta.put("query", query);
+                ragMeta.put("hitCount", hits.size());
+                ragMeta.put("hits", hitSummaries);
+                if (embeddingMode != null) {
+                    ragMeta.put("embeddingMode", embeddingMode);
+                }
+                ragMeta.put("degradedEmbedding", degradedEmbedding);
+                if (degradedEmbedding) {
+                    ragMeta.put("note", "当前使用本地占位确定性向量（未配置真实 OPSPILOT_EMBEDDING_API_KEY），命中结果可能存在误召回，仅供参考");
+                }
+
                 if (eventPublisher != null) {
-                    eventPublisher.publish(ticket.getId(), TicketEventType.RAG_HIT, agentName, Map.of(
-                            "query", query,
-                            "hitCount", hits.size(),
-                            "hits", hitSummaries
-                    ));
+                    eventPublisher.publish(ticket.getId(), TicketEventType.RAG_HIT, agentName, ragMeta);
                 }
                 if (auditLogService != null) {
                     auditLogService.record(
@@ -594,7 +626,7 @@ public class InvestigationOrchestrator {
                             StepType.RAG,
                             0,
                             0,
-                            Map.of("query", query, "hitCount", hits.size(), "hits", hitSummaries),
+                            ragMeta,
                             costMs
                     );
                 }
@@ -658,7 +690,7 @@ public class InvestigationOrchestrator {
                 ticket.getAlertPayload()
         ));
 
-        appendRagHits(sb, ragHits);
+        appendRagHits(sb, ragHits, lastRagEmbeddingMode.get());
         return sb.toString();
     }
 
@@ -695,17 +727,31 @@ public class InvestigationOrchestrator {
             }
         }
 
-        appendRagHits(sb, ragHits);
+        appendRagHits(sb, ragHits, lastRagEmbeddingMode.get());
         return sb.toString();
     }
 
-    private static void appendRagHits(StringBuilder sb, List<SearchHit> ragHits) {
+    private static boolean isLocalPlaceholderEmbedding(String embeddingMode) {
+        return embeddingMode != null && embeddingMode.startsWith("LOCAL_DETERMINISTIC");
+    }
+
+    private static void appendRagHits(StringBuilder sb, List<SearchHit> ragHits, String embeddingMode) {
         if (ragHits != null && !ragHits.isEmpty()) {
-            sb.append("\n【历史 SOP 参考（PostgreSQL 混合检索 Top ").append(ragHits.size()).append("，仅供参考排查路径）】\n");
+            boolean degraded = isLocalPlaceholderEmbedding(embeddingMode);
+            if (degraded) {
+                sb.append("\n【历史 SOP 参考（降级提示：当前未配置真实 Embedding API Key，使用 ")
+                        .append(embeddingMode)
+                        .append(" 占位向量，向量相似度低可信，仅供参考；若与现场项目/语言/症状不符请直接忽略）】\n");
+            } else {
+                sb.append("\n【历史 SOP 参考（PostgreSQL 混合检索 Top ").append(ragHits.size()).append("，仅供参考排查路径）】\n");
+            }
             for (int i = 0; i < ragHits.size(); i++) {
                 SearchHit hit = ragHits.get(i);
+                String matchTag = degraded
+                        ? (hit.ftsRank() != null ? " | 关键词+占位向量" : " | 占位向量-低可信")
+                        : "";
                 sb.append(i + 1).append(". 《").append(hit.docTitle()).append("》[")
-                        .append(hit.faultDomain()).append(" | RRF=").append(hit.rrfScore()).append("] ")
+                        .append(hit.faultDomain()).append(" | RRF=").append(hit.rrfScore()).append(matchTag).append("] ")
                         .append(hit.headingPath()).append("\n")
                         .append("   摘要：").append(hit.content()).append("\n");
             }

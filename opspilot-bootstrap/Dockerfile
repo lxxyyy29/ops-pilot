@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ============================================================
 # OpsPilot Backend 多阶段构建 Dockerfile
 # 在仓库根目录执行：docker build -f opspilot-bootstrap/Dockerfile -t opspilot-backend:0.1.0 .
@@ -5,7 +6,6 @@
 FROM maven:3.9-eclipse-temurin-17 AS builder
 WORKDIR /build
 
-# 先拷贝 pom 利用构建缓存
 COPY pom.xml .
 COPY opspilot-common/pom.xml opspilot-common/
 COPY opspilot-alert/pom.xml opspilot-alert/
@@ -13,7 +13,6 @@ COPY opspilot-rag/pom.xml opspilot-rag/
 COPY opspilot-gov/pom.xml opspilot-gov/
 COPY opspilot-agent/pom.xml opspilot-agent/
 COPY opspilot-bootstrap/pom.xml opspilot-bootstrap/
-RUN mvn -B -pl opspilot-bootstrap -am dependency:go-offline
 
 COPY opspilot-common opspilot-common
 COPY opspilot-alert opspilot-alert
@@ -21,10 +20,13 @@ COPY opspilot-rag opspilot-rag
 COPY opspilot-gov opspilot-gov
 COPY opspilot-agent opspilot-agent
 COPY opspilot-bootstrap opspilot-bootstrap
-RUN mvn -B -pl opspilot-bootstrap -am clean package -DskipTests
+# 复用 BuildKit Maven 缓存卷，避免升版或改 pom 触发全量重拉（含无用的 site 插件依赖）
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -pl opspilot-bootstrap -am clean package -DskipTests
 
 FROM eclipse-temurin:17-jre-alpine AS runtime
-RUN addgroup -S opspilot && adduser -S opspilot -G opspilot && \
+RUN apk add --no-cache git ca-certificates && \
+    addgroup -S opspilot && adduser -S opspilot -G opspilot && \
     mkdir -p /var/lib/opspilot/git-sandbox /workspace/targets && \
     chown -R opspilot:opspilot /var/lib/opspilot /workspace/targets
 

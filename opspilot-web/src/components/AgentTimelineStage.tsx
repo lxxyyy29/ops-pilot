@@ -178,11 +178,16 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
     case 'rag_hit': {
       const title = String(payload.topHitTitle ?? payload.title ?? '排障经验手册');
       const latency = payload.latencyMs ? `（用时 ${String(payload.latencyMs)}ms）` : '';
+      const degraded = payload.degradedEmbedding === true;
       return {
-        category: 'SOP RAG',
-        title: '命中排障经验手册 (PG16 混合检索)',
+        category: degraded ? 'SOP RAG (降级)' : 'SOP RAG',
+        title: degraded
+          ? '命中排障经验手册（占位向量降级，仅供参考）'
+          : '命中排障经验手册 (PG16 混合检索)',
         nodeClass: 'node-thought',
-        body: `匹配到经验手册《${title}》${latency}，将对照手册步骤逐项核查。`,
+        body: degraded
+          ? `匹配到经验手册《${title}》${latency}；当前未配置真实 Embedding Key，仅作排查路径参考。`
+          : `匹配到经验手册《${title}》${latency}，将对照手册步骤逐项核查。`,
       };
     }
     case 'thought':

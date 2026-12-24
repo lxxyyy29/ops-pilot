@@ -1,8 +1,13 @@
 package com.opspilot.agent.toolkit;
 
 import com.opspilot.common.enums.FaultDomain;
+import com.opspilot.common.exception.BizException;
+import com.opspilot.common.exception.ErrorCode;
 import com.opspilot.common.spi.ProjectProbePort;
+import com.opspilot.common.trace.TraceContext;
 import com.opspilot.common.spi.TargetProbePort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -16,6 +21,8 @@ import java.util.Map;
  */
 @Component
 public class ReadOnlyToolkitRegistry {
+
+    private static final Logger log = LoggerFactory.getLogger(ReadOnlyToolkitRegistry.class);
 
     private final List<ToolDefinition> allReadOnlyTools;
     private final List<ToolDefinition> projectReadOnlyTools;
@@ -233,7 +240,7 @@ public class ReadOnlyToolkitRegistry {
                         ),
                         "required", List.of("projectId")
                 ),
-                args -> projectProbePort.probeProjectTopology(args.path("projectId").asLong())
+                args -> projectProbePort.probeProjectTopology(resolveProjectId(args, "probeProjectTopology"))
         ));
 
         pTools.add(new ToolDefinition(
@@ -250,7 +257,7 @@ public class ReadOnlyToolkitRegistry {
                         "required", List.of("projectId")
                 ),
                 args -> projectProbePort.inspectProjectContainers(
-                        args.path("projectId").asLong(),
+                        resolveProjectId(args, "inspectProjectContainers"),
                         args.path("logTailLines").asInt(20)
                 )
         ));
@@ -269,7 +276,7 @@ public class ReadOnlyToolkitRegistry {
                         "required", List.of("projectId")
                 ),
                 args -> projectProbePort.extractProjectRootExceptions(
-                        args.path("projectId").asLong(),
+                        resolveProjectId(args, "extractProjectRootExceptions"),
                         args.path("maxBlocks").asInt(6)
                 )
         ));
@@ -283,14 +290,14 @@ public class ReadOnlyToolkitRegistry {
                         "type", "object",
                         "properties", Map.of(
                                 "projectId", Map.of("type", "integer", "description", "目标接入项目档案 ID"),
-                                "relativePath", Map.of("type", "string", "description", "项目内相对文件路径（如 com/acme/OrderService.java 或 application.yml）"),
+                                "relativePath", Map.of("type", "string", "description", "项目内相对文件路径（如 com/acme/OrderService.java 或 application.yml）；REMOTE_GIT 模式下也兼容容器内堆栈绝对路径"),
                                 "focusLine", Map.of("type", "integer", "description", "报错定位行号（1-based）"),
                                 "radiusLines", Map.of("type", "integer", "description", "上下文半径行数（上限 25）")
                         ),
                         "required", List.of("projectId", "relativePath")
                 ),
                 args -> projectProbePort.readProjectSourceOrConfig(
-                        args.path("projectId").asLong(),
+                        resolveProjectId(args, "readProjectSourceOrConfig"),
                         args.path("relativePath").asText(""),
                         args.hasNonNull("focusLine") ? args.path("focusLine").asInt() : null,
                         args.path("radiusLines").asInt(25)
@@ -311,7 +318,7 @@ public class ReadOnlyToolkitRegistry {
                         "required", List.of("projectId")
                 ),
                 args -> projectProbePort.inspectProjectRecentGitChanges(
-                        args.path("projectId").asLong(),
+                        resolveProjectId(args, "inspectProjectRecentGitChanges"),
                         args.path("limit").asInt(5)
                 )
         ));
@@ -328,10 +335,26 @@ public class ReadOnlyToolkitRegistry {
                         ),
                         "required", List.of("projectId")
                 ),
-                args -> projectProbePort.probeProjectRuntimeMetrics(args.path("projectId").asLong())
+                args -> projectProbePort.probeProjectRuntimeMetrics(resolveProjectId(args, "probeProjectRuntimeMetrics"))
         ));
 
         return pTools;
+    }
+
+    static Long resolveProjectId(com.fasterxml.jackson.databind.JsonNode args, String toolName) {
+        if (args != null && args.hasNonNull("projectId")) {
+            long explicit = args.path("projectId").asLong(0L);
+            if (explicit > 0L) {
+                return explicit;
+            }
+        }
+        Long bound = TraceContext.getProjectId();
+        if (bound != null && bound > 0L) {
+            log.warn("工具 {} 漏传或传入非法 projectId，已安全回退至当前工单绑定 projectId={}", toolName, bound);
+            return bound;
+        }
+        throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD,
+                toolName + " 缺少必填参数 projectId（须为正整数）");
     }
 
     /**

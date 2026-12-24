@@ -49,7 +49,7 @@ import java.util.stream.Collectors;
 public class LightweightAgentRuntime implements AgentRuntime {
 
     private static final Logger log = LoggerFactory.getLogger(LightweightAgentRuntime.class);
-    public static final int DEFAULT_TOKEN_BUDGET = 16_000;
+    public static final int DEFAULT_TOKEN_BUDGET = 32_000;
 
     private final LlmClient llmClient;
     private final ObjectMapper objectMapper;

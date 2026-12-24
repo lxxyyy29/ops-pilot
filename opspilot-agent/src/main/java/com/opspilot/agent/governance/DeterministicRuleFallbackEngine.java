@@ -93,7 +93,12 @@ public class DeterministicRuleFallbackEngine {
 
     public FallbackReport diagnoseByRules(OpsTicket ticket, FaultDomain domain, String triggerReason) {
         if (ticket.getTargetProjectId() != null && projectProbePort != null) {
-            return diagnoseExternalProjectByRules(ticket, domain, triggerReason);
+            TraceContext.bindProjectId(ticket.getTargetProjectId());
+            try {
+                return diagnoseExternalProjectByRules(ticket, domain, triggerReason);
+            } finally {
+                TraceContext.clearProjectId();
+            }
         }
         return diagnoseSimulatorByRules(ticket, domain, triggerReason);
     }

@@ -157,12 +157,8 @@ public class ProjectRemediationAdapter implements ProjectRemediationPort {
                 .header("X-OpsPilot-Project", profile.projectKey())
                 .header("X-OpsPilot-Webhook-Id", matched.id());
 
-        if (matched.authHeaderEnv() != null && !matched.authHeaderEnv().isBlank()) {
-            String token = System.getenv(matched.authHeaderEnv().trim());
-            if (token != null && !token.isBlank()) {
-                reqBuilder.header("Authorization", token.startsWith("Bearer ") ? token : "Bearer " + token);
-            }
-        }
+        com.opspilot.project.AuthHeaderResolver.resolveFromEnv(matched.authHeaderEnv())
+                .ifPresent(h -> reqBuilder.header(h.name(), h.value()));
 
         HttpRequest request = switch (method) {
             case "GET" -> reqBuilder.GET().build();

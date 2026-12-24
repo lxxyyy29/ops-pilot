@@ -240,4 +240,121 @@ class SignalAdapterTest {
         assertEquals("ERROR", out.get(2).severity());
         assertEquals("GET /health 503", out.get(2).message());
     }
+
+    @Test void jsonLogNormalizesUnixSecondsAndMillisTimestamps() {
+        String payload = "{\"level\":\"error\",\"msg\":\"lock\",\"service\":\"php\",\"ts\":1798007975}\n"
+            + "{\"level\":\"warn\",\"msg\":\"slow\",\"service\":\"node\",\"ts\":1798007975123}";
+        var out = new JsonLogSignalAdapter(mapper).parse(payload);
+        assertEquals(2, out.size());
+        assertEquals("2026-12-23T06:39:35Z", out.get(0).timestamp());
+        assertEquals("2026-12-23T06:39:35.123Z", out.get(1).timestamp());
+    }
+
+    @Test void prometheusRichSubsystemSeverityAndComposeCount() {
+        String payload = ""
+            + "redis_up{service=\"cfm\"} 0\n"
+            + "downstream_inventory_up{service=\"cfm\"} 0\n"
+            + "fault_db_slow{service=\"cfm\"} 1\n"
+            + "fault_memory_leak{service=\"cfm\"} 1\n"
+            + "fault_cpu_spike{service=\"cfm\"} 0\n"
+            + "active_faults{service=\"cfm\"} 2\n"
+            + "batch_consecutive_failures{service=\"cfm\"} 2\n"
+            + "batch_last_success_age_seconds{service=\"cfm\"} 180\n"
+            + "db_pool_waiting{service=\"cfm\"} 23\n"
+            + "dlq_depth{service=\"cfm\"} 1\n"
+            + "queue_depth{service=\"cfm\"} 15\n"
+            + "cert_days_remaining{service=\"cfm\"} -3\n"
+            + "cert_days_remaining{service=\"warn-svc\"} 5\n"
+            + "leaked_memory_bytes{service=\"cfm\"} 4194304\n"
+            + "upstream_latency_ms{service=\"cfm\"} 900\n"
+            + "redis_latency_ms{service=\"cfm\"} 600\n"
+            + "request_rate_rps{service=\"cfm\"} 1240\n"
+            + "compose_services_up{service=\"shop\"} 2\n"
+            + "compose_services_total{service=\"shop\"} 3\n"
+            + "redis_up{service=\"ok-svc\"} 1\n"
+            + "http_errors_total{service=\"cfm\"} 5\n";
+        var out = new PrometheusTextSignalAdapter().parse(payload);
+        assertEquals("ERROR", out.get(0).severity()); // redis_up=0
+        assertEquals("ERROR", out.get(1).severity()); // downstream_inventory_up=0
+        assertEquals("ERROR", out.get(2).severity()); // fault_db_slow=1
+        assertEquals("ERROR", out.get(3).severity()); // fault_memory_leak=1
+        assertEquals("INFO", out.get(4).severity());  // fault_cpu_spike=0
+        assertEquals("ERROR", out.get(5).severity()); // active_faults=2
+        assertEquals("ERROR", out.get(6).severity()); // batch_consecutive_failures=2
+        assertEquals("ERROR", out.get(7).severity()); // batch_last_success_age_seconds=180
+        assertEquals("ERROR", out.get(8).severity()); // db_pool_waiting=23
+        assertEquals("ERROR", out.get(9).severity()); // dlq_depth=1
+        assertEquals("ERROR", out.get(10).severity()); // queue_depth=15
+        assertEquals("ERROR", out.get(11).severity()); // cert_days_remaining=-3
+        assertEquals("WARN", out.get(12).severity());  // cert_days_remaining=5
+        assertEquals("ERROR", out.get(13).severity()); // leaked_memory_bytes>0
+        assertEquals("ERROR", out.get(14).severity()); // upstream_latency_ms>=500
+        assertEquals("ERROR", out.get(15).severity()); // redis_latency_ms>=500
+        assertEquals("ERROR", out.get(16).severity()); // request_rate_rps>=1000
+        assertEquals("ERROR", out.get(17).severity()); // compose_services_up < total
+        assertEquals("INFO", out.get(18).severity());  // compose_services_total
+        assertEquals("INFO", out.get(19).severity());  // redis_up=1
+        assertEquals("INFO", out.get(20).severity());  // http_errors_total stays INFO
+    }
+
+    @Test void jsonLogPreservesMultilineStackTracesAndAttachesToHeader() {
+        String payload = ""
+            + "{\"level\":\"ERROR\",\"msg\":\"exception at 1798070000 (see traceback below)\",\"service\":\"cloud-full-matrix\",\"ts\":1798070000}\n"
+            + "Traceback (most recent call last):\n"
+            + "  File \"/app/app.py\", line 773, in orders\n"
+            + "    rows, db_ms = db_orders()\n"
+            + "  File \"/app/app.py\", line 267, in db_orders\n"
+            + "    raise DbPoolExhaustedError(\"pool exhausted\")\n"
+            + "DbPoolExhaustedError: HikariPool-1 connection timeout\n"
+            + "not-json-noise\n"
+            + "{\"level\":\"INFO\",\"msg\":\"healthy tick\",\"service\":\"cloud-full-matrix\",\"ts\":1798070001}\n"
+            + "Traceback (most recent call last):\n"
+            + "  File \"/app/worker.py\", line 42, in run\n"
+            + "    raise RuntimeError(\"boom\")\n"
+            + "RuntimeError: boom\n";
+        var out = new JsonLogSignalAdapter(mapper).parse(payload);
+        assertEquals(3, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("true", out.get(0).attributes().get("hasStackTrace"));
+        assertEquals("DbPoolExhaustedError", out.get(0).attributes().get("exceptionType"));
+        assertTrue(out.get(0).message().contains("File \"/app/app.py\", line 267"));
+        assertTrue(out.get(0).message().contains("DbPoolExhaustedError: HikariPool-1"));
+        assertNotNull(out.get(0).timestamp());
+        assertEquals("INFO", out.get(1).severity());
+        assertEquals("ERROR", out.get(2).severity());
+        assertEquals("true", out.get(2).attributes().get("hasStackTrace"));
+        assertEquals("RuntimeError", out.get(2).attributes().get("exceptionType"));
+        assertTrue(out.get(2).message().contains("File \"/app/worker.py\", line 42"));
+    }
+
+    @Test void healthFlatComponentsAndMetadataArrays() {
+        String flat = "{\"status\":\"DEGRADED\",\"service\":\"cloud-full-matrix\","
+            + "\"components\":{\"api\":\"UP\",\"redis\":\"DOWN\",\"db\":\"DEGRADED\",\"ws\":true},"
+            + "\"down_components\":[\"redis\"],\"degraded_components\":[\"db\"],"
+            + "\"active_faults\":[\"redis-down\",\"db-slow\"]}";
+        var out = new HealthSignalAdapter(mapper).parse(flat);
+        assertEquals(1, out.size());
+        assertEquals("ERROR", out.get(0).severity());
+        assertEquals("UP", out.get(0).attributes().get("component.api"));
+        assertEquals("DOWN", out.get(0).attributes().get("component.redis"));
+        assertEquals("DEGRADED", out.get(0).attributes().get("component.db"));
+        assertEquals("UP", out.get(0).attributes().get("component.ws"));
+        assertEquals("redis", out.get(0).attributes().get("down_components"));
+        assertEquals("db", out.get(0).attributes().get("degraded_components"));
+        assertEquals("redis-down,db-slow", out.get(0).attributes().get("active_faults"));
+
+        // 非对象 components 不抛异常
+        var odd = new HealthSignalAdapter(mapper).parse("{\"status\":\"ok\",\"service\":\"s\",\"components\":\"none\"}");
+        assertEquals("INFO", odd.get(0).severity());
+    }
+
+    @Test void prometheusWorkerHeartbeatAgeThresholds() {
+        String payload = "worker_heartbeat_age_seconds{service=\"cfm\"} 2\n"
+            + "worker_heartbeat_age_seconds{service=\"cfm\"} 12\n"
+            + "worker_heartbeat_age_seconds{service=\"cfm\"} 18\n";
+        var out = new PrometheusTextSignalAdapter().parse(payload);
+        assertEquals("INFO", out.get(0).severity());
+        assertEquals("WARN", out.get(1).severity());
+        assertEquals("ERROR", out.get(2).severity());
+    }
 }
