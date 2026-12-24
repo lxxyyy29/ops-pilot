@@ -164,7 +164,84 @@ P2-11 日志噪声与 RAG 误命中：基线 WARN/INFO 不误标 LogError；RAG 
 ---
 
 ## 任务 2026-12-24 推 GitHub 同步到 1.9.0（用户已拍板）
-状态: 进行中（2026-12-24 13:14 CST）
+状态: 已完成（2026-12-24 13:17 CST）
+
+### 执行结果摘要（反重力 · 已推送 `origin/main` 与附注标签 `v1.9.0`）
+- **推前密钥与忽略规则扫描**：确认 `.gitignore` 覆盖 `.env` / `.env.*`（仅保留 `!.env.example`），`git ls-files` 无 `.env` 或密钥文件；`git diff HEAD` 及 5 个新增文件经正则与本地 `.env` 全量值比对，**无真实令牌/API Key/密码/JWT/私钥泄露**（`docker-compose.yml` 仅改 `opspilot-web:1.6.0→1.9.0`，3 处精确匹配为 `HEAD` 既有 `${VAR:-default}` 开发默认值；文档命中项均为环境变量名、`sha256` 摘要及 `ops_cloud.pub` 文件名引用）。未跟踪文件 `ops_cloud.pub.txt` 已明确排除，未加入暂存与提交。
+- **提交与远端核对**：目标仓核实为 `https://github.com/lxxyyy29/ops-pilot.git`；显式暂存 **48** 个文件（43 修改 + 5 新增：含 `1.7.0`/`1.8.0`/`1.9.0` 代码与单测、15 处版本统一至 `1.9.0`、`docs/benchmark-report.md`、`AGENT_INBOX.md`、`AGENT_HANDOFF.md`），提交信息按 `v1.7.0`/`v1.8.0`/`v1.9.0` 分段汇总。
+  - **Commit SHA**: `ee8ea94e188851425819fd40b90b40a39579ccf8`（短 hash `ee8ea94`，父提交 `7c17447`）
+  - **推送结果**: `7c17447..ee8ea94  main -> main`、`* [new tag] v1.9.0 -> v1.9.0`（附注标签对象 `72a3892855df11bcc4ea499f4d618b72c7227278`）
+  - **`git ls-remote origin` 实核**:
+    - `refs/heads/main` → `ee8ea94e188851425819fd40b90b40a39579ccf8`
+    - `refs/tags/v1.9.0` → `72a3892855df11bcc4ea499f4d618b72c7227278`
+    - `refs/tags/v1.9.0^{}` → `ee8ea94e188851425819fd40b90b40a39579ccf8`
+- **现场健康与说明**：本地 `http://127.0.0.1:18088/actuator/health` **`200 {"status":"UP"}`**，VM `http://35.201.208.251:8080/health` **`200 ok`**（`active_faults=[]`, 11 组件全 UP）；本轮未改业务代码、未新建临时 Key、无遗留后台任务。本条 `已完成` 写回仅更新本地信箱与交接文档（未再发第二个 docs 提交），以保持远端 `main` 与 `v1.9.0` 同指 `ee8ea94e188851425819fd40b90b40a39579ccf8`。
+
+---
+（以下保留原任务说明供回溯）
 
 用户拍板把本地 1.7.0+1.8.0+1.9.0 三版同步推到 GitHub lxxyyy29/ops-pilot（注意不是 lxyhjy2 的旧仓）。由反重力本地 git 执行（Muse 侧 GitHub 写操作会弹审批卡）。
 要求：1) 推前密钥扫描：.env 及任何令牌/Key 不得进提交，确认 .gitignore 覆盖 .env；扫描 diff 里的疑似密钥，只报有无不打印值，有则停下写回阻塞。2) 提交信息按版本分段或一条汇总写清 1.7.0/1.8.0/1.9.0 内容，AGENT_INBOX.md/AGENT_HANDOFF.md 一并提交（无密钥）。3) push origin main 后打 tag v1.9.0 并推送。4) git ls-remote 核对远端 main 与 tag 指向新提交，写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段），写清远端 commit hash。
+
+---
+
+## 任务 2026-12-24 桌面版更新到 1.9.0（用户已拍板）
+状态: 已完成（2026-12-24 13:34 CST）
+
+### 执行结果摘要（反重力 · 已从 `1.4.0` 静默更新至 `1.9.0` · 未改代码 / 未提交推送）
+- **更新路径与原因**：
+  - 未走 UI「设置 → 检查更新」按钮（两重原因：① `opspilot-web/src/api/desktopBridge.ts:8` 调用未鉴权 `api.github.com/.../releases/latest`，当前出口 IP 触发 `403 rate limit exceeded`、`X-RateLimit-Remaining: 0`，需等到 `13:36:58 CST` 重置；② 弹窗点击会把最小化中的 `OpsPilot` 拉至前台并遮挡用户正在使用的 Chrome）。
+  - 改为复刻客户端既有内置更新逻辑（`opspilot-desktop/src-tauri/src/lib.rs` `download_and_install_update`）：从 GitHub Release `v1.9.0`（`gh release view v1.9.0` 核实，发布时间 `2026-12-24T05:20:34Z`，对应 `ee8ea94`）下载 CI 构建的 `OpsPilot_1.9.0_x64-setup.exe` 至 `%TEMP%\OpsPilot-update-setup.exe`，校验大小 **`3200817` B** 与 SHA256 **`a8e540a18f7d9f6d6f07bc7a4f06d67277a7798bfe84ad08078806101cb177f9`** 完全一致后，停止旧版 `1.4.0`（`PID 52336`）并后台静默执行 `/S`（`exit 0`），**安装后立即删除临时包**（`TMP_EXISTS_AFTER=False`，`Downloads` 无残留，未动原有 `.bak-*` 与 `EBWebView`/`.window-state.json` 用户数据）。
+- **版本号与后台保活核验**：
+  - 可执行文件 `C:\Users\19795\AppData\Local\OpsPilot\opspilot-desktop.exe`：`FileVersion=1.9.0`、`ProductVersion=1.9.0`、`11449344` B（`2026-12-24 13:20:28`），SHA256=`721347836cd57afdbdd55d86c0bed924438e6e9e230412b466af99e5d07027a2`；`uninstall.exe` 已刷新（`13:32:12`）；注册表 `DisplayVersion=1.9.0`。
+  - 通过 WMI `Win32_Process.Create`（`ShowWindow=7`）独立后台拉起新版（避免随 `run_command` 作业对象退出），实测 **`PID 51652` 持续存活、`Responding=True`、`FileVersion=1.9.0`**，6 个 `msedgewebview2.exe` 子进程就绪；主窗口保持 `iconic=True` 最小化在任务栏，安装与启动前后前台始终为 Chrome（`pid=17520`），未抢占用户焦点。
+- **本地 `18088` 与云端健康核验**：
+  - `opspilot-web` nginx 日志捕获桌面端启动 1 秒后的实连请求：`2026-12-24T05:33:45Z "GET /actuator/health HTTP/1.1" 200 25 "http://tauri.localhost/"`；另 `Origin: http://tauri.localhost` 的 `GET /actuator/health` 与 `OPTIONS /api/tickets` 均返 `200` 且带 `Access-Control-Allow-Origin: http://tauri.localhost`、`Access-Control-Allow-Credentials: true`。说明：为遵守后台不遮挡前台要求，未点开界面目视读取设置页版本号或登录操作。
+  - `http://127.0.0.1:18088/actuator/health` **`{"status":"UP"}`**；VM `http://35.201.208.251:8080/health` **`200 ok`**（`active_faults=[]`，11 组件全 UP，`worker_heartbeat_age_seconds=0`，`depth=0`，`leaked_mb=0`，`consecutive_failures=0`）。无临时 Key、无遗留后台任务；`git status` 仅本信箱/交接文档改动及原有未跟踪 `ops_cloud.pub.txt`。
+
+---
+（以下保留原任务说明供回溯）
+
+用户拍板桌面版从已知 1.4.0 更新到 1.9.0。由反重力本地执行：优先用软件设置里的检查更新按钮更新（用户此前确认不用下载安装包到本地）；若检查更新不可用，走既有桌面打包/更新流程，写清用了哪条路。后台操作，不抢用户前台、不掩盖他正在看的界面。更新后核对桌面实际版本号为 1.9.0、能正常打开连上本地 18088 后端，写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
+
+---
+
+## 任务 2026-12-24 远程自愈 webhook（用户拍板按 Muse 推荐）
+状态: 已完成（2026-12-24 14:34 CST）
+
+### 执行结果摘要（反重力 · 已升版至 `1.10.0` · 即将随本提交推送 `origin/main` 与 tag `v1.10.0`）
+- **VM 侧轻量自愈 Agent（`/opt/ops-heal-agent/`，零外部依赖 Python 3 stdlib + systemd）**：
+  - 部署文件：`agent.py`（`755`）、`config.json`（`644`）、`apply-firewall.sh`（`700`）、`token.env`（`600 root:root`，`76B`，零打印）、`ops-heal-agent.service`（已 `enable --now`，`active/running`）；参考无密模板已入仓 `examples/ops-heal-agent/`。
+  - **端口与防火墙（诚实说明风险）**：实测 GCP VPC 标签 `["https-server","ops-pilot"]` 仅放行 TCP `22`/`443`/`8080`（`8081`/`8443`/`9090`/`18089` 均被 VPC 丢弃），故采用非 `8080` 的 TCP `443`。已配置幂等 `iptables` 专用链 `OPS_HEAL_443`（`ExecStartPre` 持久化）仅放行 `127.0.0.1` 与当前 OpsPilot 出口 IP `111.9.13.72`，其余全 `DROP`（已实测拦截 `3` 个外部包），且 `ip6tables` 拦截 TCPv6 `443`；应用层二次校验 `allowed_source_ips`。**已知风险**：因 `35.201.208.251` 为裸 IP 无域名/CA 证书，当前 `443` 传输层为明文 HTTP（非 TLS）；依赖来源 IP 限制 + `hmac.compare_digest` 令牌比对 + 严格动作/容器白名单 + 无 shell 执行 + 审计日志；若出口 IP 变化需更新 `config.json` 并重启服务，生产建议补域名 + Let's Encrypt TLS 或 SSH/WireGuard 隧道。
+  - **白名单与审计**：仅允许 `action=restart` 与 `container ∈ {cloud-full-matrix-redis, cloud-full-matrix-worker, cloud-full-matrix-app}`，拒绝 `cmd`/`command`/`shell`/`exec`/`args`/`script`/`env`/`entrypoint` 等任意命令字段，`subprocess.run(..., shell=False)`；全部请求写入 `/var/log/ops-heal-agent/audit.jsonl`（`600`，零令牌）。
+  - **直连负例与令牌同步**：`HEAL_TOKEN` 经 SSH 静默同步本地 `.env` `OPS_HEAL_AGENT_TOKEN`（`len=64`，零回显，保留原 `.env`）；`GET /health` `200`，`GET /audit` 无令牌 `401`，`POST /heal` 无令牌 `401`、错令牌 `401`、含 `cmd` `400`、`stop`/`rm` `403`、非白名单容器/shell 注入（`evil-container`/`cloud-full-matrix-redis;id`）`403`，`/audit`（`8` 条）均记录且零泄密。
+- **OpsPilot 侧改动文件（最小六边形闭环 + 顺手修复 1 处陈旧尾行劫持 bug）**：
+  1. `opspilot-common/.../spi/ProjectProbePort.java`：`ProjectTopologyEvidence` 新增脱敏 `remediationWebhooks` 摘要列表（仅 `id`/`name`/`targetNodeId`/`method`，不含 URL/body/auth），保留 10/11 参兼容构造。
+  2. `opspilot-bootstrap/.../project/probe/ProjectProbeAdapter.java`：`probeProjectTopology` 输出白名单 Webhook 摘要；**实测抓出并修复真实 bug**：`extractFromLogText` 原先丢弃过期堆栈时未记录其 `exceptionType`，导致 13h 前 `UpstreamApiError` 无时间戳裸尾行泄露劫持 `EV-3`（首测 `#629`），现提前记录 `stackErrorTypes`、为裸异常尾行继承前置堆栈头时间戳，并按非 JSON 原始尾行精准去重。
+  3. `opspilot-bootstrap/.../project/remediation/ProjectRemediationAdapter.java`：Webhook 超时 `8s→15s`，`authHeaderEnv` 缺失时打印无密告警日志。
+  4. `opspilot-agent/.../orchestrator/InvestigationOrchestrator.java`：提示词第 6 条明确引导核查 `probeProjectTopology.remediationWebhooks` 并在匹配依赖容器故障时发起 `invokeProjectRemediationWebhook` HITL 提案；挂起时确保 `rcaVerdict.recommendedAction.type=HITL_REMOTE_WEBHOOK`。
+  5. `opspilot-agent/.../hitl/VerifierAgent.java`：远程 Webhook 成功后若目标拓扑短暂预热未翻绿，增加最多 `3` 次有界轮询复查（间隔 `min(2000ms, settleWaitMs)`）。
+  6. `opspilot-web/src/components/ProjectAccessView.tsx`：恢复接口编辑行补齐 `webhookId`、`bodyTemplate`、`authHeaderEnv` 输入框。
+  7. 新增模板与单测：`examples/ops-heal-agent/*`（无密）、`ProjectRemediationAdapterTest.java`、`ExternalProjectOrchestratorVerdictTest.java`、`ProjectDeepProbeAndSandboxTest.java`。
+- **单测、前端 build 与 `1.10.0` Docker 镜像**：
+  - 全 6 模块 `mvn test`：`common 5/5`、`rag 2/2`、`agent 17/17`、`bootstrap` 116 条（110 过 / 3 跳过，含 `ProjectRemediationAdapterTest 3/3`、`ProjectHitlRemediationAndVerifierIntegrationTest 1/1`；仅 3 条既有宿主机 RocketMQ `rmq-broker:10911` 不可达环境差异失败：`RocketMqTxAndLeaseTest` 1、`VerticalSliceIntegrationTest` 2）。修尾行 bug 后定向复跑 `agent 5/5` + `bootstrap 18/18` 全过。
+  - 前端 `opspilot-web` `npm run build`：**`exit 0`**（`24.31s`）。
+  - 全部 15 处项目版本文件已升至 **`1.10.0`**（保留 `.env` 未覆盖）；重构启动：`ops-pilot-opspilot-backend` **`sha256:24fdd1c6fbb28c70504252ae56d6f1627c1607291ad9c172aafb553aca83e7d4`**（`06:29:09Z`，`healthy`，`HEAL_TOK_LEN=64`），`opspilot-web:1.10.0` **`sha256:5fbfc2671739d1e1bc0d27a576f6a81d183acbc80dccf7382e4f953a1b6b16f3`**（`06:20:09Z`，`healthy`）；`18088` **`UP`**。
+- **全链路 E2E 验收（`cloud-full-matrix` `P37` 已配 `wh-redis-restart` / `wh-worker-restart`）**：
+  - 首测 `#629`（停 `redis` 后 2s 未等 `warmer`）：捕获 `EV-1` 含 `remediationWebhooks` 且 DeepSeek 遵守安全规则拒绝误触，但暴露上述 13h 前 `UpstreamApiError` 裸尾行 bug。
+  - 修后复测 **`#630 OPS-20261224-B3DBC9`**（停 `redis` 等 20s `warmer` 自然记录 `RedisCacheError`，中性 `reason="例行拨测发现异常"`）：
+    - `19.94s` 诊断锁定 `DEPENDENCY_TIMEOUT` + `RedisCacheError`（`cloud-full-matrix-redis` `@ /app/app.py:205`，`confidence=HIGH`），挂起 **`PENDING_APPROVAL`**，固化 **`actionId=2135987015931203585`**（`invokeProjectRemediationWebhook`, `{"projectId":37,"webhookId":"wh-redis-restart"}`），`recommendedAction.type=HITL_REMOTE_WEBHOOK`。
+    - **未确认不执行负例**：审批前核实 `cloud-full-matrix-redis` 仍为 **`exited`**、`/audit` `ok_count` 仍为 **`0`**。
+    - **HITL 批准执行与复查**：调 `/api/tickets/630/actions/2135987015931203585/decision`（`APPROVE`），`2.35s` 完成 **`actionStatus=EXECUTED`** → 远程 `POST :443/heal` HTTP `200`（`durationMs=286`, `status=running`）→ `VerifierAgent` 复查 **`passed=true`** → **`ticketStatus=RESOLVED`**；SSE 回放 `200`（`10929B`, `has_hitl=True`, `has_verify=True`）；VM `/audit` `ok_count=1`（`clientIp=111.9.13.72, projectHeader=cloud-full-matrix, webhookId=wh-redis-restart, action=restart, container=cloud-full-matrix-redis, outcome=OK, dockerRc=0`，零令牌泄露）。
+- **终态与桌面版说明**：VM 三容器 `Up`、`ops-heal-agent` `active`、`/health` `200 ok`（`active_faults=[]`, `hb=0`, `depth=0`, `leaked_mb=0`）、`/api/products` `cache`；本地 `18088 UP`、`P37` `patrolEnabled=True HEALTHY 1/1`、`LOCAL_API_KEYS_COUNT=0`、无遗留后台任务。**桌面版说明**：仓库内 `opspilot-desktop` 版本元数据已升至 `1.10.0`，本机当前运行的桌面版仍为 **`1.9.0`**（尚未升级，需待 `v1.10.0` tag 触发 CI 发布 Release 后再按需静默更新）。GitHub 推送与 `ls-remote` 核对结果记于 `AGENT_HANDOFF.md` 顶部与会话汇报。
+
+---
+（以下保留原任务说明供回溯）
+
+背景：第5种实测发现 OpsPilot 只能诊断、不能远程重启容器（后端无 Docker CLI/socket，remediation 只有本地 Docker 与 remote remediationWebhook 占位）。本轮补齐远程自愈闭环。
+设计要求：
+1. VM 侧轻量自愈 agent（放 /opt/ops-heal-agent/，systemd 服务，非 8080 端口另开）：只接受带令牌鉴权的白名单动作（restart 指定容器名），令牌存 VM 受限文件不打印；动作白名单、容器名白名单，拒绝任意命令执行；每次动作写审计日志。
+2. OpsPilot 侧：项目配置 remediationWebhook 指向该 agent，HITL 流程——诊断出可自愈故障（如依赖容器 down）时生成自愈建议，人工确认后才执行（不自动重启），执行结果回写工单并复查健康。
+3. 安全：令牌经 SSH 同步本地 .env 不打印；agent 端口不对公网裸奔（能绑防火墙/仅允许必要来源就做，做不到写清风险）；无令牌/错令牌 401，非白名单容器/动作拒绝。
+铁律：保留本地 .env 禁止模板覆盖；改 ops-pilot 后刷新本地代码+重构镜像+重启+核对版本与 18088 健康；先测后升版。
+验收：cloud-full-matrix 真停 redis 容器 → OpsPilot 诊断定位 → HITL 确认触发 webhook 重启 redis → 健康恢复、工单记录全过程；负例：无令牌 401、非白名单容器拒绝、未确认不执行。单测+前端 build 过。回归过升 1.10.0 并推 GitHub+tag（本地 git，推前密钥扫描），桌面版是否同步更新写回时说明。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。

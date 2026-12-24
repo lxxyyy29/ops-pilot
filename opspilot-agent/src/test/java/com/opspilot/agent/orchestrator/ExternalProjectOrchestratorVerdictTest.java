@@ -270,6 +270,80 @@ class ExternalProjectOrchestratorVerdictTest {
         assertThat(seenUserPrompt.get()).doesNotContain("SOP-RAGENT-01");
     }
 
+    @Test
+    void shouldExposeWebhookSummariesAndSuspendForHitlWithoutAutoExecuting() throws Exception {
+        TicketStateMachineService ticketService = mock(TicketStateMachineService.class);
+        TargetProbePort simProbePort = mock(TargetProbePort.class);
+        ProjectProbePort projectProbePort = mock(ProjectProbePort.class);
+        com.opspilot.common.spi.ProjectRemediationPort remPort = mock(com.opspilot.common.spi.ProjectRemediationPort.class);
+
+        when(projectProbePort.probeProjectTopology(37L)).thenReturn(new ProjectProbePort.ProjectTopologyEvidence(
+                37L, "cloud-full-matrix", "Matrix", "DOWN", 0, 1,
+                List.of("cfm-app"), List.of("Matrix API"), List.of(), "2026-12-24T06:00:00Z",
+                Map.of(),
+                List.of(new ProjectProbePort.RemediationWebhookSummary("wh-redis-restart", "重启 cloud-full-matrix-redis", "cfm-app", "POST"))
+        ));
+
+        OpsTicket ticket = buildExternalTicket(404L, 37L, "cloud-full-matrix");
+        when(ticketService.getById(404L)).thenReturn(ticket);
+        when(ticketService.transition(eq(404L), eq(TicketStatus.PENDING), eq(TicketStatus.INVESTIGATING), any()))
+                .thenReturn(ticket);
+        when(ticketService.transition(eq(404L), eq(TicketStatus.INVESTIGATING), eq(TicketStatus.PENDING_APPROVAL), any()))
+                .thenAnswer(inv -> {
+                    TransitionPatch patch = inv.getArgument(3);
+                    ticket.setStatus(TicketStatus.PENDING_APPROVAL.name());
+                    ticket.setRcaSummary(patch.rcaSummary());
+                    ticket.setRcaVerdictJson(patch.rcaVerdictJson());
+                    return ticket;
+                });
+
+        AtomicInteger step = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicReference<String> seenToolMsg = new java.util.concurrent.atomic.AtomicReference<>("");
+        LlmClient llm = (messages, tools) -> {
+            if (step.incrementAndGet() == 1) {
+                return new LlmClient.LlmResponse("probe topology", List.of(
+                        new LlmClient.ToolCallRequest("tc1", "probeProjectTopology", "{\"projectId\":37}")
+                ), 10, 10, 5);
+            }
+            seenToolMsg.set(messages.stream()
+                    .filter(m -> "tool".equals(m.get("role")))
+                    .map(m -> String.valueOf(m.get("content")))
+                    .reduce("", String::concat));
+            return new LlmClient.LlmResponse("propose webhook", List.of(
+                    new LlmClient.ToolCallRequest("tc2",
+                            com.opspilot.agent.toolkit.RemediationToolRegistry.TOOL_PROJECT_REMEDIATION_WEBHOOK,
+                            "{\"projectId\":37,\"webhookId\":\"wh-redis-restart\"}")
+            ), 10, 10, 5);
+        };
+
+        com.opspilot.agent.interceptor.HitlActionGate gate = ctx ->
+                new com.opspilot.agent.interceptor.HitlActionGate.HitlSuspensionResult(777L, "HIGH", "suspended");
+        ReadOnlyToolkitRegistry roRegistry = new ReadOnlyToolkitRegistry(simProbePort, null, projectProbePort);
+        com.opspilot.agent.toolkit.RemediationToolRegistry remRegistry =
+                new com.opspilot.agent.toolkit.RemediationToolRegistry(null, remPort, objectMapper);
+        LightweightAgentRuntime runtime = new LightweightAgentRuntime(
+                llm, objectMapper, null, List.of(),
+                List.of(
+                        new com.opspilot.agent.interceptor.ToolTraceAuditSseInterceptor(null, null),
+                        new com.opspilot.agent.interceptor.ToolDomainPermissionInterceptor(objectMapper),
+                        new com.opspilot.agent.interceptor.ToolLoopAndOutputGuardInterceptor(objectMapper),
+                        new com.opspilot.agent.interceptor.EvidenceAutoRecordInterceptor(objectMapper),
+                        new com.opspilot.agent.interceptor.HitlHighRiskGateInterceptor(objectMapper, gate)
+                ),
+                16_000
+        );
+        InvestigationOrchestrator orchestrator = new InvestigationOrchestrator(
+                ticketService, runtime, roRegistry, remRegistry, null, null, null, null, null, null,
+                new RcaVerdictSynthesizer(objectMapper), Runnable::run, 5000L);
+
+        OpsTicket suspended = orchestrator.investigateSync(404L);
+        assertThat(seenToolMsg.get()).contains("wh-redis-restart").contains("重启 cloud-full-matrix-redis");
+        assertThat(suspended.getStatus()).isEqualTo(TicketStatus.PENDING_APPROVAL.name());
+        org.mockito.Mockito.verifyNoInteractions(remPort); // 未经人工审批严禁自动调用 Webhook！
+        RcaVerdict verdict = objectMapper.readValue(suspended.getRcaVerdictJson(), RcaVerdict.class);
+        assertThat(verdict.recommendedAction().type()).isEqualTo(RcaVerdict.ACTION_HITL_REMOTE_WEBHOOK);
+    }
+
     private OpsTicket buildExternalTicket(Long id, Long projectId, String serviceName) {
         OpsTicket t = new OpsTicket();
         t.setId(id);

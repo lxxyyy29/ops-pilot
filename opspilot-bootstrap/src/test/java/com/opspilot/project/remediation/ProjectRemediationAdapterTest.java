@@ -108,4 +108,73 @@ class ProjectRemediationAdapterTest {
         assertThat(com.opspilot.project.AuthHeaderResolver.resolve("Cookie:MY_TOKEN", env::get)).isEmpty();
         assertThat(com.opspilot.project.AuthHeaderResolver.resolve("X-Test-Token:MISSING_ENV", env::get)).isEmpty();
     }
+
+    @Test
+    void shouldInvokeWhitelistedWebhookWithBodyAndHeadersAndHandleNon2xxAndSsrf() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> receivedMethod = new java.util.concurrent.atomic.AtomicReference<>("");
+        java.util.concurrent.atomic.AtomicReference<String> receivedProject = new java.util.concurrent.atomic.AtomicReference<>("");
+        java.util.concurrent.atomic.AtomicReference<String> receivedWebhookId = new java.util.concurrent.atomic.AtomicReference<>("");
+        java.util.concurrent.atomic.AtomicReference<String> receivedBody = new java.util.concurrent.atomic.AtomicReference<>("");
+        java.util.concurrent.atomic.AtomicInteger nextCode = new java.util.concurrent.atomic.AtomicInteger(200);
+
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/heal", ex -> {
+            receivedMethod.set(ex.getRequestMethod());
+            receivedProject.set(ex.getRequestHeaders().getFirst("X-OpsPilot-Project"));
+            receivedWebhookId.set(ex.getRequestHeaders().getFirst("X-OpsPilot-Webhook-Id"));
+            receivedBody.set(new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            int code = nextCode.get();
+            byte[] resp = (code == 200 ? "{\"ok\":true,\"status\":\"running\"}" : "{\"ok\":false,\"error\":\"unauthorized\"}")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(code, resp.length);
+            try (var os = ex.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            TargetProjectService projectService = mock(TargetProjectService.class);
+            SafeCommandRunner runner = mock(SafeCommandRunner.class);
+            ProjectSecurityValidator validator = new ProjectSecurityValidator(System.getProperty("java.io.tmpdir"));
+            ProjectProfileDto profile = new ProjectProfileDto(
+                    37L, "cloud-full-matrix", "矩阵项目", "PYTHON", "NONE",
+                    null, null, "main", null,
+                    List.of(new TopologyNode("cfm-app", "Matrix", "APP", "HTTP",
+                            "http://127.0.0.1:" + port + "/health", null, false, List.of(), "")),
+                    List.of(), null, false, 60,
+                    List.of(
+                            new RemediationWebhookConfig("wh-redis-restart", "重启 Redis", "cfm-app",
+                                    "http://127.0.0.1:" + port + "/heal", "POST",
+                                    "{\"action\":\"restart\",\"container\":\"cloud-full-matrix-redis\"}", null),
+                            new RemediationWebhookConfig("wh-ssrf", "非法元数据", "cfm-app",
+                                    "http://169.254.169.254/latest/meta-data", "POST", "{}", null)
+                    ),
+                    true, null, null
+            );
+            when(projectService.getProject(37L)).thenReturn(profile);
+
+            ProjectRemediationAdapter adapter = new ProjectRemediationAdapter(projectService, validator, runner);
+
+            RemediationResult ok = adapter.invokeRemediationWebhook(37L, "wh-redis-restart");
+            assertThat(ok.success()).isTrue();
+            assertThat(receivedMethod.get()).isEqualTo("POST");
+            assertThat(receivedProject.get()).isEqualTo("cloud-full-matrix");
+            assertThat(receivedWebhookId.get()).isEqualTo("wh-redis-restart");
+            assertThat(receivedBody.get()).isEqualTo("{\"action\":\"restart\",\"container\":\"cloud-full-matrix-redis\"}");
+
+            nextCode.set(401);
+            RemediationResult fail401 = adapter.invokeRemediationWebhook(37L, "wh-redis-restart");
+            assertThat(fail401.success()).isFalse();
+            assertThat(fail401.actionSummary()).contains("HTTP 401");
+
+            assertThatThrownBy(() -> adapter.invokeRemediationWebhook(37L, "wh-ssrf"))
+                    .isInstanceOf(BizException.class)
+                    .extracting(e -> ((BizException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.PROJECT_SECURITY_BLOCKED);
+        } finally {
+            server.stop(0);
+        }
+    }
 }

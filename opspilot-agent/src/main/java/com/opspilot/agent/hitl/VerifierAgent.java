@@ -218,12 +218,37 @@ public class VerifierAgent {
             return new HealthCheckResult(passed, summary, metrics);
         }
 
-        // 远端白名单自愈 Webhook 或通用项目自愈：以目标项目拓扑恢复健康为准
+        // 远端白名单自愈 Webhook 或通用项目自愈：以目标项目拓扑恢复健康为准（容器重启后允许短暂重连预热重试）
         String webhookId = extractParamText(action.getToolParamsJson(), "webhookId");
         if (webhookId != null) {
             metrics.put("webhookId", webhookId);
         }
         boolean passed = remediationOk && topologyHealthy;
+        if (remediationOk && !passed
+                && RemediationToolRegistry.TOOL_PROJECT_REMEDIATION_WEBHOOK.equals(action.getToolName())) {
+            long retryDelayMs = Math.min(2000L, Math.max(0L, settleWaitMs));
+            int maxRetries = 3;
+            for (int attempt = 1; attempt <= maxRetries && !passed; attempt++) {
+                if (retryDelayMs > 0) {
+                    try {
+                        Thread.sleep(retryDelayMs);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                topology = projectProbePort.probeProjectTopology(projectId);
+                topologyHealthy = "HEALTHY".equalsIgnoreCase(topology.overallStatus())
+                        || topology.rootCauseNodeIds() == null
+                        || topology.rootCauseNodeIds().isEmpty();
+                passed = topologyHealthy;
+                metrics.put("overallStatus", topology.overallStatus());
+                metrics.put("upCount", topology.upCount());
+                metrics.put("totalCount", topology.totalCount());
+                metrics.put("rootCauseNodeIds", topology.rootCauseNodeIds());
+                metrics.put("retryAttempts", attempt);
+            }
+        }
         String summary = passed
                 ? String.format("项目 [%s] 全链路拓扑已恢复健康（在线 %d/%d）",
                         topology.projectKey(), topology.upCount(), topology.totalCount())

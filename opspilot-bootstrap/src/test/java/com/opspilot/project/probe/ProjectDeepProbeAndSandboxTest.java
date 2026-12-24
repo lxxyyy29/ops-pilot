@@ -431,6 +431,26 @@ class ProjectDeepProbeAndSandboxTest {
     }
 
     @Test
+    void shouldSuppressStaleTracebackBareErrorLineWhenNoFreshExceptionExists(@TempDir Path tempRoot) {
+        java.time.Instant now = java.time.Instant.parse("2026-12-24T06:21:13Z");
+        long staleEpoch = now.minusSeconds(3600 * 13).getEpochSecond();
+        String staleOnlyLog = String.join("\n",
+                "{\"level\":\"ERROR\",\"msg\":\"exception at " + staleEpoch + " (see traceback below)\",\"service\":\"cfm\",\"ts\":" + staleEpoch + "}",
+                "Traceback (most recent call last):",
+                "  File \"/app/app.py\", line 328, in call_upstream",
+                "    raise UpstreamApiError(",
+                "UpstreamApiError: payment gateway api.pay.example.com returned 502 Bad Gateway (upstream connect error, circuit breaker OPEN)"
+        );
+        ProjectProbeAdapter adapter = new ProjectProbeAdapter(
+                null, new ProjectSecurityValidator(List.of(tempRoot)), redactor, parserRegistry,
+                new SafeCommandRunner(), new ObjectMapper(), tempRoot.resolve(".git-sandbox").toString()
+        );
+        List<RootExceptionEvidence> found = adapter.extractFromLogText(
+                staleOnlyLog, "cfm-logs", "REMOTE_HTTP_TAIL", null, 6, now, java.time.Duration.ofMinutes(5));
+        assertThat(found).isEmpty();
+    }
+
+    @Test
     void shouldRetainAllCloudFullMatrixPrometheusMetricsAndCapNoisyHistograms() {
         List<String> all47 = List.of(
                 "up 0", "fault_enabled 1", "active_faults 1", "http_requests_total 100",

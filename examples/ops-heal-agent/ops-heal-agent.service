@@ -1,0 +1,23 @@
+[Unit]
+Description=OpsPilot Remote Heal Agent (allowlisted container restart webhook)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ops-heal-agent
+EnvironmentFile=/opt/ops-heal-agent/token.env
+ExecStartPre=/opt/ops-heal-agent/apply-firewall.sh
+ExecStart=/usr/bin/python3 /opt/ops-heal-agent/agent.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/ops-heal-agent /run
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

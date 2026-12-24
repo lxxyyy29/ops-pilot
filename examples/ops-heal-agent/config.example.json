@@ -1,0 +1,16 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 443,
+  "allowed_actions": ["restart"],
+  "allowed_containers": [
+    "cloud-full-matrix-redis",
+    "cloud-full-matrix-worker",
+    "cloud-full-matrix-app"
+  ],
+  "allowed_source_ips": [
+    "127.0.0.1",
+    "YOUR_OPSPILOT_EGRESS_IP"
+  ],
+  "docker_bin": "/usr/bin/docker",
+  "audit_log": "/var/log/ops-heal-agent/audit.jsonl"
+}

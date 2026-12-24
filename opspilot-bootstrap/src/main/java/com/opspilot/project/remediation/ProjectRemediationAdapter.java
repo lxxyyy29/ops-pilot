@@ -152,13 +152,18 @@ public class ProjectRemediationAdapter implements ProjectRemediationPort {
 
         String body = matched.bodyTemplate() != null ? matched.bodyTemplate() : "{}";
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(matched.url().trim()))
-                .timeout(Duration.ofSeconds(8))
+                .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/json")
                 .header("X-OpsPilot-Project", profile.projectKey())
                 .header("X-OpsPilot-Webhook-Id", matched.id());
 
-        com.opspilot.project.AuthHeaderResolver.resolveFromEnv(matched.authHeaderEnv())
-                .ifPresent(h -> reqBuilder.header(h.name(), h.value()));
+        var resolvedAuth = com.opspilot.project.AuthHeaderResolver.resolveFromEnv(matched.authHeaderEnv());
+        if (resolvedAuth.isPresent()) {
+            reqBuilder.header(resolvedAuth.get().name(), resolvedAuth.get().value());
+        } else if (matched.authHeaderEnv() != null && !matched.authHeaderEnv().isBlank()) {
+            log.warn("自愈 Webhook 配置了 authHeaderEnv 但服务端环境变量缺失或头名不合法: projectKey={}, webhookId={}",
+                    profile.projectKey(), matched.id());
+        }
 
         HttpRequest request = switch (method) {
             case "GET" -> reqBuilder.GET().build();

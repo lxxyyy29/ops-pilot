@@ -2080,46 +2080,71 @@ export function ProjectAccessView({
                   {form.remediationWebhooks.map((wh, idx) => (
                     <div
                       key={`${wh.id}-${idx}`}
-                      className="grid grid-cols-[1fr_1fr_2fr_84px_32px] gap-2 items-center"
+                      className="flex flex-col gap-1.5 rounded-md border border-line/70 p-2"
                     >
-                      <Input
-                        size="small"
-                        placeholder="恢复动作名称"
-                        value={wh.name}
-                        onChange={(e) => updateWebhook(idx, { name: e.target.value })}
-                      />
-                      <Input
-                        size="small"
-                        className="ops-mono"
-                        placeholder="对应服务编号"
-                        value={wh.targetNodeId}
-                        onChange={(e) => updateWebhook(idx, { targetNodeId: e.target.value })}
-                      />
-                      <Input
-                        size="small"
-                        className="ops-mono"
-                        placeholder="https://你的服务器/recover"
-                        value={wh.url}
-                        onChange={(e) => updateWebhook(idx, { url: e.target.value })}
-                      />
-                      <Select
-                        size="small"
-                        getPopupContainer={(el) => el.parentElement ?? document.body}
-                        value={wh.method}
-                        onChange={(val) => updateWebhook(idx, { method: val })}
-                        options={[
-                          { value: 'POST', label: 'POST' },
-                          { value: 'PUT', label: 'PUT' },
-                        ]}
-                      />
-                      <Button
-                        type="text"
-                        danger
-                        size="small"
-                        onClick={() => removeWebhook(idx)}
-                        aria-label="删除 Webhook"
-                        icon={<Trash2 size={13} aria-hidden="true" />}
-                      />
+                      <div className="grid grid-cols-[120px_1fr_1fr_2fr_84px_32px] gap-2 items-center">
+                        <Input
+                          size="small"
+                          className="ops-mono"
+                          placeholder="webhookId"
+                          value={wh.id}
+                          onChange={(e) => updateWebhook(idx, { id: e.target.value })}
+                        />
+                        <Input
+                          size="small"
+                          placeholder="恢复动作名称"
+                          value={wh.name}
+                          onChange={(e) => updateWebhook(idx, { name: e.target.value })}
+                        />
+                        <Input
+                          size="small"
+                          className="ops-mono"
+                          placeholder="对应服务编号"
+                          value={wh.targetNodeId}
+                          onChange={(e) => updateWebhook(idx, { targetNodeId: e.target.value })}
+                        />
+                        <Input
+                          size="small"
+                          className="ops-mono"
+                          placeholder="http(s)://你的服务器/heal"
+                          value={wh.url}
+                          onChange={(e) => updateWebhook(idx, { url: e.target.value })}
+                        />
+                        <Select
+                          size="small"
+                          getPopupContainer={(el) => el.parentElement ?? document.body}
+                          value={wh.method}
+                          onChange={(val) => updateWebhook(idx, { method: val })}
+                          options={[
+                            { value: 'POST', label: 'POST' },
+                            { value: 'PUT', label: 'PUT' },
+                          ]}
+                        />
+                        <Button
+                          type="text"
+                          danger
+                          size="small"
+                          onClick={() => removeWebhook(idx)}
+                          aria-label="删除 Webhook"
+                          icon={<Trash2 size={13} aria-hidden="true" />}
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                        <Input
+                          size="small"
+                          className="ops-mono"
+                          placeholder='请求体 JSON（如 {"action":"restart","container":"app-redis"}）'
+                          value={wh.bodyTemplate ?? ''}
+                          onChange={(e) => updateWebhook(idx, { bodyTemplate: e.target.value || null })}
+                        />
+                        <Input
+                          size="small"
+                          className="ops-mono"
+                          placeholder="鉴权环境变量（如 X-Heal-Token:OPS_HEAL_AGENT_TOKEN）"
+                          value={wh.authHeaderEnv ?? ''}
+                          onChange={(e) => updateWebhook(idx, { authHeaderEnv: e.target.value || null })}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>

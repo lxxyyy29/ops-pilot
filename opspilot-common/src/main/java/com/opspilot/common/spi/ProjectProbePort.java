@@ -42,6 +42,14 @@ public interface ProjectProbePort {
      */
     RuntimeMetricsEvidence probeProjectRuntimeMetrics(Long projectId);
 
+    record RemediationWebhookSummary(
+            String id,
+            String name,
+            String targetNodeId,
+            String method
+    ) {
+    }
+
     record ProjectTopologyEvidence(
             Long projectId,
             String projectKey,
@@ -57,7 +65,12 @@ public interface ProjectProbePort {
              * 拓扑节点 ID -> 该节点绑定的 Docker 容器名（未绑定容器时为 null/不出现）。
              * 用于把根因归约结果与容器运行态证据精确对齐，避免把未参与拓扑的离线容器误当根因。
              */
-            Map<String, String> containerNamesByNodeId
+            Map<String, String> containerNamesByNodeId,
+            /**
+             * 项目档案中预登记的白名单远端自愈 Webhook 摘要（绝不含 URL、bodyTemplate 或鉴权变量）。
+             * 仅用于供诊断 Agent 在定位到可自愈故障时发起 HITL 提案，由人工确认后才调用。
+             */
+            List<RemediationWebhookSummary> remediationWebhooks
     ) {
         public ProjectTopologyEvidence(
                 Long projectId,
@@ -71,7 +84,24 @@ public interface ProjectProbePort {
                 List<String> cascadingNodeSummaries,
                 String checkedAt) {
             this(projectId, projectKey, displayName, overallStatus, upCount, totalCount,
-                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt, Map.of());
+                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt, Map.of(), List.of());
+        }
+
+        public ProjectTopologyEvidence(
+                Long projectId,
+                String projectKey,
+                String displayName,
+                String overallStatus,
+                int upCount,
+                int totalCount,
+                List<String> rootCauseNodeIds,
+                List<String> rootCauseNodeNames,
+                List<String> cascadingNodeSummaries,
+                String checkedAt,
+                Map<String, String> containerNamesByNodeId) {
+            this(projectId, projectKey, displayName, overallStatus, upCount, totalCount,
+                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt,
+                    containerNamesByNodeId, List.of());
         }
     }
 

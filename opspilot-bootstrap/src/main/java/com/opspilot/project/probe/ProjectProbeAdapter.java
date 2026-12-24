@@ -130,6 +130,19 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                 containerNamesByNodeId.put(comp.id(), comp.containerName().trim());
             }
         }
+        ProjectProfileDto profile = projectService.getProject(projectId);
+        List<RemediationWebhookSummary> webhooks = profile.remediationWebhooks() == null
+                ? List.of()
+                : profile.remediationWebhooks().stream()
+                        .filter(w -> w != null && w.id() != null && !w.id().isBlank())
+                        .map(w -> new RemediationWebhookSummary(
+                                w.id().trim(),
+                                w.name() != null ? w.name().trim() : w.id().trim(),
+                                w.targetNodeId() != null ? w.targetNodeId().trim() : "",
+                                w.method() != null && !w.method().isBlank()
+                                        ? w.method().trim().toUpperCase(Locale.ROOT) : "POST"
+                        ))
+                        .toList();
         return new ProjectTopologyEvidence(
                 snap.projectId(),
                 snap.projectKey(),
@@ -141,7 +154,8 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                 rootNames,
                 cascadingSummaries,
                 snap.checkedAt(),
-                containerNamesByNodeId
+                containerNamesByNodeId,
+                webhooks
         );
     }
 
@@ -1033,15 +1047,15 @@ public class ProjectProbeAdapter implements ProjectProbePort {
         Set<String> stackTimestamps = new LinkedHashSet<>();
         Set<String> stackErrorTypes = new LinkedHashSet<>();
         for (RootExceptionEvidence ev : rawStacks) {
+            if (!"GENERIC".equals(ev.language()) && ev.exceptionType() != null && !ev.exceptionType().isBlank()) {
+                stackErrorTypes.add(ev.exceptionType());
+            }
             Instant ts = parseEvidenceTimestamp(ev.timestamp());
             if (LogTimestampParser.isStale(ts, referenceNow, maxAge)) {
                 continue;
             }
             if (ev.timestamp() != null && !"GENERIC".equals(ev.language())) {
                 stackTimestamps.add(ev.timestamp());
-            }
-            if (!"GENERIC".equals(ev.language()) && ev.exceptionType() != null && !ev.exceptionType().isBlank()) {
-                stackErrorTypes.add(ev.exceptionType());
             }
             freshStacks.add(ev);
         }
@@ -1064,7 +1078,8 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                     && isRedundantTracebackHeader(ev.rootMessage())) {
                 continue;
             }
-            if (ev.timestamp() == null && "LOG_ERROR".equals(ev.exceptionType())
+            if ("LOG_ERROR".equals(ev.exceptionType())
+                    && (ev.rawExcerpt() == null || !ev.rawExcerpt().trim().startsWith("{"))
                     && isBareStackErrorEcho(ev.rootMessage(), stackErrorTypes)) {
                 continue;
             }
@@ -1297,6 +1312,9 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             if (!is5xx && !isErr && !isWarn) continue;
 
             Instant ts = LogTimestampParser.extractTimestamp(line);
+            if (ts == null && i > 0 && isTracebackContinuationLine(lines[i - 1])) {
+                ts = resolvePrecedingTracebackTimestamp(lines, i - 1);
+            }
             if (LogTimestampParser.isStale(ts, referenceNow, maxAge)) {
                 continue;
             }
@@ -1448,6 +1466,36 @@ public class ProjectProbeAdapter implements ProjectProbePort {
             return true;
         }
         return trimmed.contains("(see traceback below)");
+    }
+
+    private static boolean isTracebackContinuationLine(String rawLine) {
+        return rawLine != null && (rawLine.startsWith("  ") || rawLine.startsWith("\t"));
+    }
+
+    private static Instant resolvePrecedingTracebackTimestamp(String[] lines, int startIdx) {
+        int scanned = 0;
+        for (int j = startIdx; j >= 0 && scanned < 80; j--, scanned++) {
+            String raw = lines[j];
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty()
+                    || raw.startsWith("  ")
+                    || raw.startsWith("\t")
+                    || trimmed.startsWith("Traceback (most recent call last):")
+                    || trimmed.startsWith("The above exception was the direct cause")
+                    || trimmed.startsWith("During handling of the above exception")) {
+                continue;
+            }
+            Instant headerTs = LogTimestampParser.extractTimestamp(trimmed);
+            if (headerTs != null) {
+                return headerTs;
+            }
+            // 再允许跨过一条无时间戳的裸中间异常（如 chained exception 的 socket.gaierror）
+            if (trimmed.matches("^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Warning):.*")) {
+                continue;
+            }
+            return null;
+        }
+        return null;
     }
 
     private static boolean isBareStackErrorEcho(String msg, Set<String> stackErrorTypes) {

@@ -293,6 +293,20 @@ public class InvestigationOrchestrator {
             lastRagEmbeddingMode.remove();
         }
         RcaVerdict verdict = verdictSynthesizer.extractOrSynthesize(result.finalReport(), ledger, ticket);
+        if (result.suspendedForHitl() && verdict != null
+                && RemediationToolRegistry.TOOL_PROJECT_REMEDIATION_WEBHOOK.equals(result.hitlToolName())) {
+            verdict = new RcaVerdict(
+                    verdict.lockLevel(),
+                    verdict.confidence(),
+                    verdict.primaryRootCause(),
+                    verdict.cascadingImpacts(),
+                    verdict.codeOrConfigLocation(),
+                    new RcaVerdict.RecommendedAction(
+                            RcaVerdict.ACTION_HITL_REMOTE_WEBHOOK,
+                            "已生成白名单远端自愈 Webhook 提案（actionId=" + result.hitlActionId() + "），等待人工确认后执行并自动复查健康。"
+                    )
+            );
+        }
         String verdictJson = verdictSynthesizer.toJson(verdict);
         String cleanSummary = verdictSynthesizer.stripVerdictJsonBlock(result.finalReport());
 
@@ -347,7 +361,9 @@ public class InvestigationOrchestrator {
                    - 必须结合 `multi_fault_ranking` 并按「严重度（DOWN > DEGRADED）→ 依赖影响面（基础存储/缓存依赖如 redis/db > 异步队列/批处理/核心服务如 queue/batch/api > 外部/边缘/资源如 upstream/ws/tls）→ 证据新鲜度（最新时间戳优先，历史过期异常显式剔除）」排出 **主因 #1 / 次因 #2 / 次因 #3**，在 `primaryRootCause.summary` 写明主次与联动关系，并在 `cascadingImpacts` 中按顺序列出受连带或独立的故障。
                 4. 每次工具返回都会登记真实证据编号（EV-1、EV-2...），你在最终结论与 JSON 的 `evidenceIds` 中必须严格引用真实存在的 [EV-x]，严禁伪造编号。
                 5. 严禁建议自动修改源码或自动改盘；代码/配置问题只输出精确文件、行号与修改建议，绝不调用修复工具。
-                6. 若已拿到明确证据证明一级根因是可自愈的基础设施离线容器或预登记自愈 Webhook，在取证完成后可发起 `startOrRestartProjectContainer` 或 `invokeProjectRemediationWebhook` 提案（系统 HITL 闸门会自动拦截挂起并交由人工审批，绝不会绕过审批直接执行）。
+                6. 若已拿到明确证据证明一级根因是可自愈的离线容器或依赖容器（包括 `DEPENDENCY_TIMEOUT` 或根异常日志点名某下游容器不可达/拒绝连接）：
+                   - 先核查 `probeProjectTopology` 返回的 `remediationWebhooks` 白名单摘要（每项含 `id`/`name`/`targetNodeId`/`method`）；若存在与根因对象/依赖容器匹配的预登记 Webhook（例如名称或 `id` 对应 `redis`、`worker`、`app`），**必须**直接发起 `invokeProjectRemediationWebhook(projectId=<工单 projectId>, webhookId=<匹配的 id>)` 提案（HITL 闸门会自动拦截挂起等待人工审批，绝不会绕过审批直接执行）；
+                   - 否则若存在绑定的本机白名单容器且已确认离线，可发起 `startOrRestartProjectContainer` 提案。
                 7. 收集足够证据后，先输出简洁的中文《故障锁定分析报告》，然后在报告末尾附上**严格符合以下结构的 ```json 代码块**（用于前端「故障锁定结论卡」直接渲染）：
                 ```json
                 {
