@@ -195,7 +195,7 @@ export function SettingsModal({
                 <span>系统通知</span>
               </div>
               <p className="ops-settings-desc">
-                直连模式下收到待确认人工审批 (HITL)、根因报告或新工单时，通过系统通知提醒你；桌面端使用 Windows 原生通知，演示模式不发送。
+                直连模式下收到等你确认的审批、根因报告或新工单时，通过系统通知提醒你；桌面端使用 Windows 原生通知，演示模式不发送。
               </p>
             </div>
             <Switch

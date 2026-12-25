@@ -749,8 +749,12 @@ export default function App() {
     }
   };
 
-  const requireRole = (allowed: Array<'VIEWER' | 'ONCALL_SRE' | 'ADMIN'>, actionLabel: string): boolean => {
-    if (mode !== 'live') return true;
+  const requireRole = (
+    allowed: Array<'VIEWER' | 'ONCALL_SRE' | 'ADMIN'>,
+    actionLabel: string,
+    forceDemo = false,
+  ): boolean => {
+    if (forceDemo || mode !== 'live') return true;
     if (!authUser) {
       setLoginHint(`执行「${actionLabel}」前请先登录`);
       setLoginModalOpen(true);
@@ -763,11 +767,11 @@ export default function App() {
     return true;
   };
 
-  const handleTriggerFault = async (domain: SimFaultDomain) => {
-    if (!requireRole(['ADMIN'], `制造 ${domain} 故障`)) return;
+  const handleTriggerFault = async (domain: SimFaultDomain, forceDemo = false) => {
+    if (!requireRole(['ADMIN'], `制造 ${domain} 故障`, forceDemo)) return;
     setBusyAction(domain);
     try {
-      if (mode === 'live') {
+      if (!forceDemo && mode === 'live') {
         await liveApi.triggerFault(domain);
         await refreshLiveData();
         showToast(`已在真实靶场制造 ${domain} 故障`);
@@ -908,9 +912,9 @@ export default function App() {
     }
   };
 
-  const handleDispatchAlert = async (domain: FaultDomain, stormBurst = false) => {
+  const handleDispatchAlert = async (domain: FaultDomain, stormBurst = false, forceDemo = false) => {
     // 直连模式下 /api/alerts/ingest 需 ONCALL_SRE / ADMIN 登录态（或外部 HMAC 签名），演示模式不拦截
-    if (!requireRole(['ONCALL_SRE', 'ADMIN'], '注入故障告警')) return;
+    if (!requireRole(['ONCALL_SRE', 'ADMIN'], '注入故障告警', forceDemo)) return;
     setBusyAction('ALERT');
     try {
       const rand = Math.random().toString(16).slice(2, 8).toUpperCase();
@@ -944,7 +948,7 @@ export default function App() {
 
       const meta = alertMeta[domain];
 
-      if (mode === 'live') {
+      if (!forceDemo && mode === 'live') {
         const res = await liveApi.ingestAlert({
           serviceName: meta.service,
           alertFingerprint: stormBurst ? 'live-storm-db-pool' : `live-${domain.toLowerCase()}-${rand}`,
@@ -1037,7 +1041,7 @@ export default function App() {
       if (isDegraded) {
         schedule(1100, () => {
           const summary =
-            '【熔断降级兜底结果】由于大模型熔断器当前处于「跳闸（OPEN）」状态，系统自动跳过慢速模型调用，改用本地确定性规则引擎采集探针指标并生成应急建议，确保排障不中断。';
+            'AI 暂时不可用，已用本地规则兜底生成建议，排障不中断。';
           pushEv('rca_report', 'DeterministicRuleFallbackEngine', { summary, mode: 'RULE_DEGRADED' });
           pushEv('done', 'System', { ticketId: newId, done: true, diagnosisMode: 'RULE_DEGRADED' });
           setTickets((prev) =>
@@ -1127,7 +1131,7 @@ export default function App() {
         const summary =
           `【故障现象】${meta.summary}\n` +
           `【根因定位】依据现场采集的证据 [EV-1] 与 [EV-2]，已确认故障原因并过滤掉无依据猜测。\n` +
-          '【后续处理】已输出处置方案，工单闭环并释放去重指纹。';
+          '【后续处理】已输出处置方案，工单闭环并释放去重故障特征。';
 
         const snapshot = JSON.stringify([
           { evidenceId: 'EV-1', toolName: tool1, argumentsJson: '{}', result: {}, collectedAt: new Date().toISOString() },
@@ -1161,18 +1165,22 @@ export default function App() {
     }
   };
 
-  // 一键完整体验剧本
-  const handleRunScenario = async (scenario: 'db-hitl' | 'compound' | 'storm') => {
+  // 一键完整体验剧本。forceDemo 时全程走本地演示数据，绝不调用 liveApi：
+  // 向导里刚切 demo 时 setMode 尚未生效，闭包 mode 可能仍是 'live'，不能靠它判断。
+  const handleRunScenario = async (scenario: 'db-hitl' | 'compound' | 'storm', forceDemo = false) => {
     if (scenario === 'db-hitl') {
       // 在演示模式下直接聚焦待审批的 DB 工单（如果已审批完，再点燃并新建一个）
       const pendingDb = tickets.find((t) => t.status === 'PENDING_APPROVAL');
-      if (mode === 'demo' && pendingDb) {
+      if ((forceDemo || mode === 'demo') && pendingDb) {
         setSelectedTicketId(pendingDb.id);
         showToast('已定位到待你确认的 DB 慢 SQL 工单，请直接点击右侧「批准执行并自动复查」体验闭环！');
         return;
       }
-      await handleTriggerFault('DB');
-      await handleDispatchAlert('DB', false);
+      await handleTriggerFault('DB', forceDemo);
+      await handleDispatchAlert('DB', false, forceDemo);
+      if (forceDemo) {
+        showToast('已模拟一次故障：看 AI 排查完后，在黄色审批卡点「同意」走完流程');
+      }
       return;
     }
 
@@ -1224,7 +1232,7 @@ export default function App() {
     setHitlBusy(true);
     try {
       if (mode === 'live') {
-        if (!requireRole(['ONCALL_SRE', 'ADMIN'], 'HITL 审批决策')) return;
+        if (!requireRole(['ONCALL_SRE', 'ADMIN'], '人工审批决策')) return;
         const res = await liveApi.submitHitlDecision(ticketId, actionId, decision, reason, operator);
         await Promise.all([refreshLiveData(), refreshLiveActions(ticketId)]);
         const history = await liveApi.getTicketEvents(ticketId, 0);
@@ -1392,7 +1400,7 @@ export default function App() {
         lastTripReason: '大模型连续 3 次首包响应超时 (> 5000ms)',
       },
     }));
-    showToast('已触发熔断（OPEN）！现在回到「排障演练台」发起排障，会看到系统自动切到本地规则降级');
+    showToast('已触发熔断（OPEN）！现在回到「排障演练台」发起排障，会看到系统自动切到本地规则兜底');
   };
 
   const refreshProjectStatus = useCallback(
@@ -1609,7 +1617,7 @@ export default function App() {
         return;
       }
 
-      // Demo 模式：模拟完整的多步深度取证 + 结构化 RcaVerdict 结论卡
+      // Demo 模式：模拟完整的多步深度取证 + 结构化 RcaVerdict 诊断结论
       const proj = projects.find((p) => p.id === projectId) ?? projects[0];
       const newId = ++ticketIdSeqRef.current;
       const ticketNo = `OPS-DEMO-PRJ-${String(newId).slice(-3)}`;
@@ -1619,7 +1627,7 @@ export default function App() {
         primaryRootCause: {
           target: 'ragent-postgres (:5432) / neo4j (:7474)',
           summary:
-            '依据拓扑归约 [EV-1] 与容器运行态 [EV-2]，一级根因锁定为底层容器 ragent-postgres（ExitCode=0 人工停机）与 neo4j（ExitCode=137 OOM 被杀）；应用日志 [EV-3] 与源码窗口 [EV-4] 证实 Ragent 主服务启动连接被拒系下游依赖离线引发。',
+            '依据服务关系归约 [EV-1] 与容器运行态 [EV-2]，一级根因锁定为底层容器 ragent-postgres（ExitCode=0 人工停机）与 neo4j（ExitCode=137 OOM 被杀）；应用日志 [EV-3] 与源码窗口 [EV-4] 证实 Ragent 主服务启动连接被拒系下游依赖离线引发。',
           evidenceIds: ['EV-1', 'EV-2', 'EV-3', 'EV-4'],
         },
         cascadingImpacts: [
@@ -1635,7 +1643,7 @@ export default function App() {
         },
         recommendedAction: {
           type: 'HITL_CONTAINER_START',
-          summary: '建议调大 neo4j 内存限制后通过 HITL 审批启动 ragent-postgres 与 neo4j 容器，并由 VerifierAgent 复查翻绿。',
+          summary: '建议调大 neo4j 内存限制后经你确认后启动 ragent-postgres 与 neo4j 容器，并由 VerifierAgent 复查翻绿。',
         },
       };
       const demoSummary =
@@ -1676,7 +1684,7 @@ export default function App() {
             ticketId: newId,
             eventType: 'thought',
             agentName: 'ProjectFaultLocalizer',
-            payloadJson: JSON.stringify({ thought: '启动「拓扑归约 → 容器运行态 → 4 语言根异常 → 脱敏源码窗口」深度下钻锁定流程。' }),
+            payloadJson: JSON.stringify({ thought: '启动「服务关系归约 → 容器运行态 → 4 语言根异常 → 脱敏源码窗口」深度下钻锁定流程。' }),
             createTime: new Date().toISOString(),
           },
           {
@@ -1721,7 +1729,7 @@ export default function App() {
       });
       setSelectedTicketId(newId);
       setActiveView('command');
-      showToast(`演示模式：已生成「${proj?.displayName ?? '项目'}」结构化故障锁定结论卡（${ticketNo}）`);
+      showToast(`演示模式：已生成「${proj?.displayName ?? '项目'}」结构化诊断结论（${ticketNo}）`);
     } catch (err) {
       showToast(`深度诊断触发失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -1847,19 +1855,19 @@ export default function App() {
     {
       key: 'db-hitl' as const,
       index: '01',
-      title: '数据库卡死 + 人工确认 (慢 SQL / HITL)',
+      title: '数据库卡死 + 人工确认（慢 SQL）',
       desc: 'AI 查出慢查询 → 暂停等你授权 → 自动清理并复查恢复',
     },
     {
       key: 'compound' as const,
       index: '02',
-      title: '缓存 + 消息同时堵车 (Redis + MQ 复合 DAG)',
+      title: '缓存 + 消息同时堵车（缓存 + 消息队列）',
       desc: '同时注入大 Key 与消息积压，验证多智能体并行分工排查',
     },
     {
       key: 'storm' as const,
       index: '03',
-      title: '100 条重复报错合并 (告警风暴收敛)',
+      title: '100 条重复报错合并（告警去重）',
       desc: '模拟 1 秒涌入 100 条告警，验证 Redis Lua 去重仅建 1 单',
     },
   ];
@@ -1875,7 +1883,7 @@ export default function App() {
           showToast('刷新实时数据失败，请检查后端连接');
         });
     } else {
-      showToast('当前是演示模式，点右上角「注入演示故障」即可直接体验');
+      showToast('当前是演示模式，点右上角「模拟一次故障」即可直接体验');
     }
   };
 
@@ -1901,7 +1909,7 @@ export default function App() {
       return;
     }
     setNotifyOn(true);
-    showToast('已开启系统通知：HITL 待确认、根因报告与新工单会提醒你');
+    showToast('已开启系统通知：等你确认、诊断结论与新工单会提醒你');
   };
 
   const handleQuickCheckUpdate = async () => {
@@ -1930,7 +1938,7 @@ export default function App() {
       id: 'nav:command',
       group: '页面导航',
       title: '智能排障台',
-      hint: '工单队列 · RCA · HITL',
+      hint: '工单队列 · 诊断结论 · 等你确认',
       keywords: 'command 排障 工单 根因 控制台',
       icon: <Terminal size={14} aria-hidden="true" />,
       onSelect: () => setActiveView('command'),
@@ -1957,8 +1965,8 @@ export default function App() {
       id: 'nav:projects',
       group: '页面导航',
       title: '项目接入与通知',
-      hint: '项目拓扑 · 日志变更 · IM 审批 · MCP',
-      keywords: 'projects 项目 监控 拓扑 接入 飞书 钉钉 通知 mcp',
+      hint: '服务关系图 · 日志变更 · 群审批',
+      keywords: 'projects 项目 监控 服务关系图 接入 飞书 钉钉 通知 mcp',
       icon: <Link2 size={14} aria-hidden="true" />,
       onSelect: () => setActiveView('projects'),
     },
@@ -2020,7 +2028,7 @@ export default function App() {
       id: 'action:notify',
       group: '常用操作',
       title: notifyOn ? '关闭系统通知' : '开启系统通知',
-      hint: 'HITL 待确认 / 根因报告 / 新工单提醒',
+      hint: '等你确认 / 诊断结论 / 新工单提醒',
       keywords: 'notification notify 通知 提醒 桌面 系统',
       icon: <Bell size={14} aria-hidden="true" />,
       onSelect: () => {
@@ -2091,7 +2099,7 @@ export default function App() {
       id: 'action:approve',
       group: '常用操作',
       title: `处理待确认审批：${selectedTicket.ticketNo}`,
-      hint: '高危修复动作等待人工确认 (HITL)',
+      hint: '高危修复动作等你确认',
       keywords: 'approve hitl 审批 确认 待确认',
       icon: <Bell size={14} aria-hidden="true" />,
       onSelect: () => setActiveView('command'),
@@ -2245,7 +2253,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">接项目、信号、审批与 MCP</span>
+            <span className="ops-nav-desc">接项目、信号与审批</span>
             <Link2 size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">接入通知</span>
             {projectStatus && projectStatus.overallStatus !== 'HEALTHY' && (
@@ -2256,7 +2264,7 @@ export default function App() {
 
         <div className="ops-sidebar-footer">
           <details className="ops-disclosure">
-            <summary>后台运行组件 (中间件 4)</summary>
+            <summary>后台组件（一般不用管）</summary>
             <div className="ops-disclosure-body ops-mono text-[11px] text-ink-3 flex flex-col gap-1">
               <div>● MySQL :13306</div>
               <div>● PG16 Vector :15432</div>
@@ -2294,7 +2302,7 @@ export default function App() {
             <PageHeader
               eyebrow="01 / INCIDENT COMMAND"
               title="智能排障台"
-              lead="AI 自动取证定位根因 (RCA)，高危修复经你授权确认 (HITL) 后执行并复查。"
+              lead="AI 自动查证据定位根因，高危修复经你确认后执行并复查。"
               action={
                 <div className="relative" ref={scenarioMenuRef}>
                   <button
@@ -2305,7 +2313,7 @@ export default function App() {
                     aria-expanded={scenarioMenuOpen}
                     onClick={() => setScenarioMenuOpen((prev) => !prev)}
                   >
-                    <span>注入演示故障</span>
+                    <span>模拟一次故障</span>
                     <ChevronDown
                       size={14}
                       className={`transition-transform duration-200 ${scenarioMenuOpen ? 'rotate-180' : ''}`}
@@ -2377,10 +2385,10 @@ export default function App() {
                 onChange={setTicketStatusFilter}
                 options={[
                   { value: 'ALL', label: '全部状态' },
-                  { value: 'PENDING_APPROVAL', label: '等你确认 (HITL)' },
+                  { value: 'PENDING_APPROVAL', label: '等你确认' },
                   { value: 'IN_PROGRESS', label: '排查 / 修复中' },
-                  { value: 'RESOLVED', label: '已解决 (RESOLVED)' },
-                  { value: 'DEGRADED_DONE', label: '规则降级完成' },
+                  { value: 'RESOLVED', label: '已解决' },
+                  { value: 'DEGRADED_DONE', label: '规则兜底完成' },
                   { value: 'FAILED_GROUP', label: '需人工处理 / 关闭' },
                 ]}
               />
@@ -2427,6 +2435,7 @@ export default function App() {
                 hasActiveFilter={hasActiveTicketFilter}
                 onSelectTicket={setSelectedTicketId}
                 onResetFilters={resetTicketFilters}
+                onSimulateFault={() => void handleRunScenario('db-hitl')}
               />
 
               <AgentTimelineStage
@@ -2522,6 +2531,7 @@ export default function App() {
         onJumpToView={(view) => setActiveView(view)}
         onSwitchMode={(nextMode) => handleChangeMode(nextMode)}
         onShowToast={showToast}
+        onRunDemo={() => void handleRunScenario('db-hitl', true)}
       />
 
       <SettingsModal

@@ -11,14 +11,15 @@ interface TicketQueuePanelProps {
   hasActiveFilter?: boolean;
   onSelectTicket: (id: number) => void;
   onResetFilters?: () => void;
+  onSimulateFault?: () => void;
 }
 
 export const DOMAIN_NAMES: Record<string, string> = {
-  ALL: '全部故障域',
-  DB: '数据库 (DB)',
-  APP: '网站 / 接口 (APP)',
-  REDIS: '缓存 (Redis)',
-  MQ: '消息队列 (MQ)',
+  ALL: '全部类型',
+  DB: '数据库',
+  APP: '网站 / 接口',
+  REDIS: '缓存',
+  MQ: '消息队列',
   UNKNOWN: '多项并发故障',
 };
 
@@ -37,7 +38,7 @@ export function formatStatusLabel(status: string): { text: string; badgeClass: s
     case 'INVESTIGATING':
       return { text: 'AI 排查中', badgeClass: 'ops-badge-volt' };
     case 'PENDING_APPROVAL':
-      return { text: '等你确认 (HITL)', badgeClass: 'ops-badge-warn' };
+      return { text: '等你确认', badgeClass: 'ops-badge-warn' };
     case 'EXECUTING':
       return { text: '正在修复', badgeClass: 'ops-badge-volt' };
     case 'VERIFYING':
@@ -45,7 +46,7 @@ export function formatStatusLabel(status: string): { text: string; badgeClass: s
     case 'RESOLVED':
       return { text: '已解决', badgeClass: 'ops-badge-ok' };
     case 'DEGRADED_DONE':
-      return { text: '规则降级完成', badgeClass: 'ops-badge-ok' };
+      return { text: '规则兜底完成', badgeClass: 'ops-badge-ok' };
     case 'REJECTED':
       return { text: '已取消修复', badgeClass: 'ops-badge-danger' };
     case 'TIMEOUT_CLOSED':
@@ -93,6 +94,7 @@ export function TicketQueuePanel({
   hasActiveFilter = false,
   onSelectTicket,
   onResetFilters,
+  onSimulateFault,
 }: TicketQueuePanelProps) {
   const total = totalCount ?? tickets.length;
 
@@ -148,14 +150,21 @@ export function TicketQueuePanel({
         <TicketListSkeleton count={4} />
       ) : tickets.length === 0 ? (
         <DashboardEmptyState
-          title={hasActiveFilter ? '没有匹配的故障工单' : '暂无故障工单记录'}
+          title={hasActiveFilter ? '没有匹配的故障工单' : '还没有故障工单'}
           description={
             hasActiveFilter
               ? '当前条件下暂无匹配工单，可调整筛选或一键重置。'
-              : '点击右上角「注入演示故障」即可生成一条实时排障工单。'
+              : '点下面按钮模拟一次故障，30 秒看完 AI 怎么排查、怎么等你确认。'
           }
-          actionLabel={hasActiveFilter && onResetFilters ? '重置筛选条件' : undefined}
-          onAction={hasActiveFilter ? onResetFilters : undefined}
+          actionLabel={
+            hasActiveFilter && onResetFilters
+              ? '重置筛选条件'
+              : onSimulateFault
+                ? '模拟一次故障'
+                : undefined
+          }
+          onAction={hasActiveFilter ? onResetFilters : onSimulateFault}
+          actionPrimary={!hasActiveFilter}
         />
       ) : (
         <div className="ops-ticket-list scroller">

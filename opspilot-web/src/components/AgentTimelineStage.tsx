@@ -104,8 +104,8 @@ const CONFIDENCE_META: Record<string, { label: string; badgeClass: string }> = {
 };
 
 const ACTION_TYPE_LABEL: Record<string, string> = {
-  HITL_CONTAINER_START: '建议启动容器 (HITL 容器自愈)',
-  HITL_REMOTE_WEBHOOK: '建议触发服务器恢复接口 (HITL 远端 Webhook)',
+  HITL_CONTAINER_START: '建议启动容器（需你确认）',
+  HITL_REMOTE_WEBHOOK: '建议触发服务器恢复接口（需你确认）',
   CODE_FIX: '需要修改代码 (CODE_FIX · 严禁自动改盘)',
   CONFIG_FIX: '需要修改配置 (CONFIG_FIX · 严禁自动改盘)',
   MANUAL_CHECK: '建议人工核查 (MANUAL_CHECK)',
@@ -169,7 +169,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const toInfo = formatStatusLabel(String(payload.to ?? ''));
       const reason = payload.reason ? `：${String(payload.reason)}` : '';
       return {
-        category: 'STATE CHANGE',
+        category: '状态变化',
         title: `状态推进 → ${toInfo.text}`,
         nodeClass: 'node-state',
         body: `工单进入「${toInfo.text}」阶段${reason}`,
@@ -180,10 +180,10 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const latency = payload.latencyMs ? `（用时 ${String(payload.latencyMs)}ms）` : '';
       const degraded = payload.degradedEmbedding === true;
       return {
-        category: degraded ? 'SOP RAG (降级)' : 'SOP RAG',
+        category: degraded ? '经验手册（兜底）' : '经验手册',
         title: degraded
-          ? '命中排障经验手册（占位向量降级，仅供参考）'
-          : '命中排障经验手册 (PG16 混合检索)',
+          ? '命中排障经验手册（兜底匹配，仅供参考）'
+          : '命中排障经验手册',
         nodeClass: 'node-thought',
         body: degraded
           ? `匹配到经验手册《${title}》${latency}；当前未配置真实 Embedding Key，仅作排查路径参考。`
@@ -192,7 +192,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
     }
     case 'thought':
       return {
-        category: 'AGENT THOUGHT',
+        category: 'AI 分析',
         title: 'AI 分析推理',
         nodeClass: 'node-thought',
         body: String(payload.thought ?? payload.hypothesis ?? ''),
@@ -201,10 +201,10 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const toolName = String(payload.toolName ?? '');
       const desc = TOOL_DESC[toolName] ?? `检查项目数据（${toolName}）`;
       return {
-        category: 'TOOL CALL',
+        category: '查现场',
         title: `${desc} · ${toolName}`,
         nodeClass: 'node-tool',
-        body: '只读探针采集运行状态，不修改任何线上数据。',
+        body: '只读检查采集运行状态，不修改任何线上数据。',
       };
     }
     case 'tool_result': {
@@ -212,7 +212,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const evId = typeof payload.evidenceId === 'string' ? payload.evidenceId : '';
       const desc = TOOL_DESC[toolName] ?? toolName;
       return {
-        category: 'EVIDENCE LEDGER',
+        category: '现场依据',
         title: `查到线索：${desc} (证据台账入账)`,
         nodeClass: 'node-evidence',
         evidenceId: evId || undefined,
@@ -221,7 +221,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
     }
     case 'rca_report':
       return {
-        category: 'RCA REPORT',
+        category: '诊断报告',
         title: '生成故障诊断结论',
         nodeClass: 'node-mint',
         body: String(payload.summary ?? ''),
@@ -229,7 +229,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
     case 'hitl_card': {
       const toolName = String(payload.toolName ?? '');
       return {
-        category: 'HITL GATE',
+        category: '等你确认',
         title: '高危操作拦截，等待人工授权',
         nodeClass: 'node-amber',
         body: `AI 建议执行「${TOOL_DESC[toolName] ?? toolName}」。遵循零信任原则，平台已锁定参数并等待上方审批决策。`,
@@ -237,7 +237,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
     }
     case 'verify_result':
       return {
-        category: 'VERIFIER AGENT',
+        category: '复查',
         title: '修复后回归复查结果',
         nodeClass: 'node-mint',
         body: String(payload.summary ?? payload.detail ?? '修复后再次检查，系统已恢复正常。'),
@@ -251,7 +251,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       };
     case 'done':
       return {
-        category: 'MISSION DONE',
+        category: '已完成',
         title: '本次排查已闭环结束',
         nodeClass: 'node-mint',
         body: '本次故障处理完毕，后续如再次触发同类问题将自动重新建单记录。',
@@ -479,7 +479,7 @@ export function AgentTimelineStage({
       <section className="ops-panel justify-center" aria-label="工单排障详情空状态">
         <DashboardEmptyState
           title="尚未选择故障工单"
-          description="请在左侧队列选择一条故障记录，或点击右上角「注入演示故障」观看 AI 自动取证与排障过程。"
+          description="请在左侧队列选择一条故障记录，或点击右上角「模拟一次故障」观看 AI 自动取证与排障过程。"
         />
       </section>
     );
@@ -557,7 +557,7 @@ export function AgentTimelineStage({
             disabled={events.length === 0 && actions.length === 0 && !ticket.rcaSummary && !ticket.rcaVerdictJson}
             onClick={() => exportTicketReport(ticket, events, actions)}
             aria-label="导出排障报告 (Markdown)"
-            title="把当前工单的 RCA 结论、排障时间线与 HITL 记录导出为 Markdown 报告"
+            title="把当前工单的诊断结论、排障时间线与审批记录导出为 Markdown 报告"
           >
             <Download size={13} aria-hidden="true" />
             <span>导出报告</span>
@@ -671,7 +671,7 @@ export function AgentTimelineStage({
             <section
               key={action.id}
               className="ops-hitl-card"
-              aria-label="HITL 人工授权审批"
+              aria-label="人工授权审批"
             >
               <div className="ops-hitl-stripe" aria-hidden="true" />
               <div className="ops-hitl-inner">
@@ -778,11 +778,11 @@ export function AgentTimelineStage({
           const expandedEv = expandedEvId ? evidenceById.get(expandedEvId) ?? null : null;
 
           return (
-            <section className="ops-diagnosis-sheet" aria-label="诊断结论卡">
+            <section className="ops-diagnosis-sheet" aria-label="诊断结论">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Crosshair size={15} className="text-volt shrink-0" aria-hidden="true" />
-                  <span className="ops-eyebrow text-ink-2">RCA VERDICT · 故障锁定结论</span>
+                  <span className="ops-eyebrow text-ink-2">诊断结论</span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`ops-badge ${levelMeta.badgeClass}`}>{levelMeta.label}</span>
@@ -791,7 +791,7 @@ export function AgentTimelineStage({
               </div>
 
               <div className="flex flex-col gap-2 pl-3 border-l-2 border-volt">
-                <div className="ops-eyebrow text-volt">PRIMARY ROOT CAUSE · 一级根因</div>
+                <div className="ops-eyebrow text-volt">最可能的原因</div>
                 <div className="ops-mono text-[13.5px] font-semibold text-ink-1">
                   {verdict.primaryRootCause.target}
                 </div>
@@ -845,6 +845,9 @@ export function AgentTimelineStage({
                 )}
               </div>
 
+              <details className="ops-log-disclosure">
+                <summary>展开详情（连累服务、代码位置、建议动作）</summary>
+                <div className="flex flex-col gap-3 pt-2">
               {verdict.cascadingImpacts && verdict.cascadingImpacts.length > 0 && (
                 <div className="pt-3 border-t border-line-1 flex flex-col gap-1.5">
                   <div className="text-xs font-semibold text-amber inline-flex items-center gap-1.5">
@@ -892,6 +895,8 @@ export function AgentTimelineStage({
                   </span>
                 </div>
               )}
+                  </div>
+                </details>
             </section>
           );
         })()}
@@ -948,7 +953,7 @@ export function AgentTimelineStage({
               <div className="flex flex-col gap-3">
                 <div className="flex items-center gap-2 text-xs text-volt px-1 ops-mono">
                   <Spin size="small" />
-                  <span>AI 正在调用只读探针采集现场证据，请稍候...</span>
+                  <span>AI 正在调用只读检查采集现场证据，请稍候...</span>
                 </div>
                 <TimelineSkeleton count={2} />
               </div>
@@ -1007,11 +1012,21 @@ export function AgentTimelineStage({
                         </span>
                       </div>
 
-                      {info.body && (
-                        <div className="text-[13px] text-ink-2 leading-relaxed whitespace-pre-wrap ops-line-clamp-3">
-                          {info.body}
-                        </div>
-                      )}
+                      {info.body &&
+                        (info.body.length > 150 ? (
+                          <details className="ops-log-disclosure">
+                            <summary className="text-[13px] text-ink-2 leading-relaxed">
+                              {info.body.slice(0, 80)}…（展开详情）
+                            </summary>
+                            <div className="mt-1.5 text-[13px] text-ink-2 leading-relaxed whitespace-pre-wrap">
+                              {info.body}
+                            </div>
+                          </details>
+                        ) : (
+                          <div className="text-[13px] text-ink-2 leading-relaxed whitespace-pre-wrap">
+                            {info.body}
+                          </div>
+                        ))}
 
                       <details className="ops-log-disclosure">
                         <summary>查看原始记录 #{ev.id}</summary>
@@ -1034,7 +1049,7 @@ export function AgentTimelineStage({
           <div className="flex flex-col gap-4">
             <article className="ops-diagnosis-sheet">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="ops-eyebrow">ROOT CAUSE REPORT</span>
+                <span className="ops-eyebrow">诊断结论</span>
                 <span className={`ops-badge ${ticket.diagnosisMode === 'RULE_DEGRADED' ? 'ops-badge-warn' : 'ops-badge-ok'}`}>
                   {ticket.diagnosisMode === 'RULE_DEGRADED' ? '规则引擎兜底' : 'AI 证据驱动'}
                 </span>
@@ -1071,7 +1086,7 @@ export function AgentTimelineStage({
             {evidenceList.length === 0 ? (
               <DashboardEmptyState
                 title="暂无已登记的现场证据"
-                description="等待只读探针返回数据后，将自动登记至 EvidenceLedger 台账。"
+                description="等待只读检查返回数据后，将自动登记至 EvidenceLedger 台账。"
               />
             ) : (
               evidenceList.map((entry) => (
@@ -1091,7 +1106,7 @@ export function AgentTimelineStage({
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="ops-mono text-[11px] text-ink-3">{entry.toolName}</span>
-                      <span className="ops-mono-chip">只读探针</span>
+                      <span className="ops-mono-chip">只读检查</span>
                     </div>
                   </div>
                   <JsonTerminalBlock
@@ -1171,14 +1186,14 @@ export function AgentTimelineStage({
               </article>
             )}
 
-            {/* 外部接入关联信号（来自只读证据 API，已剔除内部指纹与告警原文） */}
+            {/* 外部接入关联信号（来自只读证据 API，已剔除内部故障特征与告警原文） */}
             {(mode === 'live' && (signalsLoading || linkedSignals.length > 0)) && (
               <article className="ops-evidence-card">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="ops-eyebrow">UNIVERSAL SIGNALS</span>
                     <h3 className="m-0 text-[14px] font-semibold text-ink-1">
-                      外部接入关联信号（{linkedSignals.length} 条 · 不含内部指纹）
+                      外部接入关联信号（{linkedSignals.length} 条 · 不含内部故障特征）
                     </h3>
                   </div>
                   <span className="ops-mono-chip">GET /api/evidence/tickets/{ticket.ticketNo}</span>
@@ -1256,7 +1271,7 @@ export function AgentTimelineStage({
         footer={
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[11px] text-slate-400">
-              所有 [EV-x] 均经台账校验，伪造编号已拦截；不含告警原文与内部指纹。
+              所有 [EV-x] 均经台账校验，伪造编号已拦截；不含告警原文与内部故障特征。
             </span>
             <div className="flex items-center gap-2">
               <Button

@@ -718,7 +718,7 @@ export function ProjectAccessView({
           moreItems.push({
             key: 'edit',
             icon: <Pencil size={13} aria-hidden="true" />,
-            label: '编辑项目拓扑配置',
+            label: '编辑项目服务关系',
             onClick: () => openEditModal(selectedProject),
           });
         }
@@ -782,7 +782,7 @@ export function ProjectAccessView({
       <PageHeader
         eyebrow="04 / ACCESS & NOTIFY"
         title="项目接入与通知中心"
-        lead="不用改业务代码即可接入项目监控、日志/变更信号、飞书钉钉群审批卡片，以及给 Cursor / Claude Code 供只读证据 (MCP · API Key)。"
+        lead="不用改业务代码：接入项目监控和日志信号，故障时在飞书/钉钉群里审批，也能给 AI 编程助手提供只读证据。"
         action={
           <button
             type="button"
@@ -803,11 +803,11 @@ export function ProjectAccessView({
           role="tab"
           aria-selected={hubTab === 'topology'}
           className={`ops-segmented-tab ${hubTab === 'topology' ? 'is-active' : ''}`}
-          aria-label="项目监控与拓扑"
+          aria-label="项目监控与服务关系图"
           data-testid="access-tab-topology"
           onClick={() => setHubTab('topology')}
         >
-          项目监控与拓扑
+          项目监控与服务关系图
         </button>
         <button
           type="button"
@@ -927,8 +927,8 @@ export function ProjectAccessView({
                   disabled={busy || overall === 'HEALTHY'}
                   title={
                     overall === 'HEALTHY'
-                      ? `当前项目拓扑健康（${upCount}/${totalNodes} 在线），无需故障诊断`
-                      : '触发故障深度诊断 (RCA)'
+                      ? `当前项目各服务健康（${upCount}/${totalNodes} 在线），无需故障诊断`
+                      : '触发故障深度诊断'
                   }
                   onClick={() => onDiagnoseProject(selectedProject.id)}
                 >
@@ -954,7 +954,7 @@ export function ProjectAccessView({
                 </button>
                 <Popconfirm
                   title="确认删除项目监控配置？"
-                  description={`删除后将移除「${selectedProject.displayName}」的拓扑与巡检档案。`}
+                  description={`删除后将移除「${selectedProject.displayName}」的服务关系与巡检档案。`}
                   okText="确认删除"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}
@@ -1113,7 +1113,7 @@ export function ProjectAccessView({
         </div>
       )}
 
-      {/* 视觉核心：手绘 SVG 依赖拓扑归约图 */}
+      {/* 视觉核心：手绘 SVG 依赖服务关系图 */}
       {statusSnapshot && (rootCauses.length > 0 || cascadingNodes.length > 0) && (
         <TopologyReductionSvg rootCauses={rootCauses} cascadingNodes={cascadingNodes} busy={busy} />
       )}
@@ -1150,7 +1150,7 @@ export function ProjectAccessView({
       )}
 
       {/* 服务表格 / 卡片区 */}
-      <section aria-label="项目拓扑组件健康状态" className="flex flex-col gap-3">
+      <section aria-label="项目各服务健康状态" className="flex flex-col gap-3">
         {!selectedProject ? (
           <div className="ops-panel">
             <DashboardEmptyState
@@ -1175,7 +1175,7 @@ export function ProjectAccessView({
           <div
             tabIndex={0}
             role="region"
-            aria-label="项目拓扑组件健康状态表"
+            aria-label="项目各服务健康状态表"
             className="ops-table-wrap scroller"
           >
             <Table<ComponentHealthStatus>
@@ -1791,7 +1791,7 @@ export function ProjectAccessView({
                   onChange={(checked) => setForm((p) => ({ ...p, patrolEnabled: checked }))}
                 />
                 <span className="text-[13px] text-ink-1">
-                  开启后台自动巡检（异常自动建单 · 活跃指纹去重防刷屏）
+                  开启后台自动巡检（异常自动建单 · 相同故障自动合并防刷屏）
                 </span>
               </div>
               <div className="inline-flex items-center gap-2 text-xs text-ink-3">
@@ -1810,7 +1810,7 @@ export function ProjectAccessView({
             {/* 服务器信号配置：health/logs/metrics 地址 + 采集方式 */}
             <div className="flex flex-col gap-3 p-3 rounded-[10px] bg-code border border-line-1">
               <span className="ops-field-label text-ink-2">
-                服务器信号配置（选填）：填了 health/metrics 后巡检与深度探针自动拉取；logs 地址自动登记为远端日志源
+                服务器信号配置（选填）：填了 health/metrics 后巡检与深度检查自动拉取；logs 地址自动登记为远端日志源
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="ops-field">
@@ -1997,7 +1997,7 @@ export function ProjectAccessView({
             {/* 高级配置折叠区：日志源 & 远端自愈 Webhook */}
             <details className="ops-disclosure">
               <summary>
-                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（白名单 HITL Webhook ·{' '}
+                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（白名单恢复接口（需你确认） ·{' '}
                 {form.remediationWebhooks.length}）
               </summary>
               <div className="ops-disclosure-body flex flex-col gap-4">

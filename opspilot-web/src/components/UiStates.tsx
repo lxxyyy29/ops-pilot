@@ -6,6 +6,7 @@ interface DashboardEmptyStateProps {
   description?: string;
   actionLabel?: string;
   onAction?: () => void;
+  actionPrimary?: boolean;
   extra?: ReactNode;
 }
 
@@ -17,6 +18,7 @@ export function DashboardEmptyState({
   description,
   actionLabel,
   onAction,
+  actionPrimary = false,
   extra,
 }: DashboardEmptyStateProps) {
   return (
@@ -36,7 +38,7 @@ export function DashboardEmptyState({
       {(actionLabel && onAction) || extra ? (
         <div className="flex items-center gap-2 mt-1">
           {actionLabel && onAction && (
-            <button type="button" className="ops-btn-ghost" onClick={onAction}>
+            <button type="button" className={actionPrimary ? 'ops-btn-volt' : 'ops-btn-ghost'} onClick={onAction}>
               {actionLabel}
             </button>
           )}
@@ -105,7 +107,7 @@ export function TimelineSkeleton({ count = 3 }: { count?: number }) {
 }
 
 /**
- * 项目拓扑表格/卡片骨架屏
+ * 项目服务关系图表格/卡片骨架屏
  */
 export function TopologyTableSkeleton({ rows = 4 }: { rows?: number }) {
   return (

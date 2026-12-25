@@ -213,8 +213,8 @@ export function TopBar({
             type="button"
             className="ops-icon-btn"
             onClick={onOpenOnboarding}
-            aria-label="打开信号接入向导"
-            title="5 分钟信号接入向导（生成 curl 示例）"
+            aria-label="打开快速上手向导"
+            title="快速上手向导"
           >
             <Compass size={14} aria-hidden="true" />
           </button>

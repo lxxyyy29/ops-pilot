@@ -68,6 +68,7 @@ interface OnboardingWizardModalProps {
   onJumpToView: (view: 'command' | 'chaos' | 'resilience' | 'projects') => void;
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onShowToast: (msg: string) => void;
+  onRunDemo?: () => void;
 }
 
 export function OnboardingWizardModal({
@@ -79,6 +80,7 @@ export function OnboardingWizardModal({
   onJumpToView,
   onSwitchMode,
   onShowToast,
+  onRunDemo,
 }: OnboardingWizardModalProps) {
   const [step, setStep] = useState(0);
   const [selectedSource, setSelectedSource] = useState('jsonlog');
@@ -137,7 +139,7 @@ export function OnboardingWizardModal({
       title={
         <div className="flex items-center gap-2">
           <Compass size={16} className="text-volt" />
-          <span>5 分钟快速上手向导 (Quickstart)</span>
+          <span>快速上手</span>
         </div>
       }
       footer={
@@ -164,7 +166,7 @@ export function OnboardingWizardModal({
                 上一步
               </Button>
             )}
-            {step < 2 ? (
+            {step === 0 ? null : step < 3 ? (
               <Button type="primary" size="small" onClick={() => setStep((s) => s + 1)}>
                 下一步
               </Button>
@@ -183,6 +185,7 @@ export function OnboardingWizardModal({
           current={step}
           onChange={setStep}
           items={[
+            { title: '选择方式' },
             { title: '选择接入格式' },
             { title: '复制发送命令' },
             { title: '确认第一条结果' },
@@ -190,9 +193,45 @@ export function OnboardingWizardModal({
         />
 
         {step === 0 && (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-slate-400 m-0">
+              OpsPilot 帮你盯服务故障：出问题自动建单，AI 查现场证据定位原因，危险修复停下来等你确认。你想先怎么开始？
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (mode !== 'demo') onSwitchMode('demo');
+                  onJumpToView('command');
+                  finish();
+                  // 引导 toast 由 handleRunScenario 在演示工单建好后发出，避免被中间提示覆盖
+                  onRunDemo?.();
+                }}
+                className="text-left p-4 rounded border border-[var(--ops-volt)] bg-white/[0.06] hover:bg-white/[0.09] transition-colors"
+              >
+                <div className="text-sm font-semibold text-slate-100">先看演示（30 秒）</div>
+                <p className="text-[11px] text-slate-400 m-0 mt-1.5 leading-relaxed">
+                  不用配置。直接模拟一次数据库故障，看 AI 怎么排查、怎么等你确认、修完怎么复查。
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="text-left p-4 rounded border border-white/10 bg-white/[0.02] hover:border-white/25 transition-colors"
+              >
+                <div className="text-sm font-semibold text-slate-100">接入我的项目</div>
+                <p className="text-[11px] text-slate-400 m-0 mt-1.5 leading-relaxed">
+                  把你的服务日志或健康检查推过来，真实故障自动建单。不用改业务代码。
+                </p>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 1 && (
           <div className="flex flex-col gap-2.5">
             <p className="text-xs text-slate-400 m-0">
-              OpsPilot 不绑定编程语言：只需把以下任意一种标准信号推过来，就能与工单自动关联，并通过只读 MCP 给 AI 助手提供可信证据。
+              不用改你的程序：把下面任意一种信号推过来，故障就会自动建单，AI 拿着现场证据帮你排查。
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {FORMAT_OPTIONS.map((opt) => {
@@ -220,7 +259,7 @@ export function OnboardingWizardModal({
           </div>
         )}
 
-        {step === 1 && (
+        {step === 2 && (
           <div className="flex flex-col gap-3">
             <Alert
               type="info"
@@ -266,7 +305,7 @@ export function OnboardingWizardModal({
           </div>
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           <div className="flex flex-col gap-3">
             <p className="text-xs text-slate-400 m-0">
               发送完成后，点击下方按钮检查是否已收到真实信号或工单。
@@ -305,7 +344,7 @@ export function OnboardingWizardModal({
                   finish();
                 }}
               >
-                查看智能排障台与结论卡
+                查看智能排障台与诊断结论
               </Button>
               <Button
                 onClick={() => {
@@ -313,7 +352,7 @@ export function OnboardingWizardModal({
                   finish();
                 }}
               >
-                配置通知渠道 / MCP 凭证
+                配置通知渠道 / AI 凭证
               </Button>
             </div>
           </div>

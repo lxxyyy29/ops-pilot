@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.opspilot</groupId>
         <artifactId>ops-pilot</artifactId>
-        <version>1.10.0</version>
+        <version>1.11.0</version>
     </parent>
 
     <artifactId>opspilot-alert</artifactId>

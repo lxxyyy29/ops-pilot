@@ -113,14 +113,14 @@ export function TopologyReductionSvg({
     return { svgHeight, rows, leftNodes, rightNodes, edges };
   }, [rootCauses, cascadingNodes]);
 
-  const ariaSummary = `依赖拓扑归约图：${rootCauses.length} 个真正源头（${rootCauses
+  const ariaSummary = `依赖服务关系图：${rootCauses.length} 个真正源头（${rootCauses
     .map((n) => n.name)
     .join('、')}）引发 ${cascadingNodes.length} 个被连累服务（${cascadingNodes
     .map((n) => n.name)
     .join('、') || '无'}）。`;
 
   return (
-    <section className="ops-topo-frame" aria-label="依赖拓扑根因归约图">
+    <section className="ops-topo-frame" aria-label="依赖服务关系图">
       {busy && <div className="ops-topo-scan" aria-hidden="true" />}
       {/* 顶栏眉题与图例 */}
       <div className="px-4 py-3 border-b border-line-1 flex items-center justify-between gap-3 flex-wrap bg-surface/80">
@@ -142,7 +142,7 @@ export function TopologyReductionSvg({
         </span>
       </div>
 
-      {/* 手绘 SVG 拓扑归约画布 */}
+      {/* 手绘 SVG 服务关系图归约画布 */}
       <div className="w-full overflow-x-auto scroller">
         <svg
           viewBox={`0 0 860 ${layout.svgHeight}`}

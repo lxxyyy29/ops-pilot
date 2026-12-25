@@ -12,7 +12,7 @@ import { DashboardEmptyState } from './UiStates';
 
 const ALL_EVENTS = [
   { value: 'TICKET_CREATED', label: '建单告警 (TICKET_CREATED)' },
-  { value: 'RCA_READY', label: '结论卡出炉 (RCA_READY)' },
+  { value: 'RCA_READY', label: '诊断结论出炉' },
   { value: 'PENDING_APPROVAL', label: '待人工审批 (PENDING_APPROVAL)' },
   { value: 'EXECUTION_RESULT', label: '处置与复查结果 (EXECUTION_RESULT)' },
   { value: 'MANUAL_REQUIRED', label: '需人工接管 (MANUAL_REQUIRED)' },
@@ -414,7 +414,7 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded border border-white/10 bg-black/20">
             <div className="flex items-center gap-2">
               <Switch size="small" checked={interactiveEnabled} onChange={setInteractiveEnabled} />
-              <span className="text-xs text-slate-200">开启卡片内审批 (HITL Callback)</span>
+              <span className="text-xs text-slate-200">开启卡片内审批</span>
             </div>
             <Input.Password
               disabled={!interactiveEnabled}

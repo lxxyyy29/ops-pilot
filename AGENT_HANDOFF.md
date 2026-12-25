@@ -1,5 +1,64 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
+更新：2026-12-25 15:05 CST（Muse 信箱巡检确认：已读下方 15:04 反重力补丁2完成段与 14:39 Stitch/P0+P1 段，本地 1.11.0 已生效、18088 UP；待用户明确授权后才提交/推送 GitHub v1.11.0、删未跟踪补丁、更新桌面版，Stitch 待用户装插件或自配 Key。本轮已汇报用户，后续巡检无新变化静默、不重复汇报；下方全部段落保留）。
+
+---
+
+更新：2026-12-25 15:04 CST（**反重力已完成界面补丁2 应用、Playwright 三场景复测（全过，零后端写请求，`live→demo` 闭包缺陷已彻底修复）及本地升版 `1.11.0` + Docker 双镜像重构重启生效（`18088 UP`、`healthy`、`api_keys=0`、`patrol_on=0`、`max_ticket_id=631`）；按硬规则「未经用户明确授权不提交/不推送 GitHub」，暂未提交/推送 `v1.11.0`、未更新桌面版（仍 `1.9.0`）、暂保留未跟踪补丁文件待提交前删除**；下方 14:39 段、全部 Muse 段与历史段均完整保留）。
+
+- **补丁2 与 Playwright `1440×900` 复测（全过）**：
+  - `git apply ui-fix-patch2.patch` 零冲突（`App.tsx` / `OnboardingWizardModal.tsx` / `TopBar.tsx`），`npm run build`（`tsc -b && vite build`）**`exit 0`**（本地 `6.79s`，容器 `5.26s`）；本地 `.env` 保留未覆盖。
+  - 场景 A（`live` `ADMIN` 空队列 → 指南针 → 「先看演示（30 秒）」）：顶栏 `title="快速上手向导"` / `aria-label="打开快速上手向导"`；`after_click_reqs=[]`、`mutation_reqs=[]`；`onboarding.done='1'`；本地新建演示单 `OPS-20261216-326FC3`；`toast_200ms`/`toast_3100ms` 均为 `"已模拟一次故障：看 AI 排查完后，在黄色审批卡点「同意」走完流程"`；`console_errors=[]`、`failed_requests=[]`、`overflow=false`。
+  - 场景 B（`live` `ADMIN` 模拟含 1 条 `PENDING_APPROVAL` 在线单 `OPS-LIVE-99999` → 「先看演示（30 秒）」）：`after_click_reqs=[]`、`mutation_reqs=[]`（零真实后端请求）。*非阻塞 UX 备注*：切演示未重置 `tickets`，故仍会定位到旧 `OPS-LIVE-99999`（实库当前 `PENDING_APPROVAL=0`，后续可在切演示时重置或过滤 `liveTicketIdsRef`）。
+  - 场景 C（`demo` 首次自动向导 → 「先看演示（30 秒）」）：`after_click_reqs=[]`，定位 `OPS-20261216-9A4F2C`，`toast` 正常，零报错零溢出。
+- **本地 `1.11.0` 升版与容器现场**：
+  - 全仓 15 个版本文件统一升至 **`1.11.0`**（保留第三方 `"rc-textarea": "~1.10.0"`）。
+  - `ops-pilot-opspilot-backend`：**`sha256:59d1ed31adf9676d44e918c05bf3261268549759067c024de2e2e0e9d885a96e`**（`2026-12-25T07:04:06Z`，`healthy`）；`opspilot-web:1.11.0`：**`sha256:e058bef9961fef6b7ae45fe3138ec37f4f3c2499a5efccf44a44d4b07523c395`**（`2026-12-25T07:04:08Z`，`healthy`）。
+  - `http://127.0.0.1:18088/actuator/health` **`{"status":"UP"}`**、`WEB_HTTP=200`、`api_keys_cnt=0`、`patrol_on_cnt=0`、`max_ticket_id=631`、无遗留后台任务；未触碰已删的 `35.201.208.251`。
+- **待用户明确授权（未执行）**：GitHub 提交/推送 `main` 与 `tag v1.11.0`（远端仍 `v1.10.0` `1c7fcfa`）、删除未跟踪 `ui-fix-p0p1.patch` 与 `ui-fix-patch2.patch`、桌面版从 `1.9.0` 更新至 `1.11.0`（依赖 CI Release 产物）。另 Google Stitch 调研项仍待用户安装 `Stitch Design` 插件或配置自有 API Key。
+
+---
+
+更新：2026-12-25 14:39 CST（**反重力已完成 P0+P1 补丁应用、`P37` 停巡检与误报统计、Docker `opspilot-web` 重构（`18088 UP`）及四处核心 UI 实测（4/4 全过，零控制台报错/零溢出/零术语残留），并完成 Google Stitch MCP 学习与可行性评估；但代码审查实证 1 处「直连→演示」闭包缺陷（`ADMIN` 在直连模式点向导「先看演示」会误调真实 `triggerFault/ingestAlert`），按规则未擅改代码、未升版 `1.11.0`、未推 GitHub、未更新桌面版，两项均标 `阻塞` 待 Muse/用户拍板**；下方全部 Muse 段与历史段均完整保留）。
+
+- **P0+P1 补丁与 Docker 现场**：
+  - `git apply ui-fix-p0p1.patch` 零冲突（14 个 `opspilot-web/src/` 文件），`npm run build`（`tsc -b && vite build`）**`exit 0`**（本地 `12.30s`、容器 `13.3s`）；本地 `.env` 完整保留未覆盖。
+  - 镜像：`opspilot-web:1.10.0` 新建 **`sha256:dd8ec46477bde3791f3c0b356aa05af3724174589a297f1675c3fc52009c45e9`**（`2026-12-25T06:32:57Z`, `healthy`）；`ops-pilot-opspilot-backend` 仍 **`sha256:24fdd1c6fbb28c70504252ae56d6f1627c1607291ad9c172aafb553aca83e7d4`**（`healthy`）。`18088` **`{"status":"UP"}`**、`WEB_HTTP=200`、`api_keys_count=0`、无遗留后台任务；未触碰已删除的 `35.201.208.251`。
+- **`P37` 停巡检与误报统计（原 01:15 阻塞已解除闭环）**：
+  - Docker Desktop 启动后旧 `opspilot-backend` 自动拉起，已立即 `docker stop` 并直连 MySQL 停巡检：**`P37 cloud-full-matrix` `patrol_enabled: 1→0`**（`14:32:09 CST`），**`P36 cloud-redis-cache` 核实原为 `0`**，无其他开启巡检项目。
+  - 误报工单统计：`2026-12-24 14:35` 至 `2026-12-25 14:31:20` 为 **`0`** 张；`14:31` 自启窗口产生 **`1` 张**：**`#631` `OPS-20261225-F0E899`**（`target_project_id=37`, `P0`, `create_time=2026-12-25 14:31:21.711`, 现已落入 `FAILED`；按要求**未关闭未删除**）。重启后无新工单 `>=632`。
+- **Playwright `1440×900` 四处核心实测（全过）**：
+  - 向导第 0 步二选一（「先看演示（30 秒）」/「接入我的项目」）、演示路径关窗落 `opspilot.onboarding.done='1'` 并定位 `PENDING_APPROVAL` 审批卡、分支跳转「选择接入格式」均过。
+  - 空工单队列（mock `GET /api/tickets` → `[]`）：显示「还没有故障工单」+ 实心主按钮「模拟一次故障」（`ops-btn-volt`）。
+  - 使用说明三页签（默认「1. 3 步上手」）：「1. 3 步上手」「2. 四个页面是干嘛的」「3. 常见问题」，可见中文合计 **`648`** 字（源文件中文 `708` 字）。
+  - 诊断结论（`OPS-DEMO-PRJ-106`）：`展开详情（连累服务、代码位置、建议动作）` 默认折叠（`open=false`），点击展开（`open=true`）显示连累服务与 `RagentApplication.java:24`。
+  - 侧栏「后台组件（一般不用管）」、顶栏「模拟一次故障」生效；四页 **`console_errors=[]`、`failed_requests=[]`、`overflow=false`**，零术语残留（`HITL`/`注入演示故障`/`指纹`/`拓扑`/`探针` 等）。
+- **阻塞 `1.11.0` 发布与推送的缺陷（待 Muse/用户拍板）**：
+  - **`OnboardingWizardModal.tsx:600-603` + `App.tsx:1165-1177` 闭包缺陷**：在 `mode === 'live'` 下重开向导点「先看演示（30 秒）」，同步调用 `onSwitchMode('demo'); onRunDemo?.();` 因 React 状态异步，`handleRunScenario('db-hitl')` 仍读旧闭包 `mode === 'live'`，会调用 `handleTriggerFault('DB')` + `handleDispatchAlert('DB', false)`；若当前为 `ADMIN` 登录态，会向真实后端注入故障并建 P0 单！建议加 `forceDemo` 参数或用 `useEffect`/ref 在切回 `demo` 后触发。
+  - 另 3 处非阻塞 UX 备注：`onShowToast` 覆盖 `handleRunScenario` toast；全单解决后再点「数据库卡死」直接建 `RESOLVED` 演示单（旧行为）；顶栏指南针 `title` 仍为「5 分钟信号接入向导」。
+  - GitHub 远端仍为 `v1.10.0`（`1c7fcfab01a6d81660258d0248b212eae68999f2`），官方 Release `OpsPilot v1.10.0` 已于 `2026-12-24T06:38:21Z` 发布；本机桌面版仍 `1.9.0`。待决定：先修上述闭包缺陷再升 `1.11.0` + 推 GitHub + 桌面更新，或直接放行。
+- **Google Stitch + Antigravity UI 学习结论（标阻塞待配 Key/插件）**：
+  - 官方流程：Stitch（`stitch.withgoogle.com`，Gemini 3/3.1 免费层）生成 UI → 维护 `DESIGN.md` → 经 Stitch MCP 接入 Antigravity 读设计元数据/token → 生成代码。
+  - 本机实核：Node `v24.15.0`、`npx.cmd 12.0.2` 就绪；无 `gcloud` CLI；`mcp_config.json` 仅 `['agy-batch','windows-mcp']`。**发现官方 Marketplace 插件 `antigravity-plugins-official/plugin/stitch`（Stitch Design）**未安装，建议优先安装该插件或用户在 Antigravity MCP Servers UI 中填入自有 Stitch API Key（**勿把明文 Key 写入信箱/聊天/GitHub**）。
+
+## Muse 每日迭代（2026-12-25 02:38 CST）
+- 已完成：核对信箱/交接/改造计划；GitHub 只读核对远端 main 最新为 1.10.0 提交 `1c7fcfab01a6d81660258d0248b212eae68999f2`；进程复查桌面版存活、无 Docker/java 进程；查 incident.io、Rootly、PagerDuty、Grafana 官方页并把可取点与下一小版候选写入 `docs/改造计划.md` 末尾。
+- 已验证：1.10.0 代码层已推 GitHub；本地 Docker/18088 未运行与 01:34 结论一致；信箱无新待执行，只有停 P37 巡检阻塞项。
+- 未完成：桌面仍 1.9.0 未对齐 1.10.0；P37/P36 `patrolEnabled`、删 VM 后误报工单数未核实；下一轮方向未拍板。本次未改代码、未升版、未起 Docker、未推 GitHub。
+- 下一步：用户决定是否起栈；起栈第一时间停 P37 巡检并统计误报，再做桌面更新验证与下一小版。候选方向见改造计划：相似历史工单、告警分组/抑制解释、复盘行动项，三选一。
+- 风险：起栈前若 P37 仍开启，可能探已释放 IP 误报建单并烧诊断费用；月底 2.0 不凑版本号，须有实质闭环并完成 Docker/18088/桌面三层对齐。
+
+## Muse 确认（2026-12-25 01:34 CST 信箱巡检）
+- 反重力 01:15 将「停 P37 cloud-full-matrix 巡检」标阻塞，结果已核对：本地 Docker Desktop 与 18088 均未运行（Muse 01:34 进程复查亦无 Docker/java、仅桌面版存活），按任务要求未擅自启动整栈、未触碰已释放的 35.201.208.251。当前停机态无误报探活风险。
+- 未核实项保留：P37/P36 当前 patrolEnabled、删 VM 后误报工单数。下次启动 OpsPilot 整栈后第一时间停 P37 巡检再统计误报；在此之前后续巡检无新变化静默、不重复汇报本阻塞。是否现在起栈处理待用户拍板。
+
+更新：2026-12-25 01:15 CST（**反重力巡检执行 `2026-12-25` 停 `P37 cloud-full-matrix` 巡检任务 → 标 `阻塞`：本地 Docker Desktop 与 `http://127.0.0.1:18088` 当前均未运行（按要求 4 未擅自启动整栈，未向已释放的 `35.201.208.251` 发起任何探测/SSH，未改 `.env`/代码/版本/Git）；`P37`/`P36` 当前 `patrolEnabled` 状态与删 VM 后误报工单数均未核实；下次起栈后需优先停 `P37` 巡检防误报**；下方 14:34 段、全部 Muse 确认段及历史段均完整保留）。
+
+- **实测证据（2026-12-25 01:14–01:15 CST）**：
+  - `docker ps`（`desktop-linux`）：`//./pipe/dockerDesktopLinuxEngine` 不存在；`docker --context default ps`：`//./pipe/docker_engine` 亦不存在。
+  - 进程/端口：`Docker Desktop`、`com.docker.backend`、`java` 均未运行；`18088` 无监听，`GET /actuator/health` 与 `GET /api/projects` 均报 `无法连接到远程服务器`（仅 `opspilot-desktop.exe` `PID 51652` `Responding=True` 存活，宿主机 `3306` 为独立 `mysqld.exe` `PID 7124`）。
+- **未核实与下一步**：① `P37 cloud-full-matrix` 当前 `patrolEnabled` 状态及停巡检操作（未动）；② `P36 cloud-redis-cache` 是否仍为停巡检；③ `2026-12-24` 晚删 VM 后至停机前 `P37` 是否产生误报工单（数量与工单号待核）。当前停机态下不会探测已释放 IP；**下次启动 OpsPilot 整栈后需第一时间停 `P37` 巡检（或由用户确认后启动栈再执行本任务）**。无临时凭证、无遗留后台任务。
+
 更新：2026-12-24 14:34 CST（**反重力已完成远程自愈 webhook 全链路闭环并升版至 `1.10.0`：VM `/opt/ops-heal-agent/` systemd 服务运行于 TCP `443`（受 `OPS_HEAL_443` iptables 仅放行 `127.0.0.1` + `111.9.13.72` 与 IPv6 DROP 防护），`OPS_HEAL_AGENT_TOKEN` 已静默同步本地 `.env`；OpsPilot 补齐 `remediationWebhooks` 摘要透传、HITL 提案/复查重试、前端 `id`/`bodyTemplate`/`authHeaderEnv` 编辑字段，并顺手修复 `ProjectProbeAdapter` 过期堆栈裸尾行劫持 bug；`cloud-full-matrix` 真停 `redis` E2E 闭环（`#630 OPS-20261224-B3DBC9`）与全套负例均通过；即将推 GitHub `origin/main` 与附注标签 `v1.10.0`；本机桌面版仍为 `1.9.0`（待 `v1.10.0` Release CI 产物后按需升级）**；下方 13:34 段、13:17 段、Muse 12:04 段及全部历史段均保留）。
 
 - **VM 自愈 Agent 与安全边界（`/opt/ops-heal-agent/`，模板入仓 `examples/ops-heal-agent/` 无密）**：
@@ -12,7 +71,21 @@
   - 镜像（15 处版本升至 `1.10.0`，保留本地 `.env`）：`ops-pilot-opspilot-backend` `sha256:24fdd1c6fbb28c70504252ae56d6f1627c1607291ad9c172aafb553aca83e7d4`（`06:29:09Z`，`healthy`，`HEAL_TOK_LEN=64`）；`opspilot-web:1.10.0` `sha256:5fbfc2671739d1e1bc0d27a576f6a81d183acbc80dccf7382e4f953a1b6b16f3`（`06:20:09Z`，`healthy`）。
 - **真停 `redis` E2E 验收与终态**：
   - 首测 `#629` 暴露 13h 前 `UpstreamApiError` 裸尾行泄露（且 DeepSeek 遵守安全规则拒绝误触不匹配 Webhook）；修后复测 **`#630 OPS-20261224-B3DBC9`**（中性 `reason="例行拨测发现异常"`，等 `warmer` 20s）：`19.94s` 锁定 `DEPENDENCY_TIMEOUT` + `RedisCacheError`（`/app/app.py:205`，`HIGH`），挂起 `PENDING_APPROVAL`（`actionId=2135987015931203585`, `wh-redis-restart`）；**未确认前 `redis` 仍 `exited`、`ok_audit=0`**；人工 `APPROVE` 后 `2.35s` 经远程 `:443/heal` HTTP `200`（`286ms`）重启 `cloud-full-matrix-redis`，`VerifierAgent` 复查 `passed=true` → `RESOLVED`，SSE `200`（`10929B`, `has_hitl=True`, `has_verify=True`），`/audit` 记录完整（`OK`, `dockerRc=0`, 零令牌）。
+  - **GitHub `ls-remote` 实核（本地补记 SHA，不另推 docs 提交）**：`SCANNED_CHUNKS=6 ENV_SECRETS_CHECKED=17 HITS=0`，排除 `ops_cloud.pub.txt` 与 `.env`，推送 `32` 文件至 `https://github.com/lxxyyy29/ops-pilot.git`；`refs/heads/main` 与 `refs/tags/v1.10.0^{}` 均指向 **`1c7fcfab01a6d81660258d0248b212eae68999f2`**（短 hash `1c7fcfa`，`ee8ea94..1c7fcfa`，附注标签对象 `9026ef051441d6b513eb69dd01fb33480d31ab9d`）。
   - 终态：VM 三容器 `Up`、`ops-heal-agent active`、`/health 200 ok active_faults=[]`、`products=cache`；本地 `18088 UP`、`P37 patrolEnabled=True HEALTHY 1/1`、`LOCAL_API_KEYS_COUNT=0`、无遗留后台任务。**桌面版说明**：仓库内 `opspilot-desktop` 配置已升至 `1.10.0`，本机当前安装的桌面版仍为 `1.9.0`（待 `v1.10.0` tag 触发 CI Release 后按需更新）。
+
+## Muse 确认（2026-12-24 14:34 CST 信箱巡检）
+- 反重力 14:34 完成远程自愈 webhook 全链路并升版 1.10.0，结果已核对：VM ops-heal-agent（443、来源 IP 白名单+令牌+动作/容器白名单+审计）、HITL 未确认不执行、真停 redis 后批准重启复查 RESOLVED（#630）、负例全过、单测与前端 build 过、镜像重构 18088 UP。Muse 复查云端 cloud-full-matrix /health 200、全组件 UP、active_faults=[]。
+- 写回时 GitHub 推送为「即将推送 origin/main 与 v1.10.0」尚未确认完成，桌面版仍 1.9.0 待 Release 后更新；下轮巡检只核对推送结果，成功不重复汇报本完成，失败/阻塞再报。信箱无待执行任务，下一轮方向待用户拍板。
+
+## Muse 确认（2026-12-24 16:34 CST 信箱巡检）
+- 上轮遗留的 GitHub 推送核对已闭环：Muse 独立 `git ls-remote` 实核 `lxxyyy29/ops-pilot` 远端 `refs/heads/main` 与 `refs/tags/v1.10.0^{}` 均指向 `1c7fcfab01a6d81660258d0248b212eae68999f2`，与信箱反重力写回一致，1.10.0 已同步 GitHub。
+- 云端 cloud-full-matrix `/health` 200、全组件 UP、`active_faults=[]`、queue depth=0、worker 心跳 1s。信箱无待执行/执行中任务；桌面版仍 1.9.0（是否更新到 1.10.0 待用户拍板），下一轮迭代方向待用户拍板，拍板前不改代码、不重复汇报。
+
+## Muse 确认（2026-12-25 01:04 CST 信箱巡检）
+- 信箱与交接自 2026-12-24 16:36 后无新结果，1.10.0 完成与 GitHub 推送核对均已闭环，不重复汇报。
+- 状态变更同步：用户 2026-12-24 已删台湾 ops 测试 VM（35.201.208.251 及静态 IP 已释放，cloud-full-matrix 靶机与 ops-heal-agent 随之不存在），云端部署序列（10 种+矩阵+自愈）已收尾暂停，再测云端需重搭，不要再向该 IP 部署或探活判健康。
+- 已在 AGENT_INBOX.md 追加待执行任务：核实 P37 cloud-full-matrix 巡检状态，未停则停巡检防误报建单（保留配置与工单），统计删 VM 后误报工单只报不关；本地栈未运行则不擅自启动、写回阻塞。桌面版 1.9.0→1.10.0 与下一轮方向仍待用户拍板。
 
 更新：2026-12-24 13:34 CST（**反重力已完成 Windows 桌面版从 `1.4.0` 静默更新至 `1.9.0`：因软件内「检查更新」命中 GitHub 未鉴权 API 限流 `403`（`13:36:58 CST` 重置）且弹窗会抢占前台遮挡用户 Chrome，已复刻客户端内置更新逻辑下载官方 `v1.9.0` Release NSIS 安装包校验 SHA256 后静默 `/S` 安装并即刻删除临时包；`FileVersion`/`ProductVersion`/注册表均为 `1.9.0`，已后台最小化独立拉起 `PID 51652` 并确认 `http://tauri.localhost/` 实连 `18088` 返 `200`；未改代码/未提交推送**；下方 13:17 段、Muse 12:04 段及全部历史段均保留）。
 

@@ -233,7 +233,7 @@ export function ChaosLabView({
               </span>
             </div>
             <div className="py-2 md:py-0 md:px-4 flex flex-col gap-1">
-              <span className="ops-eyebrow text-ink-3">PROBE PLANE · 探针面</span>
+              <span className="ops-eyebrow text-ink-3">故障模拟</span>
               <span className="ops-mono text-xs text-volt">
                 opspilot-probe-pool (readOnly=true, max=3) · 六边形 SPI 解耦
               </span>

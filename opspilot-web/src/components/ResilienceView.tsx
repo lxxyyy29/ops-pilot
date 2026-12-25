@@ -201,7 +201,7 @@ export function ResilienceView({
       <PageHeader
         eyebrow="03 / SYSTEM GUARDRAIL"
         title="系统安全防护"
-        lead="三大高可用护栏：AI 超时自动熔断降级、高并发分级老化防饥饿限流、布隆过滤器防刷库穿透。"
+        lead="三大高可用护栏：AI 超时自动熔断兜底、高并发分级老化防饥饿限流、布隆过滤器防刷库穿透。"
       />
 
       {/* SYSTEM GUARDRAIL 状态横幅 */}

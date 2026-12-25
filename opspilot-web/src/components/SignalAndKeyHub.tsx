@@ -911,6 +911,7 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
           </Button>
         </div>
         <p className="m-0 text-xs text-ink-3 leading-relaxed">
+          MCP 就是给 AI 助手用的只读接口：让 Cursor、Claude 等工具能查 OpsPilot 的工单和证据，但改不了任何东西。
           仅暴露 3 个严格只读工具：<code className="ops-mono text-ink-2">get_evidence</code>（取工单结论+证据+关联信号）、<code className="ops-mono text-ink-2">list_tickets</code>（查工单列表）、<code className="ops-mono text-ink-2">get_signals</code>（查通用接入信号）。没有任何写配置或审批工具，防止 AI 误操作。
         </p>
         <pre className="ops-code-block !text-xs !p-3 overflow-x-auto m-0">{mcpSnippet}</pre>
