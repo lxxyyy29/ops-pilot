@@ -4,6 +4,8 @@ import com.opspilot.alert.cache.TicketQueryCacheService;
 import com.opspilot.alert.cache.TicketQueryCacheService.CacheStats;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.entity.OpsTicketEvent;
+import com.opspilot.alert.service.SimilarTicketService;
+import com.opspilot.alert.service.SimilarTicketService.SimilarTicketView;
 import com.opspilot.alert.service.TicketStateMachineService;
 import com.opspilot.common.model.Result;
 import com.opspilot.sse.SseTicketEventPublisher;
@@ -27,14 +29,17 @@ public class TicketController {
 
     private final TicketStateMachineService ticketService;
     private final TicketQueryCacheService ticketQueryCacheService;
+    private final SimilarTicketService similarTicketService;
     private final SseTicketEventPublisher ssePublisher;
 
     public TicketController(
             TicketStateMachineService ticketService,
             TicketQueryCacheService ticketQueryCacheService,
+            SimilarTicketService similarTicketService,
             SseTicketEventPublisher ssePublisher) {
         this.ticketService = ticketService;
         this.ticketQueryCacheService = ticketQueryCacheService;
+        this.similarTicketService = similarTicketService;
         this.ssePublisher = ssePublisher;
     }
 
@@ -55,6 +60,13 @@ public class TicketController {
     @GetMapping("/{ticketNo}")
     public Result<OpsTicket> getTicket(@PathVariable String ticketNo) {
         return Result.ok(ticketQueryCacheService.getByTicketNoSafe(ticketNo));
+    }
+
+    @GetMapping("/{ticketNo}/similar")
+    public Result<List<SimilarTicketView>> similarTickets(
+            @PathVariable String ticketNo,
+            @RequestParam(defaultValue = "5") int limit) {
+        return Result.ok(similarTicketService.findSimilar(ticketNo, limit));
     }
 
     @GetMapping("/{id}/events")

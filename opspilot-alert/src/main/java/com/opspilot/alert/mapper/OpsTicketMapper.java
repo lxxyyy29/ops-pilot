@@ -22,6 +22,70 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
     @Select("SELECT * FROM ops_ticket WHERE alert_fingerprint = #{alertFingerprint} ORDER BY id DESC LIMIT 1")
     OpsTicket selectLatestByAlertFingerprint(@Param("alertFingerprint") String alertFingerprint);
 
+    /**
+     * 查询已结束且至少命中一个相似维度的候选工单（仅投影安全摘要列，不读取 alert_payload / evidence_snapshot / rca_verdict_json）
+     */
+    @Select("""
+            <script>
+            SELECT id, ticket_no, service_name, alert_fingerprint, fault_domain, severity,
+                   status, target_project_id, rca_summary, create_time, update_time
+            FROM ops_ticket
+            WHERE ticket_no &lt;&gt; #{excludeTicketNo}
+              AND status IN
+              <foreach collection="terminalStatuses" item="st" open="(" separator="," close=")">
+                #{st}
+              </foreach>
+              AND (
+                1 = 0
+                <if test="alertFingerprint != null and alertFingerprint != ''">
+                  OR alert_fingerprint = #{alertFingerprint}
+                </if>
+                <if test="serviceName != null and serviceName != ''">
+                  OR service_name = #{serviceName}
+                </if>
+                <if test="targetProjectId != null">
+                  OR target_project_id = #{targetProjectId}
+                </if>
+                <if test="faultDomain != null and faultDomain != ''">
+                  OR fault_domain = #{faultDomain}
+                </if>
+                <if test="severity != null and severity != ''">
+                  OR severity = #{severity}
+                </if>
+              )
+            ORDER BY (
+              0
+              <if test="alertFingerprint != null and alertFingerprint != ''">
+                + CASE WHEN alert_fingerprint = #{alertFingerprint} THEN 50 ELSE 0 END
+              </if>
+              <if test="serviceName != null and serviceName != ''">
+                + CASE WHEN service_name = #{serviceName} THEN 20 ELSE 0 END
+              </if>
+              <if test="targetProjectId != null">
+                + CASE WHEN target_project_id = #{targetProjectId} THEN 15 ELSE 0 END
+              </if>
+              <if test="faultDomain != null and faultDomain != ''">
+                + CASE WHEN fault_domain = #{faultDomain} THEN 10 ELSE 0 END
+              </if>
+              <if test="severity != null and severity != ''">
+                + CASE WHEN severity = #{severity} THEN 5 ELSE 0 END
+              </if>
+            ) DESC,
+            update_time DESC
+            LIMIT #{scanLimit}
+            </script>
+            """)
+    List<OpsTicket> selectSimilarCandidates(
+            @Param("excludeTicketNo") String excludeTicketNo,
+            @Param("terminalStatuses") List<String> terminalStatuses,
+            @Param("alertFingerprint") String alertFingerprint,
+            @Param("serviceName") String serviceName,
+            @Param("targetProjectId") Long targetProjectId,
+            @Param("faultDomain") String faultDomain,
+            @Param("severity") String severity,
+            @Param("scanLimit") int scanLimit
+    );
+
     /** 同服务活跃工单（active_fingerprint 非空即未进终态）；信号关联时取 2 条判断是否唯一，多张不猜。 */
     @Select("SELECT * FROM ops_ticket WHERE service_name = #{serviceName} AND active_fingerprint IS NOT NULL ORDER BY id DESC LIMIT #{limit}")
     List<OpsTicket> selectActiveByService(@Param("serviceName") String serviceName, @Param("limit") int limit);

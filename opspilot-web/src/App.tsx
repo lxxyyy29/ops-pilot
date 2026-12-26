@@ -314,6 +314,7 @@ const TERMINAL_TICKET_STATUSES = new Set([
   'DEGRADED_DONE',
   'REJECTED',
   'FAILED',
+  'EXEC_FAILED',
   'TIMEOUT_CLOSED',
   'MANUAL_REQUIRED',
 ]);
@@ -723,6 +724,18 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [mode, activeView]);
 
+  const resetToDemoState = useCallback(() => {
+    liveTicketIdsRef.current = new Set();
+    setMode('demo');
+    setTickets(initialDemo.tickets);
+    setEventsByTicket(initialDemo.eventsByTicket);
+    setActionsByTicket(initialDemo.actionsByTicket);
+    setSelectedTicketId(initialDemo.tickets[0]?.id ?? null);
+    setSimStatus(initialDemo.simulatorStatus);
+    setCacheStats(initialDemo.cacheStats);
+    setGovernanceStatus(initialDemo.governanceStatus);
+  }, [initialDemo]);
+
   const handleChangeMode = async (nextMode: 'live' | 'demo') => {
     if (nextMode === 'live') {
       const ok = await checkBackendHealth();
@@ -744,7 +757,7 @@ export default function App() {
       await refreshLiveData();
       showToast(`已切换至直连后端模式（${getApiBaseUrl() || '同源反代'}）`);
     } else {
-      setMode('demo');
+      resetToDemoState();
       showToast('已切换至演示模式（无需启动后端）');
     }
   };
@@ -1169,8 +1182,11 @@ export default function App() {
   // 向导里刚切 demo 时 setMode 尚未生效，闭包 mode 可能仍是 'live'，不能靠它判断。
   const handleRunScenario = async (scenario: 'db-hitl' | 'compound' | 'storm', forceDemo = false) => {
     if (scenario === 'db-hitl') {
-      // 在演示模式下直接聚焦待审批的 DB 工单（如果已审批完，再点燃并新建一个）
-      const pendingDb = tickets.find((t) => t.status === 'PENDING_APPROVAL');
+      // 刚从直连切到演示时，闭包里的 tickets 仍是旧 live 列表，必须回退到演示初始数据，避免误定位旧 live 工单
+      const candidateTickets = forceDemo && mode !== 'demo' ? initialDemo.tickets : tickets;
+      const pendingDb = candidateTickets.find(
+        (t) => t.status === 'PENDING_APPROVAL' && (!forceDemo || !liveTicketIdsRef.current.has(t.id)),
+      );
       if ((forceDemo || mode === 'demo') && pendingDb) {
         setSelectedTicketId(pendingDb.id);
         showToast('已定位到待你确认的 DB 慢 SQL 工单，请直接点击右侧「批准执行并自动复查」体验闭环！');
@@ -1925,10 +1941,38 @@ export default function App() {
     }
   };
 
+  const handleSelectTicketByNo = useCallback(
+    async (ticketNo: string) => {
+      const existing = tickets.find((t) => t.ticketNo === ticketNo);
+      if (existing) {
+        setSelectedTicketId(existing.id);
+        setActiveView('command');
+        return;
+      }
+      if (mode === 'live') {
+        try {
+          const fetched = await liveApi.getTicket(ticketNo);
+          liveTicketIdsRef.current.add(fetched.id);
+          setTickets((prev) =>
+            prev.some((t) => t.id === fetched.id) ? prev : [fetched, ...prev],
+          );
+          setSelectedTicketId(fetched.id);
+          setActiveView('command');
+          return;
+        } catch (err) {
+          showToast(`打开工单 ${ticketNo} 失败：${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+      }
+      showToast(`未在当前演示队列找到工单 ${ticketNo}`);
+    },
+    [tickets, mode, showToast],
+  );
+
   const handleLogout = () => {
     liveApi.logout();
     setAuthUser(null);
-    setMode('demo');
+    resetToDemoState();
     showToast('已退出登录并切回演示模式');
   };
 
@@ -2442,12 +2486,14 @@ export default function App() {
                 ticket={selectedTicket}
                 events={selectedEvents}
                 actions={selectedActions}
+                allTickets={tickets}
                 mode={mode}
                 isLiveTicket={mode === 'live' && selectedTicketId !== null && liveTicketIdsRef.current.has(selectedTicketId)}
                 loading={eventsLoading}
                 replaying={replaying}
                 hitlBusy={hitlBusy}
                 onSimulateDisconnectReplay={handleSimulateDisconnectReplay}
+                onSelectTicketNo={(no) => void handleSelectTicketByNo(no)}
                 onHitlDecision={handleHitlDecision}
               />
             </div>

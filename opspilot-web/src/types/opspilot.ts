@@ -35,7 +35,21 @@ export interface OpsTicket {
   ownerNode: string | null;
   version: number;
   createTime: string;
+  updateTime?: string | null;
   traceId?: string;
+}
+
+export interface SimilarTicketView {
+  ticketNo: string;
+  serviceName: string;
+  faultDomain: string;
+  severity: string;
+  status: string;
+  score: number;
+  matchReasons: string[];
+  rcaSummary: string | null;
+  createTime: string | null;
+  updateTime: string | null;
 }
 
 export interface OpsTicketEvent {

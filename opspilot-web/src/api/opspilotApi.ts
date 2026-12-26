@@ -25,6 +25,7 @@ import type {
   ProjectStatusSnapshot,
   ProjectUpsertRequest,
   Severity,
+  SimilarTicketView,
   SimFaultDomain,
   SimulatorStatus,
   SourceSnippetEvidence,
@@ -335,6 +336,12 @@ export const liveApi = {
       method: 'POST',
     }),
   listTickets: () => requestJson<OpsTicket[]>('/api/tickets?limit=30'),
+  getTicket: (ticketNo: string) =>
+    requestJson<OpsTicket>(`/api/tickets/${encodeURIComponent(ticketNo)}`),
+  getSimilarTickets: (ticketNo: string, limit = 5) =>
+    requestJson<SimilarTicketView[]>(
+      `/api/tickets/${encodeURIComponent(ticketNo)}/similar?limit=${limit}`,
+    ),
   getTicketEvents: (ticketId: number, afterId = 0) =>
     requestJson<OpsTicketEvent[]>(`/api/tickets/${ticketId}/events?afterId=${afterId}`),
   listTicketActions: (ticketId: number) =>

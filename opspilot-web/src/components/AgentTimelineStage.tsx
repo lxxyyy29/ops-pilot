@@ -10,6 +10,7 @@ import {
   Crosshair,
   Download,
   FileText,
+  History,
   Lock,
   Send,
   ShieldCheck,
@@ -19,6 +20,7 @@ import {
 import { Fragment, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { liveApi } from '../api/opspilotApi';
 import { downloadTextFile, exportTicketReport } from '../utils/report';
+import { findSimilarTicketsLocal } from '../utils/similarTickets';
 import type {
   EvidenceChangeView,
   EvidenceEntry,
@@ -28,6 +30,7 @@ import type {
   OpsTicketEvent,
   PostmortemReport,
   RcaVerdict,
+  SimilarTicketView,
 } from '../types/opspilot';
 import { AnimatedNumber } from './AnimatedNumber';
 import { JsonTerminalBlock } from './JsonTerminalBlock';
@@ -38,6 +41,7 @@ interface AgentTimelineStageProps {
   ticket: OpsTicket | null;
   events: OpsTicketEvent[];
   actions: OpsTicketAction[];
+  allTickets?: OpsTicket[];
   mode?: 'live' | 'demo';
   /** 当前工单是否确实存在于真实后端队列（防 Demo -> Live 切换瞬间用演示号请求 /api/evidence） */
   isLiveTicket?: boolean;
@@ -45,6 +49,7 @@ interface AgentTimelineStageProps {
   replaying: boolean;
   hitlBusy: boolean;
   onSimulateDisconnectReplay: () => void;
+  onSelectTicketNo?: (ticketNo: string) => void;
   onHitlDecision: (
     ticketId: number,
     actionId: string,
@@ -322,12 +327,14 @@ export function AgentTimelineStage({
   ticket,
   events,
   actions,
+  allTickets = [],
   mode = 'demo',
   isLiveTicket,
   loading = false,
   replaying,
   hitlBusy,
   onSimulateDisconnectReplay,
+  onSelectTicketNo,
   onHitlDecision,
 }: AgentTimelineStageProps) {
   const [activeTab, setActiveTab] = useState<'stream' | 'summary'>('stream');
@@ -339,6 +346,9 @@ export function AgentTimelineStage({
   const [linkedSignals, setLinkedSignals] = useState<EvidenceSignalView[]>([]);
   const [recentChanges, setRecentChanges] = useState<EvidenceChangeView[]>([]);
   const [signalsLoading, setSignalsLoading] = useState(false);
+  const [similarTickets, setSimilarTickets] = useState<SimilarTicketView[]>([]);
+  const [similarLoading, setSimilarLoading] = useState(false);
+  const [similarError, setSimilarError] = useState(false);
   const [postmortemOpen, setPostmortemOpen] = useState(false);
   const [postmortemLoading, setPostmortemLoading] = useState(false);
   const [postmortemReport, setPostmortemReport] = useState<PostmortemReport | null>(null);
@@ -396,6 +406,51 @@ export function AgentTimelineStage({
       cancelled = true;
     };
   }, [mode, ticket?.ticketNo, ticket?.status]);
+
+  useEffect(() => {
+    if (!ticket) {
+      setSimilarTickets([]);
+      setSimilarLoading(false);
+      setSimilarError(false);
+      return;
+    }
+    if (mode !== 'live') {
+      setSimilarLoading(false);
+      setSimilarError(false);
+      setSimilarTickets(findSimilarTicketsLocal(ticket, allTickets, 5));
+      return;
+    }
+    if (!(isLiveTicket ?? true)) {
+      setSimilarLoading(false);
+      setSimilarError(false);
+      setSimilarTickets([]);
+      return;
+    }
+    let cancelled = false;
+    setSimilarLoading(true);
+    setSimilarError(false);
+    liveApi
+      .getSimilarTickets(ticket.ticketNo, 5)
+      .then((list) => {
+        if (!cancelled) {
+          setSimilarTickets(Array.isArray(list) ? list : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSimilarTickets([]);
+          setSimilarError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSimilarLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, isLiveTicket, ticket?.ticketNo, ticket?.status, allTickets]);
 
   const evidenceList = useMemo<EvidenceEntry[]>(() => {
     if (!ticket?.evidenceSnapshot) return [];
@@ -1243,6 +1298,63 @@ export function AgentTimelineStage({
             )}
           </div>
         )}
+
+        {/* 以前发生过类似的（确定性规则匹配，仅供参考、不自动套结论） */}
+        <section className="ops-evidence-card" aria-label="以前发生过类似的">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <History size={14} className="text-volt shrink-0" aria-hidden="true" />
+              <h3 className="m-0 text-[13.5px] font-semibold text-ink-1">以前发生过类似的</h3>
+              {similarTickets.length > 0 && (
+                <span className="ops-mono text-[11px] text-ink-3">({similarTickets.length})</span>
+              )}
+            </div>
+            <span className="text-[11px] text-ink-4">仅供参考，不会自动套用上次结论</span>
+          </div>
+
+          {similarLoading ? (
+            <div className="text-xs text-ink-3">正在查找以前类似的工单...</div>
+          ) : similarError ? (
+            <div className="text-xs text-ink-3">暂时没查到相似记录</div>
+          ) : similarTickets.length === 0 ? (
+            <div className="text-xs text-ink-3">以前没发生过类似的</div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {similarTickets.map((item) => {
+                const simStatus = formatStatusLabel(item.status);
+                return (
+                  <button
+                    key={item.ticketNo}
+                    type="button"
+                    onClick={() => onSelectTicketNo?.(item.ticketNo)}
+                    className="w-full text-left rounded-[8px] border border-line-1 bg-surface-2 hover:border-volt/50 px-3 py-2.5 flex flex-col gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="ops-mono text-[12px] font-medium text-ink-1">
+                        {item.ticketNo}
+                      </span>
+                      <span className={`ops-badge ${simStatus.badgeClass}`}>
+                        {simStatus.text}
+                      </span>
+                    </div>
+                    {item.matchReasons.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {item.matchReasons.map((reasonText) => (
+                          <span key={reasonText} className="ops-mono-chip">
+                            {reasonText}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="text-[12px] text-ink-3 leading-relaxed ops-line-clamp-2">
+                      {item.rcaSummary || '上次暂无结论摘要'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* 底部折叠的技术元信息 */}
         <details className="ops-disclosure">

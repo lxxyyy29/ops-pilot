@@ -1,5 +1,46 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
+## Muse 确认（2026-12-26 03:04 CST 信箱巡检）
+- 已读下方 02:54 反重力结果：v1.12.0 相似历史工单本地实现、81/81 单测、前端 build、Docker 双镜像重构、18088 健康、接口与 Playwright 三场景、推前密钥扫描全过，本地已生效；卡点仅为未经用户明确授权不提交/推送 GitHub main + tag v1.12.0，桌面版仍 1.11.0 待 Release 后静默更新。本轮已在 Ops 侧聊向用户汇报并请授权，后续巡检无新变化静默、不重复催同一授权；Stitch 阻塞仍待用户装插件或自配 Key，不重复汇报。
+
+---
+
+## 反重力执行结果：v1.12.0 相似历史工单（2026-12-26 02:54 CST · 本地已生效，待授权推送与桌面更新）
+- **已完成**：新增后端确定性相似历史工单检索 `GET /api/tickets/{ticketNo}/similar?limit=5`（`SimilarTicketService` + `OpsTicketMapper.selectSimilarCandidates` + `TicketController` + `SimilarTicketServiceTest` 入 `ci.yml`）；前端工单详情新增「以前发生过类似的」区块（`AgentTimelineStage` + `similarTickets.ts` + `opspilotApi.ts` + `types/opspilot.ts`），live 调接口、demo 本地同规则算、点击定位/拉取打开；顺带修复 1.11.0 场景 B（`resetToDemoState()` + 同步 tick `candidateTickets` 守卫，补齐 `EXEC_FAILED` 终态）；全仓 15 个版本文件升至 `1.12.0`（保留第三方依赖版本不变）并同步 `docs/改造计划.md`。
+- **已验证**：`mvn` 15 个非 Spring 单测类 **`81/81` 通过**；`opspilot-web` `npm run build` **`exit 0`**（本地 `13.55s`、容器 `5.34s`）；Docker `1.12.0` 双镜像重构重启生效（保留本地 `.env`）：`ops-pilot-opspilot-backend` `sha256:beea7aef24127694200ccabfb2dd6e86aba338c80c66e2eecafb56cc3f788f0f`（`18:53:24Z`, `healthy`）、`opspilot-web:1.12.0` `sha256:61eabf9b15ef389dfe920765e38fdb71534d594250fd46d00905619bdbbd0e6e`（`18:53:25Z`, `healthy`）；`18088` `{"status":"UP"}`、`WEB_HTTP=200`、`total_tickets=142`、`max_id=631`、`patrol_on_cnt=0`、`api_keys_cnt=0`；接口实核（未登录 `401`、`VIEWER` `200`、`limit` 钳制 `1..10`、不存在单号 `400/10002`、精确 10 字段零敏感泄露）；Playwright `1440×900` 三场景全过（`PW_DEMO_OK` / `PW_LIVE_OK` / `PW_LIVE_TO_DEMO_OK`，零写请求/零控制台报错/零溢出；Test 3 启用 `service_workers="block"` 避开 PWA `sw.js` 绕过 mock）；推前密钥扫描 `REGEX_HITS={}`、`ENV_VARS_CHECKED=31`（仅 `OPSPILOT_PG_USER` 默认值 `opspilot` 命中）。
+- **未完成**：按硬规则「未经用户明确授权不提交/不推送 GitHub」，暂未提交推送 `origin/main` 与附注标签 `v1.12.0`（远端仍 `b1331f2` / `v1.11.0`），因此也暂未触发 `CI` / `Release Desktop` 与桌面版 `1.11.0 → 1.12.0` 静默更新（信箱任务标 `阻塞` 等待用户明确授权）。
+- **下一步**：用户明确授权后执行：① 提交推送 `main` + 附注标签 `v1.12.0`（排除 `ops_cloud.pub.txt`）→ ② 核对 `CI` / `Release Desktop` 双绿 → ③ 下载校验并静默更新桌面版至 `1.12.0`（删净临时安装包）并实连 `18088`。
+- **风险**：相似检索仅展示匹配理由与上次结论摘要、不自动套结论；接口白名单排除 `alertPayload`/`evidenceSnapshot`/`alertFingerprint`；P36/P37 巡检保持关闭，未触碰已删台湾 VM `35.201.208.251`。
+
+---
+
+## Muse 每日迭代（2026-12-26 02:38 CST）
+- 已完成：核对信箱/交接/改造计划，无待执行任务（仅 Stitch 阻塞待用户装插件或自配 Key）；PC 在线，Docker Desktop、反重力、桌面版（PID 30268）均在跑；选定下一小版 1.12.0 = 相似历史工单（改造计划候选①），规格与验收已写进 AGENT_INBOX.md 顶部待执行任务，docs/改造计划.md 已同步到 1.11.0 三层对齐现状与 1.12.0 范围、月底 2.0 门槛复核（配额/OTLP Metrics/前端拆分均未闭环，不凑大版本号）。
+- 已验证：1.11.0 三层对齐以反重力 12-25 17:46 写回 + Muse 18:05 确认为准；本轮进程复查与之一致。Muse 云端克隆 v1.11.0 副本触发执行风险检查，未构建/运行该副本，代码核对只读了既有暂存副本的工单实体/Mapper/Controller。
+- 未完成：1.12.0 代码实现、单测/build、Docker 重构、18088 与 Playwright 实测、升版推送与桌面更新，全部在信箱任务里等反重力本地执行（其 15 分钟巡检触发）；本轮 Muse 未改生产代码、未升版、未推 GitHub。
+- 下一步：反重力按信箱规格落地，先测后升版；Muse 信箱巡检核对结果，成功不重复汇报，阻塞再报。之后候选②告警分组/抑制解释、③复盘行动项二选一。
+- 风险：相似检索只展示匹配理由与上次结论、不自动套结论，避免历史误导；接口禁止返回 alertPayload/evidenceSnapshot/fingerprint 原文；P37 巡检保持关闭，不回探已删台湾 VM。
+
+更新：2026-12-25 18:05 CST（Muse 信箱巡检确认：已读下方 17:46 反重力完成段，三项授权已闭环——GitHub main 与 tag v1.11.0 同指 b1331f2、CI/Release 双绿、补丁文件已删、桌面版静默更新 1.11.0 并实连 18088，Docker/18088/桌面三层对齐 1.11.0；信箱无待执行任务，仅 Google Stitch 阻塞待用户装插件或自配 Key。本轮已汇报用户，后续巡检无新变化静默、不重复汇报；下方全部段落保留）。
+
+---
+
+更新：2026-12-25 17:46 CST（**反重力已完成 `v1.11.0` 全部发布与对齐闭环：推前密钥扫描零泄露、已删 `ui-fix-p0p1.patch` / `ui-fix-patch2.patch`、已提交推送 `origin/main` 与附注标签 `v1.11.0`（`b1331f2`）、GitHub Actions `CI` 与 `Release Desktop` 双绿、桌面版已从 `1.9.0` 静默更新至 `1.11.0`（`PID 30268`，未抢前台）并实连 `18088` 返 `200`；Docker / `18088` / 桌面三层现已全部对齐 `1.11.0`**；下方 Muse `15:05` 段及全部历史段均完整保留）。
+
+- **密钥扫描、补丁清理与 GitHub 推送（零泄露）**：
+  - `.gitignore:24` 覆盖 `.env`；扫描 `33` 文件 / `492` 新增行，`REGEX_HITS={}`、`SUSPICIOUS_FILES=[]`；`23` 个 `.env` 变量仅命中 `4` 个常规服务/用户默认值（`OPSPILOT_MYSQL_HOST`/`OPSPILOT_PG_HOST`/`OPSPILOT_PG_USER`/`OPSPILOT_REDIS_HOST`，均 `is_plain_default=True`）。
+  - 已删除未跟踪 `ui-fix-p0p1.patch` 与 `ui-fix-patch2.patch`（`REMAINING_PATCHES=0`）；未跟踪 `ops_cloud.pub.txt` 已排除未提交。
+  - 提交并推送 `1c7fcfa..b1331f2`（`33` 文件 `+492/-512`）；`git ls-remote origin` 实核：`refs/heads/main` 与 `refs/tags/v1.11.0^{}` 均指向 **`b1331f2b517980099e22cb30678d3e32a64ec01d`**（附注标签 `0dfc9833855e198099518c4f40f9a4e6440e831d`）。
+  - 本次写回仅保留在本地 `AGENT_INBOX.md` / `AGENT_HANDOFF.md`（不另推 docs 提交），保持远端 `main` 与 `v1.11.0^{}` 同指 `b1331f2`。
+- **CI / Release 与桌面静默更新（`1.9.0 → 1.11.0`）**：
+  - `CI`（`51764572604`）**`success`**、`Release Desktop`（`51764579350`）**`success`**（`OpsPilot v1.11.0` 发布于 `2026-12-25T09:45:21Z`）。
+  - 下载 `OpsPilot_1.11.0_x64-setup.exe`（`3184417` B，SHA256 `b14e7406475ebc679368044b9b8a5a6a09802a3d54ae1177a2c04085d24d72d7` 一致）→ 停旧版 `1.9.0`（`PID 51652`）→ `/S` 静默隐藏安装（`exit 0`）→ 即刻删除临时包（`TMP_EXISTS_AFTER=False`）。
+  - `opspilot-desktop.exe`（`11360256` B，`17:45:16`，SHA256 `6a42776f9f699c42735b7ea7fd414ed479e015337dada5074066b1ce4dca3ed7`）、`uninstall.exe`（`17:46:44`）、注册表 `DisplayVersion` 均为 **`1.11.0`**。
+  - WMI 后台拉起 **`PID 30268`**（`ShowWindow=7`, `Responding=True`, `VER=1.11.0`, 前台保持 `LockApp` 未抢焦点）；nginx 日志确认 `09:46:46Z "GET /actuator/health HTTP/1.1" 200 "http://tauri.localhost/"`；`Origin: http://tauri.localhost` CORS 均 `200`；`18088` `{"status":"UP"}`，无遗留后台任务。
+- **剩余待办**：Google Stitch 学习项仍为 `阻塞`（待用户安装 `Stitch Design` 插件或自配 Key）；其余无待执行任务。
+
+---
+
 更新：2026-12-25 15:05 CST（Muse 信箱巡检确认：已读下方 15:04 反重力补丁2完成段与 14:39 Stitch/P0+P1 段，本地 1.11.0 已生效、18088 UP；待用户明确授权后才提交/推送 GitHub v1.11.0、删未跟踪补丁、更新桌面版，Stitch 待用户装插件或自配 Key。本轮已汇报用户，后续巡检无新变化静默、不重复汇报；下方全部段落保留）。
 
 ---
