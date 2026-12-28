@@ -105,6 +105,9 @@ class ProjectOnboardingServiceTest {
             assertThat(res.reachable()).isTrue();
             assertThat(res.overallVerdict()).isEqualTo("READY");
             assertThat(res.inferredProjectType()).isEqualTo("JAVA_SPRING");
+            assertThat(res.typeConfident()).isTrue();
+            assertThat(res.typeConfidence()).isEqualTo("HIGH");
+            assertThat(res.detectedSignals()).isNotEmpty();
             assertThat(res.missingItems()).isEmpty();
             assertThat(res.draft()).isNotNull();
             assertThat(res.draft().signalConfig().healthUrl()).endsWith("/actuator/health");
@@ -244,7 +247,10 @@ class ProjectOnboardingServiceTest {
 
             assertThat(res.reachable()).isTrue();
             assertThat(res.overallVerdict()).isEqualTo("READY");
-            assertThat(res.inferredProjectType()).isNotEqualTo("JAVA_SPRING");
+            assertThat(res.inferredProjectType()).isEqualTo("GENERIC");
+            assertThat(res.typeConfident()).isFalse();
+            assertThat(res.typeConfidence()).isEqualTo("UNCERTAIN");
+            assertThat(res.typeReason()).contains("判不准");
             List<String> matched = res.probedPaths().stream()
                     .filter(UrlProbePathResult::matched)
                     .map(UrlProbePathResult::url)
@@ -257,6 +263,173 @@ class ProjectOnboardingServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void probeUrlShouldIdentifyFastApiViaDocsOpenApiAndServerHeader() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        try {
+            server.createContext("/", ex -> {
+                String path = ex.getRequestURI().getPath();
+                ex.getResponseHeaders().add("Server", "uvicorn");
+                byte[] body;
+                int code = 200;
+                if ("/health".equals(path)) {
+                    ex.getResponseHeaders().add("Content-Type", "application/json");
+                    body = "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+                } else if ("/docs".equals(path)) {
+                    ex.getResponseHeaders().add("Content-Type", "text/html");
+                    body = "<!DOCTYPE html><html><head><title>Demo - Swagger UI</title></head><body>fastapi swagger-ui /openapi.json</body></html>".getBytes(StandardCharsets.UTF_8);
+                } else if ("/openapi.json".equals(path)) {
+                    ex.getResponseHeaders().add("Content-Type", "application/json");
+                    body = "{\"openapi\":\"3.1.0\",\"paths\":{},\"components\":{\"schemas\":{\"HTTPValidationError\":{}}}}".getBytes(StandardCharsets.UTF_8);
+                } else {
+                    code = 404;
+                    ex.getResponseHeaders().add("Content-Type", "application/json");
+                    body = "{\"detail\":\"Not Found\"}".getBytes(StandardCharsets.UTF_8);
+                }
+                ex.sendResponseHeaders(code, body.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+            server.start();
+
+            ProjectOnboardingService service = new ProjectOnboardingService(
+                    securityValidator, new SafeCommandRunner(), objectMapper);
+            UrlProbeResponse res = service.probeUrl("http://127.0.0.1:" + port);
+
+            assertThat(res.reachable()).isTrue();
+            assertThat(res.overallVerdict()).isEqualTo("READY");
+            assertThat(res.inferredProjectType()).isEqualTo("PYTHON");
+            assertThat(res.typeConfident()).isTrue();
+            assertThat(res.typeConfidence()).isEqualTo("HIGH");
+            assertThat(res.detectedSignals()).anyMatch(s -> s.contains("FastAPI"));
+            assertThat(res.draft().signalConfig().healthUrl()).endsWith("/health");
+            assertThat(res.draft().signalConfig().metricsUrl()).isNull();
+            assertThat(res.draft().signalConfig().logsUrl()).isNull();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void probeUrlShouldIdentifyNodeExpressAndGoAndDetectAuthMetrics() throws Exception {
+        HttpServer nodeSrv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int nodePort = nodeSrv.getAddress().getPort();
+        HttpServer goSrv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int goPort = goSrv.getAddress().getPort();
+        try {
+            nodeSrv.createContext("/", ex -> {
+                String path = ex.getRequestURI().getPath();
+                ex.getResponseHeaders().add("X-Powered-By", "Express");
+                int code = 200;
+                byte[] body;
+                if ("/health".equals(path)) {
+                    ex.getResponseHeaders().add("Content-Type", "application/json");
+                    body = "{\"status\":\"ok\",\"uptime\":123.4}".getBytes(StandardCharsets.UTF_8);
+                } else if ("/metrics".equals(path)) {
+                    code = 403;
+                    ex.getResponseHeaders().add("Content-Type", "application/json");
+                    body = "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8);
+                } else {
+                    code = 404;
+                    ex.getResponseHeaders().add("Content-Type", "text/html");
+                    body = ("<!DOCTYPE html><html><body><pre>Cannot GET " + path + "</pre></body></html>").getBytes(StandardCharsets.UTF_8);
+                }
+                ex.sendResponseHeaders(code, body.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+            nodeSrv.start();
+
+            goSrv.createContext("/", ex -> {
+                String path = ex.getRequestURI().getPath();
+                int code = 200;
+                byte[] body;
+                if ("/healthz".equals(path)) {
+                    ex.getResponseHeaders().add("Content-Type", "application/json");
+                    body = "{\"status\":\"UP\"}".getBytes(StandardCharsets.UTF_8);
+                } else if ("/metrics".equals(path)) {
+                    ex.getResponseHeaders().add("Content-Type", "text/plain");
+                    body = "# TYPE go_goroutines gauge\ngo_goroutines 18\n".getBytes(StandardCharsets.UTF_8);
+                } else {
+                    code = 404;
+                    ex.getResponseHeaders().add("Content-Type", "text/plain; charset=utf-8");
+                    body = "404 page not found\n".getBytes(StandardCharsets.UTF_8);
+                }
+                ex.sendResponseHeaders(code, body.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+            goSrv.start();
+
+            ProjectOnboardingService service = new ProjectOnboardingService(
+                    securityValidator, new SafeCommandRunner(), objectMapper);
+
+            UrlProbeResponse nodeRes = service.probeUrl("http://127.0.0.1:" + nodePort);
+            assertThat(nodeRes.inferredProjectType()).isEqualTo("NODE");
+            assertThat(nodeRes.typeConfident()).isTrue();
+            assertThat(nodeRes.typeConfidence()).isEqualTo("HIGH");
+            assertThat(nodeRes.missingItems()).anyMatch(s -> s.contains("监控指标接口需要访问令牌"));
+
+            UrlProbeResponse goRes = service.probeUrl("http://127.0.0.1:" + goPort);
+            assertThat(goRes.inferredProjectType()).isEqualTo("GO");
+            assertThat(goRes.typeConfident()).isTrue();
+            assertThat(goRes.typeConfidence()).isEqualTo("HIGH");
+            assertThat(goRes.draft().signalConfig().healthUrl()).endsWith("/healthz");
+            assertThat(goRes.draft().signalConfig().metricsUrl()).endsWith("/metrics");
+        } finally {
+            nodeSrv.stop(0);
+            goSrv.stop(0);
+        }
+    }
+
+    @Test
+    void fingerprintShouldStayUncertainOnConflictingOrGenericSignalsAndProtectHeaders() {
+        var conflicting = OnboardingFrameworkFingerprint.decide(true, List.of(
+                new OnboardingFrameworkFingerprint.SignalSample(
+                        "CANARY", "/__opspilot_probe_404_check__", 404, "text/html",
+                        Map.of("x-powered-by", "Express"),
+                        "<html><body>Whitelabel Error Page</body></html>")
+        ));
+        assertThat(conflicting.confident()).isFalse();
+        assertThat(conflicting.projectType()).isEqualTo("GENERIC");
+        assertThat(conflicting.confidence()).isEqualTo("UNCERTAIN");
+        assertThat(conflicting.reason()).contains("多种框架特征").contains("判不准");
+
+        var springProtected = OnboardingFrameworkFingerprint.decide(true, List.of(
+                new OnboardingFrameworkFingerprint.SignalSample(
+                        "FINGERPRINT", "/actuator", 401, "application/json",
+                        Map.of("x-application-context", "orders:prod"),
+                        "{\"error\":\"unauthorized\"}")
+        ));
+        assertThat(springProtected.confident()).isTrue();
+        assertThat(springProtected.projectType()).isEqualTo("JAVA_SPRING");
+
+        var pyStdlib = OnboardingFrameworkFingerprint.decide(true, List.of(
+                new OnboardingFrameworkFingerprint.SignalSample(
+                        "HEALTH", "/health", 200, "application/json",
+                        Map.of("server", "BaseHTTP/0.6 Python/3.12.16"),
+                        "{\"status\":\"UP\",\"service\":\"demo\"}")
+        ));
+        assertThat(pyStdlib.confident()).isTrue();
+        assertThat(pyStdlib.projectType()).isEqualTo("PYTHON");
+
+        var safeHeaders = OnboardingFrameworkFingerprint.extractSafeHeaders(
+                java.net.http.HttpHeaders.of(
+                        Map.of(
+                                "Server", List.of("uvicorn"),
+                                "Authorization", List.of("Bearer secret-should-drop"),
+                                "Set-Cookie", List.of("session=secret-should-drop")
+                        ),
+                        (k, v) -> true
+                )
+        );
+        assertThat(safeHeaders).containsOnlyKeys("server");
     }
 
     private static boolean pathContains(UrlProbePathResult p, String token) {

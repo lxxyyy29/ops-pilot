@@ -192,7 +192,7 @@ export function ProjectAccessView({
   const [hubTab, setHubTab] = useState<'topology' | 'signals' | 'keys' | 'notify'>('topology');
   const [modalOpen, setModalOpen] = useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
-  const [onboardTab, setOnboardTab] = useState<'discover' | 'probe' | 'manual'>('discover');
+  const [onboardTab, setOnboardTab] = useState<'probe' | 'discover' | 'manual'>('probe');
   const [deployEnv, setDeployEnv] = useState<'local' | 'remote'>('local');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ProjectUpsertRequest>(EMPTY_FORM);
@@ -254,14 +254,14 @@ export function ProjectAccessView({
     }
   }, [modalOpen]);
 
-  const openCreateModal = (env: 'local' | 'remote' = 'local') => {
+  const openCreateModal = (env: 'local' | 'remote' = 'remote') => {
     if (mode === 'demo') {
       setWalkthroughOpen(true);
       return;
     }
     setEditingId(null);
     setDeployEnv(env);
-    setOnboardTab(env === 'remote' ? 'probe' : 'discover');
+    setOnboardTab('probe');
     setForm(
       env === 'remote'
         ? {
@@ -385,7 +385,7 @@ export function ProjectAccessView({
     }
   };
 
-  const handleApplyProbeDraftToManual = (res: UrlProbeResponse) => {
+  const handleApplyProbeDraftToManual = (res: UrlProbeResponse, overrideProjectType?: string) => {
     if (!res.draft) return;
     const d = res.draft;
     setDeployEnv('remote');
@@ -393,7 +393,7 @@ export function ProjectAccessView({
       ...prev,
       projectKey: d.projectKey,
       displayName: d.displayName,
-      projectType: d.projectType || 'GENERIC',
+      projectType: overrideProjectType || d.projectType || 'GENERIC',
       sourceMode: d.sourceMode || 'NONE',
       topology: d.topology,
       logSources: d.logSources,
@@ -1664,7 +1664,7 @@ export function ProjectAccessView({
       {/* 原生 <dialog> 新建/编辑项目档案弹窗 */}
       <dialog
         ref={dialogRef}
-        className="ops-dialog"
+        className={`ops-dialog${!editingId && onboardTab === 'probe' ? ' ops-dialog-onboard' : ''}`}
         aria-labelledby={titleId}
         onCancel={(e) => {
           e.preventDefault();
@@ -1697,9 +1697,9 @@ export function ProjectAccessView({
               role="tablist"
               aria-label="选择项目接入方式"
               onKeyDown={(e) => {
-                const order: Array<'discover' | 'probe' | 'manual'> = ['discover', 'probe', 'manual'];
+                const order: Array<'probe' | 'discover' | 'manual'> = ['probe', 'discover', 'manual'];
                 const cur = order.indexOf(onboardTab);
-                let next: 'discover' | 'probe' | 'manual' | null = null;
+                let next: 'probe' | 'discover' | 'manual' | null = null;
                 if (e.key === 'ArrowRight') {
                   next = order[(cur + 1) % order.length];
                 } else if (e.key === 'ArrowLeft') {
@@ -1715,21 +1715,6 @@ export function ProjectAccessView({
               <button
                 type="button"
                 role="tab"
-                id="onboard-tab-discover"
-                aria-selected={onboardTab === 'discover'}
-                data-testid="onboard-tab-discover"
-                className="ops-onboard-tab"
-                onClick={() => {
-                  setFormError(null);
-                  setOnboardTab('discover');
-                }}
-              >
-                <Radar size={13} aria-hidden="true" />
-                <span>1. 本地自动发现</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
                 id="onboard-tab-probe"
                 aria-selected={onboardTab === 'probe'}
                 data-testid="onboard-tab-probe"
@@ -1740,7 +1725,22 @@ export function ProjectAccessView({
                 }}
               >
                 <Globe size={13} aria-hidden="true" />
-                <span>2. 粘贴地址智能探测</span>
+                <span>1. 自动识别</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="onboard-tab-discover"
+                aria-selected={onboardTab === 'discover'}
+                data-testid="onboard-tab-discover"
+                className="ops-onboard-tab"
+                onClick={() => {
+                  setFormError(null);
+                  setOnboardTab('discover');
+                }}
+              >
+                <Radar size={13} aria-hidden="true" />
+                <span>2. 本地发现</span>
               </button>
               <button
                 type="button"
@@ -1755,7 +1755,7 @@ export function ProjectAccessView({
                 }}
               >
                 <Pencil size={13} aria-hidden="true" />
-                <span>3. 手动高级模式</span>
+                <span>3. 手动调整</span>
               </button>
             </div>
           )}
@@ -1771,6 +1771,17 @@ export function ProjectAccessView({
             )}
 
             {!editingId && (
+              <div role="tabpanel" aria-labelledby="onboard-tab-probe" hidden={onboardTab !== 'probe'}>
+                <SmartProbePanel
+                  onProbeUrl={onProbeProjectUrl}
+                  onQuickSave={handleQuickSaveFromOnboarding}
+                  onApplyDraftToManual={handleApplyProbeDraftToManual}
+                  onSwitchToManual={() => setOnboardTab('manual')}
+                />
+              </div>
+            )}
+
+            {!editingId && (
               <div role="tabpanel" aria-labelledby="onboard-tab-discover" hidden={onboardTab !== 'discover'}>
                 <AutoDiscoverPanel
                   active={modalOpen && !editingId && onboardTab === 'discover'}
@@ -1779,21 +1790,16 @@ export function ProjectAccessView({
                   onDiscoverDirectory={handleDiscoverDirFromAutoPanel}
                   onSwitchToManual={() => setOnboardTab('manual')}
                   onSwitchToProbe={() => setOnboardTab('probe')}
+                  onApplyToManual={(payload) => {
+                    setDeployEnv('local');
+                    setForm((prev) => ({ ...prev, ...payload }));
+                    setFormError(null);
+                    setOnboardTab('manual');
+                  }}
                   discoverPath={discoverPath}
                   setDiscoverPath={setDiscoverPath}
                   discoveringDir={discovering}
                   discoveredFiles={discoveredFiles}
-                />
-              </div>
-            )}
-
-            {!editingId && (
-              <div role="tabpanel" aria-labelledby="onboard-tab-probe" hidden={onboardTab !== 'probe'}>
-                <SmartProbePanel
-                  onProbeUrl={onProbeProjectUrl}
-                  onQuickSave={handleQuickSaveFromOnboarding}
-                  onApplyDraftToManual={handleApplyProbeDraftToManual}
-                  onSwitchToManual={() => setOnboardTab('manual')}
                 />
               </div>
             )}

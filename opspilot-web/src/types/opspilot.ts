@@ -413,6 +413,10 @@ export interface UrlProbeResponse {
   reachable: boolean;
   overallVerdict: 'READY' | 'PARTIAL' | 'UNREACHABLE' | string;
   inferredProjectType: string;
+  typeConfident?: boolean;
+  typeConfidence?: 'HIGH' | 'MEDIUM' | 'UNCERTAIN' | string;
+  typeReason?: string;
+  detectedSignals?: string[];
   probedPaths: UrlProbePathResult[];
   missingItems: string[];
   suggestions: string[];

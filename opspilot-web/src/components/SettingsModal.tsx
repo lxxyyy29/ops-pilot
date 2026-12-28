@@ -29,6 +29,7 @@ interface SettingsModalProps {
   notifyOn?: boolean;
   onToggleNotify?: (enabled: boolean) => void | Promise<void>;
   onShowToast?: (msg: string) => void;
+  onOpenUpdateModal?: (info: UpdateInfo) => void;
 }
 
 const QUICK_START_COMMAND = 'docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build';
@@ -40,6 +41,7 @@ export function SettingsModal({
   notifyOn = false,
   onToggleNotify,
   onShowToast,
+  onOpenUpdateModal,
 }: SettingsModalProps) {
   const [baseUrl, setBaseUrl] = useState('');
   const [testing, setTesting] = useState(false);
@@ -96,6 +98,9 @@ export function SettingsModal({
     try {
       const info = await checkForUpdates(APP_VERSION);
       setUpdateInfo(info);
+      if (info.hasUpdate && onOpenUpdateModal) {
+        onOpenUpdateModal(info);
+      }
     } catch (err) {
       setUpdateError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -260,12 +265,12 @@ export function SettingsModal({
                 updateInfo.hasUpdate ? (
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span>
-                      {isDesktopApp() && updateInfo.downloadUrl && updateInfo.sha256
-                        ? '点「立即更新」自动下载、校验并安装重启，无需手动下载。'
-                        : 'GitHub Releases 已提供新版安装包。'}
+                      {isDesktopApp() && updateInfo.source === 'tauri-updater'
+                        ? '点「立即更新」在软件内下载、校验签名并安装重启。'
+                        : 'GitHub Releases 已提供新版安装包（当前版本需前往下载页更新）。'}
                     </span>
                     <span className="flex items-center gap-2">
-                      {isDesktopApp() && updateInfo.downloadUrl && updateInfo.sha256 && (
+                      {isDesktopApp() && updateInfo.source === 'tauri-updater' && (
                         <Button
                           size="small"
                           type="primary"

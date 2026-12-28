@@ -1,4 +1,12 @@
 import { isTauriRuntime } from './opspilotApi';
+import {
+  formatDownloadPercent,
+  isNewerVersion,
+  parseSemver,
+  summarizeReleaseNotes,
+} from '../utils/releaseNotes';
+
+export { isNewerVersion, parseSemver, summarizeReleaseNotes };
 
 /** 与 package.json / tauri.conf.json 保持同一版本号（vite define 注入） */
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
@@ -111,30 +119,54 @@ export interface UpdateInfo {
   hasUpdate: boolean;
   releaseUrl: string;
   publishedAt: string | null;
-  /** NSIS 安装包直链（桌面端一键更新用），无资产时为 null */
+  /** 从 Release notes 提取的最多 3 行精简更新说明 */
+  summaryLines: string[];
+  /** 更新通道：tauri-updater 支持软件内签名下载安装重启，github-api 仅引导前往下载 */
+  source: 'tauri-updater' | 'github-api';
+  /** NSIS 安装包直链（Web / 旧版降级展示用） */
   downloadUrl: string | null;
-  /** GitHub 资产 SHA256 摘要（小写十六进制），缺失时拒绝自动安装 */
+  /** GitHub 资产 SHA256 摘要（仅展示参考，桌面更新以 Tauri minisign 签名为准） */
   sha256: string | null;
   assetName: string | null;
 }
 
-export function parseSemver(version: string): [number, number, number] {
-  const core = version.trim().replace(/^v/i, '').split('-')[0] ?? '';
-  const parts = core.split('.').map((x) => Number.parseInt(x, 10) || 0);
-  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+export interface UpdateProgress {
+  phase: 'downloading' | 'verifying' | 'restarting';
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
 }
 
-export function isNewerVersion(candidate: string, current: string): boolean {
-  const a = parseSemver(candidate);
-  const b = parseSemver(current);
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] !== b[i]) return a[i] > b[i];
+interface TauriUpdateLike {
+  currentVersion: string;
+  version: string;
+  date?: string;
+  body?: string;
+  downloadAndInstall: (
+    onEvent?: (event: {
+      event: 'Started' | 'Progress' | 'Finished';
+      data?: { contentLength?: number; chunkLength?: number };
+    }) => void,
+    options?: { restartAfterInstall?: boolean; timeout?: number },
+  ) => Promise<void>;
+  close?: () => Promise<void>;
+}
+
+let activeTauriUpdate: TauriUpdateLike | null = null;
+
+async function releaseActiveTauriUpdate(): Promise<void> {
+  const prev = activeTauriUpdate;
+  activeTauriUpdate = null;
+  if (prev?.close) {
+    try {
+      await prev.close();
+    } catch {
+      // 释放失败不影响后续检查
+    }
   }
-  return false;
 }
 
-/** 查询 GitHub Releases 最新正式版并与当前版本比较 */
-export async function checkForUpdates(current: string = APP_VERSION): Promise<UpdateInfo> {
+async function checkViaGitHubApi(current: string): Promise<UpdateInfo> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 8000);
   try {
@@ -153,6 +185,7 @@ export async function checkForUpdates(current: string = APP_VERSION): Promise<Up
       tag_name?: string;
       html_url?: string;
       published_at?: string;
+      body?: string;
       assets?: Array<{ name?: string; browser_download_url?: string; digest?: string | null }>;
     };
     const tag = (data.tag_name ?? '').trim().replace(/^v/i, '');
@@ -165,6 +198,8 @@ export async function checkForUpdates(current: string = APP_VERSION): Promise<Up
       hasUpdate: isNewerVersion(tag, current),
       releaseUrl: data.html_url || RELEASES_URL,
       publishedAt: data.published_at ?? null,
+      summaryLines: summarizeReleaseNotes(data.body),
+      source: 'github-api',
       downloadUrl: asset?.browser_download_url ?? null,
       sha256: digest.startsWith('sha256:') ? digest.slice('sha256:'.length) : null,
       assetName: asset?.name ?? null,
@@ -178,16 +213,127 @@ export async function checkForUpdates(current: string = APP_VERSION): Promise<Up
     window.clearTimeout(timer);
   }
 }
+
+export interface CheckUpdateOptions {
+  /** 静默检查（启动时）：出错返回 null，不回退 GitHub API 避免未发清单时弹报错 */
+  silent?: boolean;
+}
+
 /**
- * 一键更新（仅桌面端）：调用 Rust 命令下载安装包、校验 SHA256、静默安装并自动重启。
- * 成功时进程会退出并由安装 helper 拉起新版，本函数不会正常返回到 UI。
- * Web 端或缺校验值时抛错，调用方应退回「前往下载」。
+ * 检查新版本：
+ * - 桌面端优先走官方 Tauri updater（拉取 latest.json 清单，下载时校验 minisign 签名）。
+ * - 手动检查若遇到远端尚未发布 latest.json，会优雅降级到 GitHub Releases API 提示前往下载。
  */
-export async function installUpdate(info: UpdateInfo): Promise<void> {
-  if (!isTauriRuntime()) throw new Error('Web 版不支持自动更新，请刷新页面或前往下载');
-  if (!info.downloadUrl || !info.sha256) {
-    throw new Error('新版安装包缺少校验信息，请前往下载页手动更新');
+export async function checkForUpdates(
+  current: string = APP_VERSION,
+  options: CheckUpdateOptions = {},
+): Promise<UpdateInfo> {
+  if (isTauriRuntime()) {
+    try {
+      const { check } = await import('@tauri-apps/plugin-updater');
+      const found = (await check({ timeout: 8000 })) as TauriUpdateLike | null;
+      await releaseActiveTauriUpdate();
+      if (!found) {
+        return {
+          current,
+          latest: current,
+          hasUpdate: false,
+          releaseUrl: RELEASES_URL,
+          publishedAt: null,
+          summaryLines: [],
+          source: 'tauri-updater',
+          downloadUrl: null,
+          sha256: null,
+          assetName: null,
+        };
+      }
+      activeTauriUpdate = found;
+      const version = found.version.trim().replace(/^v/i, '');
+      return {
+        current: found.currentVersion || current,
+        latest: version,
+        hasUpdate: true,
+        releaseUrl: `${REPO_URL}/releases/tag/v${version}`,
+        publishedAt: found.date ?? null,
+        summaryLines: summarizeReleaseNotes(found.body),
+        source: 'tauri-updater',
+        downloadUrl: null,
+        sha256: null,
+        assetName: null,
+      };
+    } catch (err) {
+      await releaseActiveTauriUpdate();
+      if (options.silent) throw err;
+      // 手动检查兼容尚未附带 latest.json 的历史 Release
+      return checkViaGitHubApi(current);
+    }
   }
-  const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('download_and_install_update', { url: info.downloadUrl, sha256: info.sha256 });
+  return checkViaGitHubApi(current);
+}
+
+/**
+ * 软件内更新（仅桌面端 Tauri updater）：
+ * 下载更新包、校验 minisign 签名、启动安装器并重启。
+ */
+export async function installUpdate(
+  info: UpdateInfo,
+  onProgress?: (progress: UpdateProgress) => void,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Web 版不支持软件内更新，请前往下载页手动更新');
+  }
+  if (!activeTauriUpdate || activeTauriUpdate.version.replace(/^v/i, '') !== info.latest) {
+    throw new Error('更新会话已过期，请重新点击检查更新');
+  }
+
+  let downloadedBytes = 0;
+  let totalBytes: number | null = null;
+  onProgress?.({ phase: 'downloading', downloadedBytes: 0, totalBytes: null, percent: 0 });
+
+  await activeTauriUpdate.downloadAndInstall(
+    (evt) => {
+      if (evt.event === 'Started') {
+        totalBytes = evt.data?.contentLength ?? null;
+        onProgress?.({
+          phase: 'downloading',
+          downloadedBytes,
+          totalBytes,
+          percent: formatDownloadPercent(downloadedBytes, totalBytes),
+        });
+      } else if (evt.event === 'Progress') {
+        downloadedBytes += evt.data?.chunkLength ?? 0;
+        onProgress?.({
+          phase: 'downloading',
+          downloadedBytes,
+          totalBytes,
+          percent: formatDownloadPercent(downloadedBytes, totalBytes),
+        });
+      } else if (evt.event === 'Finished') {
+        onProgress?.({
+          phase: 'verifying',
+          downloadedBytes,
+          totalBytes: totalBytes ?? downloadedBytes,
+          percent: 100,
+        });
+      }
+    },
+    { restartAfterInstall: true, timeout: 120_000 },
+  );
+
+  onProgress?.({
+    phase: 'restarting',
+    downloadedBytes,
+    totalBytes: totalBytes ?? downloadedBytes,
+    percent: 100,
+  });
+
+  // Windows NSIS 安装器会自动退出并重启当前应用；非 Windows 显式调 relaunch
+  if (!/Windows/i.test(navigator.userAgent)) {
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
+  }
+}
+
+export async function clearPendingUpdate(): Promise<void> {
+  await releaseActiveTauriUpdate();
 }

@@ -16,8 +16,31 @@ import type {
   LocalDiscoveredService,
   LocalDiscoveryResponse,
   ProjectUpsertRequest,
+  UrlProbePathResult,
   UrlProbeResponse,
 } from '../types/opspilot';
+
+const TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'JAVA_SPRING', label: 'Java (Spring)' },
+  { value: 'PYTHON', label: 'Python' },
+  { value: 'NODE', label: 'Node.js' },
+  { value: 'GO', label: 'Go' },
+  { value: 'GENERIC', label: '通用项目' },
+];
+
+const TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  TYPE_OPTIONS.map((item) => [item.value, item.label]),
+);
+
+function shortPath(fullUrl: string | undefined | null): string {
+  if (!fullUrl) return '';
+  try {
+    const u = new URL(fullUrl);
+    return u.pathname + u.search;
+  } catch {
+    return fullUrl;
+  }
+}
 
 function buildDraftRequestFromDiscovered(
   item: LocalDiscoveredService,
@@ -80,6 +103,7 @@ interface AutoDiscoverPanelProps {
   onDiscoverLocal: () => Promise<LocalDiscoveryResponse>;
   onQuickSave: (payload: ProjectUpsertRequest) => Promise<void>;
   onDiscoverDirectory: (repoRoot: string) => Promise<void>;
+  onApplyToManual?: (payload: ProjectUpsertRequest) => void;
   onSwitchToManual: () => void;
   onSwitchToProbe: () => void;
   discoverPath: string;
@@ -93,6 +117,7 @@ export function AutoDiscoverPanel({
   onDiscoverLocal,
   onQuickSave,
   onDiscoverDirectory,
+  onApplyToManual,
   onSwitchToManual,
   onSwitchToProbe,
   discoverPath,
@@ -114,8 +139,7 @@ export function AutoDiscoverPanel({
     setError(null);
     setHasScanned(true);
     try {
-      const res = await onDiscoverLocal();
-      setResult(res);
+      setResult(await onDiscoverLocal());
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -152,14 +176,14 @@ export function AutoDiscoverPanel({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-[10px] border border-line-1 bg-code p-3 flex items-center justify-between gap-3 flex-wrap">
+      <div className="rounded-[16px] border border-line-1 bg-code p-3.5 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex flex-col gap-0.5 min-w-0 flex-1">
           <div className="text-xs font-semibold text-volt flex items-center gap-1.5">
             <Radar size={13} aria-hidden="true" />
-            <span>扫描本机正在运行的服务（点选零填写）</span>
+            <span>本机运行中的服务</span>
           </div>
           <span className="text-[11.5px] text-ink-3 leading-relaxed">
-            {result?.dockerNote || '自动检查本机 Docker 容器与常见应用/数据库端口，点一下就能直接接入。'}
+            {result?.dockerNote || '自动扫描本机容器与常见端口，点选直接接入。'}
           </span>
         </div>
         <button
@@ -174,82 +198,79 @@ export function AutoDiscoverPanel({
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded-[10px] px-3 py-2 bg-[rgba(255,91,51,0.12)] border border-[rgba(255,91,51,0.40)] text-flame text-xs"
-        >
+        <div role="alert" className="rounded-[12px] px-3 py-2 bg-[rgba(255,91,51,0.12)] border border-[rgba(255,91,51,0.40)] text-flame text-xs">
           {error}
         </div>
       )}
 
       {picked && (
-        <div className="rounded-[10px] border border-[rgba(200,247,81,0.45)] bg-[rgba(200,247,81,0.06)] p-3 flex flex-col gap-2.5">
+        <div className="ops-probe-card ops-probe-card-ready" data-testid="local-picked-card">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-semibold text-volt">
-              已选：{picked.endpoint}（只需确认名称即可接入，无需手填地址）
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <CheckCircle2 size={15} className="text-mint shrink-0" aria-hidden="true" />
+              <span className="text-xs font-semibold text-ink-1">{picked.name}</span>
+              <span className="ops-badge ops-badge-neutral">{TYPE_LABELS[picked.projectType] || '通用项目'}</span>
+            </div>
             <button type="button" className="ops-btn-text !min-h-[26px] !text-xs" onClick={() => setPicked(null)}>
               换一个
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="ops-field">
-              <label className="ops-field-label" htmlFor="auto-picked-name">项目名称</label>
-              <Input
-                id="auto-picked-name"
-                size="small"
-                value={customName}
-                onChange={(e) => setCustomName(e.target.value)}
-              />
-            </div>
-            <div className="ops-field">
-              <label className="ops-field-label" htmlFor="auto-picked-key">项目代号</label>
-              <Input
-                id="auto-picked-key"
-                size="small"
-                className="ops-mono"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={customKey}
-                onChange={(e) => setCustomKey(e.target.value)}
-              />
-            </div>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              className="ops-btn-volt !min-h-[32px] !text-xs"
-              disabled={saving}
-              onClick={() => void handleConfirmPicked()}
-            >
-              {saving ? '接入中...' : '确认并接入'}
-            </button>
-            <span className="text-[11px] text-ink-3">
-              {picked.healthFound ? '已自动绑定健康检查地址' : '先按当前地址连通监测，后续可在高级模式补日志/指标'}
+          <div className="ops-mono text-[11px] text-ink-2 break-all">{picked.endpoint}</div>
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <span className={picked.healthFound ? 'text-mint' : 'text-ink-3'}>
+              {picked.healthFound ? '健康 ✓' : '健康 · 可稍后补'}
+            </span>
+            <span className={picked.metricsFound ? 'text-mint' : 'text-ink-3'}>
+              {picked.metricsFound ? '指标 ✓' : '指标 · 可稍后补'}
             </span>
           </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button type="button" className="ops-btn-volt !min-h-[34px] !text-xs" disabled={saving} onClick={() => void handleConfirmPicked()}>
+              {saving ? '接入中...' : '确认接入'}
+            </button>
+            {onApplyToManual && (
+              <button
+                type="button"
+                className="ops-btn-ghost !min-h-[34px] !text-xs"
+                onClick={() => onApplyToManual(buildDraftRequestFromDiscovered(picked, customName, customKey))}
+              >
+                <SlidersHorizontal size={12} aria-hidden="true" />
+                <span>手动调整</span>
+              </button>
+            )}
+          </div>
+          <details className="ops-disclosure">
+            <summary>修改名称或代号</summary>
+            <div className="ops-disclosure-body grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="auto-picked-name">项目名称</label>
+                <Input id="auto-picked-name" size="small" value={customName} onChange={(e) => setCustomName(e.target.value)} />
+              </div>
+              <div className="ops-field">
+                <label className="ops-field-label" htmlFor="auto-picked-key">项目代号</label>
+                <Input id="auto-picked-key" size="small" className="ops-mono" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={customKey} onChange={(e) => setCustomKey(e.target.value)} />
+              </div>
+            </div>
+          </details>
         </div>
       )}
 
       {loading && !result ? (
-        <div className="rounded-[10px] border border-line-1 bg-surface-2 p-5 text-center text-xs text-ink-3">
+        <div className="rounded-[14px] border border-line-1 bg-surface-2 p-5 text-center text-xs text-ink-3">
           正在扫描本机容器与常用端口...
         </div>
       ) : result && result.candidates.length === 0 ? (
-        <div className="rounded-[10px] border border-dashed border-line-2 p-4 text-center flex flex-col items-center gap-2">
+        <div className="rounded-[14px] border border-dashed border-line-2 p-4 text-center flex flex-col items-center gap-2">
           <span className="text-xs text-ink-2">暂未扫描到可用服务</span>
-          <span className="text-[11.5px] text-ink-3">
-            如果是云服务器或自定义端口，直接切到「粘贴地址智能探测」填网址即可。
-          </span>
+          <span className="text-[11.5px] text-ink-3">如果是云端或自定义端口，切到「自动识别」粘贴地址即可。</span>
           <div className="flex items-center gap-2 pt-1">
             <button type="button" className="ops-btn-volt !min-h-[30px] !text-xs" onClick={onSwitchToProbe}>
               <Globe size={12} aria-hidden="true" />
-              <span>去粘贴地址探测</span>
+              <span>去自动识别</span>
             </button>
             <button type="button" className="ops-btn-ghost !min-h-[30px] !text-xs" onClick={onSwitchToManual}>
               <SlidersHorizontal size={12} aria-hidden="true" />
-              <span>手动配置</span>
+              <span>手动调整</span>
             </button>
           </div>
         </div>
@@ -258,7 +279,7 @@ export function AutoDiscoverPanel({
           {result?.candidates.map((item) => (
             <div
               key={item.candidateId}
-              className={`rounded-[10px] border p-3 flex items-center justify-between gap-3 flex-wrap ${
+              className={`rounded-[14px] border p-3 flex items-center justify-between gap-3 flex-wrap ${
                 item.isSelf
                   ? 'border-line-1 bg-surface opacity-65'
                   : picked?.candidateId === item.candidateId
@@ -271,9 +292,8 @@ export function AutoDiscoverPanel({
                   <Server size={13} className={item.healthFound ? 'text-mint' : 'text-ink-3'} aria-hidden="true" />
                   <span className="text-xs font-semibold text-ink-1">{item.name}</span>
                   <span className="ops-badge ops-badge-neutral">{item.domain} · {item.protocol}</span>
-                  <span className="ops-badge ops-badge-neutral">{item.source === 'DOCKER' ? 'Docker' : '端口扫描'}</span>
-                  {item.healthFound && <span className="ops-badge ops-badge-ok">发现健康接口</span>}
-                  {item.metricsFound && <span className="ops-badge ops-badge-volt">发现指标</span>}
+                  {item.healthFound && <span className="ops-badge ops-badge-ok">健康 ✓</span>}
+                  {item.metricsFound && <span className="ops-badge ops-badge-volt">指标 ✓</span>}
                   {item.isSelf && <span className="ops-badge ops-badge-neutral">平台自身</span>}
                 </div>
                 <div className="ops-mono text-[11px] text-ink-2 break-all">{item.endpoint}</div>
@@ -285,7 +305,7 @@ export function AutoDiscoverPanel({
                   className="ops-btn-ghost !min-h-[30px] !text-xs shrink-0"
                   onClick={() => handleSelectCandidate(item)}
                 >
-                  <span>一键接入</span>
+                  <span>选择接入</span>
                 </button>
               )}
             </div>
@@ -294,7 +314,7 @@ export function AutoDiscoverPanel({
       )}
 
       <details className="ops-disclosure">
-        <summary>或扫描本机项目代码文件夹（自动读取 docker-compose / application.yml）</summary>
+        <summary>扫描本机项目代码文件夹</summary>
         <div className="ops-disclosure-body flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <Input
@@ -331,8 +351,44 @@ export function AutoDiscoverPanel({
 interface SmartProbePanelProps {
   onProbeUrl: (url: string) => Promise<UrlProbeResponse>;
   onQuickSave: (payload: ProjectUpsertRequest) => Promise<void>;
-  onApplyDraftToManual: (res: UrlProbeResponse) => void;
+  onApplyDraftToManual: (res: UrlProbeResponse, overrideProjectType?: string) => void;
   onSwitchToManual: () => void;
+}
+
+function summarizeProbeRow(
+  kind: 'HEALTH' | 'METRICS' | 'LOGS',
+  paths: UrlProbePathResult[],
+): { state: 'ok' | 'auth' | 'missing'; badge: string; detail: string } {
+  const matched = paths.find((p) => p.kind === kind && p.matched);
+  if (matched) {
+    return {
+      state: 'ok',
+      badge: '✓ 已找到',
+      detail: kind === 'LOGS' ? `${shortPath(matched.url)}（不回显正文）` : shortPath(matched.url),
+    };
+  }
+  const authHit =
+    paths.find((p) => p.kind === kind && p.authRequired) ||
+    (kind === 'HEALTH'
+      ? paths.find((p) => p.authRequired && p.url.toLowerCase().includes('/actuator'))
+      : undefined);
+  if (authHit) {
+    return {
+      state: 'auth',
+      badge: '需要令牌',
+      detail: `${shortPath(authHit.url)} · 可稍后在手动调整中补`,
+    };
+  }
+  return {
+    state: 'missing',
+    badge: kind === 'HEALTH' ? '未找到' : '✗ 可稍后补',
+    detail:
+      kind === 'HEALTH'
+        ? '未检测到标准健康接口'
+        : kind === 'METRICS'
+          ? '可选，后续可补 /metrics 或 PUSH'
+          : '可选，后续可补 /logs 或 PUSH',
+  };
 }
 
 export function SmartProbePanel({
@@ -346,22 +402,29 @@ export function SmartProbePanel({
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [result, setResult] = useState<UrlProbeResponse | null>(null);
+  const [chosenType, setChosenType] = useState('');
+  const [typeError, setTypeError] = useState<string | null>(null);
   const [customName, setCustomName] = useState('');
   const [customKey, setCustomKey] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const isTypeConfident = Boolean(result && (result.typeConfident ?? result.inferredProjectType !== 'GENERIC'));
+
   const handleProbe = async () => {
     const trimmed = urlInput.trim();
     if (!trimmed) {
-      setUrlError('请粘贴服务地址，例如 http://demo-service:18080 或 https://api.example.com');
+      setUrlError('请先粘贴服务地址，例如 https://api.example.com 或 http://demo-service:18080');
       return;
     }
     setUrlError(null);
     setProbeError(null);
+    setTypeError(null);
     setProbing(true);
     try {
       const res = await onProbeUrl(trimmed);
       setResult(res);
+      const confident = res.typeConfident ?? res.inferredProjectType !== 'GENERIC';
+      setChosenType(confident ? res.inferredProjectType : '');
       if (res.draft) {
         setCustomName(res.draft.displayName);
         setCustomKey(res.draft.projectKey);
@@ -376,14 +439,19 @@ export function SmartProbePanel({
 
   const handleConfirmProbe = async () => {
     if (!result?.draft) return;
+    if (!isTypeConfident && !chosenType) {
+      setTypeError('系统判不准项目类型，请先在下方选一个类型（或点「手动调整」）。');
+      return;
+    }
     setSaving(true);
     setProbeError(null);
+    setTypeError(null);
     try {
       const d = result.draft;
       await onQuickSave({
         projectKey: customKey.trim() || d.projectKey,
         displayName: customName.trim() || d.displayName,
-        projectType: d.projectType || 'GENERIC',
+        projectType: chosenType || d.projectType || 'GENERIC',
         sourceMode: d.sourceMode || 'NONE',
         repoRoot: null,
         gitRepoUrl: null,
@@ -411,24 +479,31 @@ export function SmartProbePanel({
     }
   };
 
+  const healthRow = result ? summarizeProbeRow('HEALTH', result.probedPaths) : null;
+  const metricsRow = result ? summarizeProbeRow('METRICS', result.probedPaths) : null;
+  const logsRow = result ? summarizeProbeRow('LOGS', result.probedPaths) : null;
+  const detailPaths = result
+    ? result.probedPaths.filter((p) => p.matched || p.authRequired || p.htmlPage || p.kind === 'ROOT')
+    : [];
+
   return (
-    <div className="flex flex-col gap-3">
-      <div className="rounded-[10px] border border-line-1 bg-code p-3.5 flex flex-col gap-2">
+    <div className="flex flex-col gap-4">
+      <div className="ops-probe-bar">
         <div className="ops-field">
-          <label className="ops-field-label" htmlFor="smart-probe-url">
-            只需粘贴一个服务地址（自动试探 /actuator/health、/health、/metrics、/logs/tail 等路径）
-          </label>
-          <div className="flex items-center gap-2">
+          <label className="ops-field-label" htmlFor="smart-probe-url">服务地址</label>
+          <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
             <Input
               id="smart-probe-url"
-              className="ops-mono"
+              size="large"
+              className="ops-mono !rounded-[12px]"
               inputMode="url"
+              enterKeyHint="go"
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
               aria-invalid={Boolean(urlError)}
               aria-describedby="smart-probe-help"
-              placeholder="例如：http://demo-service:18080 或 https://api.example.com"
+              placeholder="粘贴服务地址，如 https://api.example.com"
               value={urlInput}
               onChange={(e) => {
                 setUrlInput(e.target.value);
@@ -443,164 +518,202 @@ export function SmartProbePanel({
             />
             <button
               type="button"
-              className="ops-btn-volt !min-h-[32px] !text-xs shrink-0"
+              className="ops-btn-volt !min-h-[40px] !px-5 !rounded-[12px] !text-[13px] shrink-0"
               disabled={probing}
               onClick={() => void handleProbe()}
             >
-              <Globe size={13} aria-hidden="true" />
-              <span>{probing ? '探测中...' : '开始探测'}</span>
+              <Globe size={14} aria-hidden="true" />
+              <span>{probing ? '识别中...' : '自动识别'}</span>
             </button>
           </div>
-          <span id="smart-probe-help" className="text-[11px] text-ink-3">
-            提示：OpsPilot 若运行在 Docker 内，访问宿主机服务请用 <code className="ops-mono text-ink-2">http://host.docker.internal:端口</code> 或容器名。
+          <span id="smart-probe-help" className="text-[11.5px] text-ink-3">
+            填一个地址即可自动识别类型、健康、指标与日志；容器内访问宿主机可用 <code className="ops-mono text-ink-2">host.docker.internal</code>。
           </span>
         </div>
         {urlError && <div role="alert" className="text-xs text-flame">{urlError}</div>}
       </div>
 
       {probeError && (
-        <div
-          role="alert"
-          className="rounded-[10px] px-3 py-2 bg-[rgba(255,91,51,0.12)] border border-[rgba(255,91,51,0.40)] text-flame text-xs"
-        >
+        <div role="alert" className="rounded-[14px] px-3.5 py-2.5 bg-[rgba(255,91,51,0.12)] border border-[rgba(255,91,51,0.40)] text-flame text-xs">
           {probeError}
         </div>
       )}
 
       {result && (
-        <div className="flex flex-col gap-3" data-testid="smart-probe-result">
-          <div
-            className={`rounded-[10px] border px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap ${
-              result.overallVerdict === 'READY'
-                ? 'border-[rgba(63,207,142,0.42)] bg-[rgba(63,207,142,0.08)]'
-                : result.overallVerdict === 'PARTIAL'
-                  ? 'border-[rgba(245,165,36,0.42)] bg-[rgba(245,165,36,0.08)]'
-                  : 'border-[rgba(242,88,62,0.42)] bg-[rgba(242,88,62,0.08)]'
-            }`}
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              {result.overallVerdict === 'READY' ? (
-                <CheckCircle2 size={14} className="text-mint" aria-hidden="true" />
-              ) : result.overallVerdict === 'PARTIAL' ? (
-                <AlertTriangle size={14} className="text-amber" aria-hidden="true" />
-              ) : (
-                <XCircle size={14} className="text-flame" aria-hidden="true" />
-              )}
-              <span className="text-ink-1">
-                {result.overallVerdict === 'READY'
-                  ? `已找到健康监控接口（推断类型：${result.inferredProjectType}），可直接接入`
-                  : result.overallVerdict === 'PARTIAL'
-                    ? '服务可以连通，但缺少部分标准监控接口'
-                    : '当前地址无法连通'}
+        <div
+          aria-live="polite"
+          data-testid="smart-probe-result"
+          className={`ops-probe-card ${
+            !result.reachable
+              ? 'ops-probe-card-error'
+              : isTypeConfident && result.overallVerdict === 'READY'
+                ? 'ops-probe-card-ready'
+                : 'ops-probe-card-uncertain'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex flex-col gap-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                {!result.reachable ? (
+                  <XCircle size={16} className="text-flame shrink-0" aria-hidden="true" />
+                ) : isTypeConfident ? (
+                  <CheckCircle2 size={16} className="text-mint shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={16} className="text-amber shrink-0" aria-hidden="true" />
+                )}
+                <span className="text-[14px] font-semibold text-ink-1">
+                  {!result.reachable
+                    ? '当前地址无法连通'
+                    : isTypeConfident
+                      ? TYPE_LABELS[result.inferredProjectType] || result.inferredProjectType
+                      : '判不准项目类型'}
+                </span>
+                {result.reachable && (
+                  <span className={`ops-badge ${isTypeConfident ? 'ops-badge-ok' : 'ops-badge-warn'}`}>
+                    {isTypeConfident
+                      ? result.typeConfidence === 'MEDIUM' ? '自动推测' : '自动识别'
+                      : '请手动选择'}
+                  </span>
+                )}
+              </div>
+              <span className="text-xs text-ink-3">
+                {result.typeReason || (result.reachable ? '已完成接口扫描，请确认接入信息' : '未收到任何 HTTP 响应')}
               </span>
             </div>
-            <span className="ops-mono text-[11px] text-ink-3">{result.baseUrl}</span>
+            <span className="ops-mono text-[11px] text-ink-3 break-all">{result.baseUrl}</span>
           </div>
 
-          {/* 探到的路径清单 */}
-          <div className="rounded-[10px] border border-line-1 bg-code p-3 flex flex-col gap-1.5">
-            <div className="text-[11px] text-ink-3 font-semibold mb-0.5">
-              探测明细（仅展示命中项、需鉴权项与 HTML 误判项；未响应路径已折叠）
-            </div>
-            {result.probedPaths
-              .filter((p) => p.matched || p.authRequired || p.htmlPage || p.kind === 'ROOT')
-              .map((p) => (
-                <div key={p.url} className="flex items-start gap-2 text-xs leading-relaxed">
-                  {p.matched ? (
-                    <CheckCircle2 size={13} className="text-mint mt-0.5 shrink-0" aria-hidden="true" />
-                  ) : p.authRequired ? (
-                    <Lock size={13} className="text-amber mt-0.5 shrink-0" aria-hidden="true" />
-                  ) : p.kind === 'ROOT' && p.ok ? (
-                    <Globe size={13} className="text-ink-2 mt-0.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <AlertTriangle size={13} className="text-ink-3 mt-0.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <div className="flex flex-col min-w-0">
-                    <span className="ops-mono text-ink-1 break-all">{p.url}</span>
-                    <span className="text-[11px] text-ink-3">{p.summary} · {p.latencyMs}ms</span>
+          {result.reachable && !isTypeConfident && (
+            <fieldset className="ops-type-fieldset" data-testid="uncertain-type-picker">
+              <legend className="ops-type-legend">请选择项目类型（不替你瞎猜）</legend>
+              <div className="ops-type-grid">
+                {TYPE_OPTIONS.map((opt) => (
+                  <label key={opt.value} className="ops-type-pill">
+                    <input
+                      type="radio"
+                      name="probe-project-type"
+                      value={opt.value}
+                      checked={chosenType === opt.value}
+                      onChange={() => {
+                        setChosenType(opt.value);
+                        if (typeError) setTypeError(null);
+                      }}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+              {typeError && <div role="alert" className="text-xs text-flame mt-2">{typeError}</div>}
+            </fieldset>
+          )}
+
+          {result.reachable && healthRow && metricsRow && logsRow && (
+            <div className="ops-probe-rows">
+              {([
+                ['健康', healthRow],
+                ['指标', metricsRow],
+                ['日志', logsRow],
+              ] as const).map(([label, row]) => (
+                <div key={label} className="ops-probe-row">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {row.state === 'ok' ? (
+                      <CheckCircle2 size={15} className="text-mint shrink-0" aria-hidden="true" />
+                    ) : row.state === 'auth' ? (
+                      <Lock size={15} className="text-amber shrink-0" aria-hidden="true" />
+                    ) : (
+                      <XCircle size={15} className="text-ink-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="text-[13px] font-medium text-ink-1 shrink-0">{label}</span>
+                    <span className="ops-mono text-[11.5px] text-ink-3 truncate">{row.detail}</span>
                   </div>
+                  <span
+                    className={`ops-badge shrink-0 ${
+                      row.state === 'ok' ? 'ops-badge-ok' : row.state === 'auth' ? 'ops-badge-warn' : 'ops-badge-neutral'
+                    }`}
+                  >
+                    {row.badge}
+                  </span>
                 </div>
               ))}
-            {result.probedPaths.filter((p) => p.matched || p.authRequired || p.htmlPage || p.kind === 'ROOT').length === 0 && (
-              <div className="text-xs text-ink-3">共尝试 {result.probedPaths.length} 个路径，均未收到 HTTP 响应。</div>
-            )}
-          </div>
-
-          {/* 缺什么、怎么补 */}
-          {(result.missingItems.length > 0 || result.suggestions.length > 0) && (
-            <div className="rounded-[10px] border border-line-2 bg-surface-2 p-3 flex flex-col gap-2">
-              <div className="text-xs font-semibold text-amber">缺什么、怎么补</div>
-              {result.missingItems.length > 0 && (
-                <ul className="m-0 pl-4 text-xs text-ink-2 flex flex-col gap-1">
-                  {result.missingItems.map((m, idx) => (
-                    <li key={idx}>{m}</li>
-                  ))}
-                </ul>
-              )}
-              {result.suggestions.length > 0 && (
-                <ul className="m-0 pl-4 text-[11.5px] text-ink-3 flex flex-col gap-1 border-t border-line-1 pt-2">
-                  {result.suggestions.map((s, idx) => (
-                    <li key={idx}>{s}</li>
-                  ))}
-                </ul>
-              )}
             </div>
           )}
 
-          {/* 确认接入（仅 reachable 时展示） */}
           {result.draft ? (
-            <div className="rounded-[10px] border border-[rgba(200,247,81,0.42)] bg-[rgba(200,247,81,0.06)] p-3 flex flex-col gap-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="probe-draft-name">项目名称</label>
-                  <Input
-                    id="probe-draft-name"
-                    size="small"
-                    value={customName}
-                    onChange={(e) => setCustomName(e.target.value)}
-                  />
-                </div>
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="probe-draft-key">项目代号</label>
-                  <Input
-                    id="probe-draft-key"
-                    size="small"
-                    className="ops-mono"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={customKey}
-                    onChange={(e) => setCustomKey(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  className="ops-btn-volt !min-h-[32px] !text-xs"
-                  disabled={saving}
-                  onClick={() => void handleConfirmProbe()}
-                >
-                  {saving ? '接入中...' : '确认接入这个服务'}
-                </button>
-                <button
-                  type="button"
-                  className="ops-btn-ghost !min-h-[32px] !text-xs"
-                  onClick={() => onApplyDraftToManual(result)}
-                >
-                  <SlidersHorizontal size={12} aria-hidden="true" />
-                  <span>填入高级模式继续微调</span>
-                </button>
-              </div>
+            <div className="flex items-center gap-2.5 flex-wrap pt-0.5">
+              <button
+                type="button"
+                className="ops-btn-volt !min-h-[38px] !px-5 !rounded-[12px] !text-[13px]"
+                disabled={saving}
+                data-testid="probe-confirm-btn"
+                onClick={() => void handleConfirmProbe()}
+              >
+                {saving ? '接入中...' : '确认接入'}
+              </button>
+              <button
+                type="button"
+                className="ops-btn-ghost !min-h-[38px] !px-4 !rounded-[12px] !text-[13px]"
+                data-testid="probe-manual-btn"
+                onClick={() => onApplyDraftToManual(result, chosenType || undefined)}
+              >
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                <span>手动调整</span>
+              </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2">
-              <button type="button" className="ops-btn-ghost !min-h-[32px] !text-xs" onClick={onSwitchToManual}>
-                <SlidersHorizontal size={12} aria-hidden="true" />
-                <span>改用手动高级模式填写</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                className="ops-btn-ghost !min-h-[36px] !px-4 !rounded-[12px] !text-xs"
+                onClick={onSwitchToManual}
+              >
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                <span>手动调整</span>
               </button>
             </div>
           )}
+
+          <details className="ops-disclosure">
+            <summary>
+              {result.reachable ? '修改名称 / 查看识别依据与补充建议' : '查看排查建议'}
+            </summary>
+            <div className="ops-disclosure-body flex flex-col gap-3">
+              {result.draft && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="probe-draft-name">项目名称</label>
+                    <Input id="probe-draft-name" size="small" value={customName} onChange={(e) => setCustomName(e.target.value)} />
+                  </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="probe-draft-key">项目代号</label>
+                    <Input id="probe-draft-key" size="small" className="ops-mono" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={customKey} onChange={(e) => setCustomKey(e.target.value)} />
+                  </div>
+                </div>
+              )}
+              {result.detectedSignals && result.detectedSignals.length > 0 && (
+                <div className="text-xs text-ink-2">
+                  识别依据：{result.detectedSignals.join('、')}
+                </div>
+              )}
+              {(result.missingItems.length > 0 || result.suggestions.length > 0) && (
+                <div className="flex flex-col gap-1 text-xs text-ink-3">
+                  <div className="font-semibold text-amber">缺什么、怎么补</div>
+                  <ul className="m-0 pl-4 flex flex-col gap-1">
+                    {result.missingItems.map((m, i) => <li key={`m-${i}`} className="text-ink-2">{m}</li>)}
+                    {result.suggestions.map((s, i) => <li key={`s-${i}`}>{s}</li>)}
+                  </ul>
+                </div>
+              )}
+              {detailPaths.length > 0 && (
+                <div className="flex flex-col gap-1 text-[11px] text-ink-3 border-t border-line-1 pt-2">
+                  {detailPaths.map((p) => (
+                    <div key={p.url} className="ops-mono break-all">
+                      {shortPath(p.url)} — {p.summary} ({p.latencyMs}ms)
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </details>
         </div>
       )}
     </div>

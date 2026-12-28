@@ -25,9 +25,14 @@ import {
   APP_VERSION,
   REPO_URL,
   checkForUpdates,
+  clearPendingUpdate,
+  installUpdate,
+  isDesktopApp,
   openExternalUrl,
   requestNotificationPermission,
   sendSystemNotification,
+  type UpdateInfo,
+  type UpdateProgress,
 } from './api/desktopBridge';
 import {
   checkBackendHealth,
@@ -44,6 +49,7 @@ import { CommandPalette, type CommandPaletteItem } from './components/CommandPal
 import { LoginModal } from './components/LoginModal';
 import { OnboardingWizardModal, shouldAutoOpenOnboarding } from './components/OnboardingWizardModal';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateModal } from './components/UpdateModal';
 import { UserGuideModal } from './components/UserGuideModal';
 import { AgentTimelineStage } from './components/AgentTimelineStage';
 import { ChaosLabView } from './components/ChaosLabView';
@@ -418,6 +424,13 @@ export default function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => shouldAutoOpenOnboarding());
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  // 仅记在内存：点「稍后再说」本次运行不再弹窗，下次启动重新提醒
+  const dismissedUpdateVersionRef = useRef<string | null>(null);
 
   // 系统通知开关（默认开启，持久化到 localStorage）
   const [notifyOn, setNotifyOn] = useState<boolean>(() => {
@@ -673,6 +686,30 @@ export default function App() {
       clearScheduledTimers();
     };
   }, [clearScheduledTimers, clearStateForLiveSwitch, refreshLiveData, showToast]);
+
+  // 桌面端启动时自动检查 GitHub Releases 更新清单；离线或未发清单时静默忽略
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      checkForUpdates(APP_VERSION, { silent: true })
+        .then((info) => {
+          if (!active || !info.hasUpdate) return;
+          if (dismissedUpdateVersionRef.current === info.latest) return;
+          setPendingUpdate(info);
+          setUpdateError(null);
+          setUpdateProgress(null);
+          setUpdateModalOpen(true);
+        })
+        .catch(() => {
+          // 启动静默检查失败不打扰用户（仍可在设置里手动检查）
+        });
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   // 演示模式下低频探测本地后端是否上线，首次检测到上线时提示可切换直连
   useEffect(() => {
@@ -2085,11 +2122,44 @@ export default function App() {
     showToast('已开启系统通知：等你确认、诊断结论与新工单会提醒你');
   };
 
+  const handleOpenUpdateModal = useCallback((info: UpdateInfo) => {
+    setSettingsOpen(false);
+    setPendingUpdate(info);
+    setUpdateError(null);
+    setUpdateProgress(null);
+    setUpdateModalOpen(true);
+  }, []);
+
+  const handleDismissUpdate = useCallback(() => {
+    if (updateInstalling) return;
+    if (pendingUpdate?.latest) {
+      dismissedUpdateVersionRef.current = pendingUpdate.latest;
+    }
+    setUpdateModalOpen(false);
+    setUpdateError(null);
+    setUpdateProgress(null);
+    void clearPendingUpdate();
+  }, [pendingUpdate, updateInstalling]);
+
+  const handleInstallPendingUpdate = useCallback(async () => {
+    if (!pendingUpdate || updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    setUpdateProgress({ phase: 'downloading', downloadedBytes: 0, totalBytes: null, percent: 0 });
+    try {
+      await installUpdate(pendingUpdate, setUpdateProgress);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setUpdateInstalling(false);
+      setUpdateProgress(null);
+    }
+  }, [pendingUpdate, updateInstalling]);
+
   const handleQuickCheckUpdate = async () => {
     try {
       const info = await checkForUpdates(APP_VERSION);
       if (info.hasUpdate) {
-        showToast(`发现新版本 v${info.latest}（当前 v${APP_VERSION}），可在「设置 · 关于与更新」中一键更新`);
+        handleOpenUpdateModal(info);
       } else {
         showToast(`当前已是最新版本 v${APP_VERSION}`);
       }
@@ -2820,7 +2890,7 @@ export default function App() {
       />
 
       <OnboardingWizardModal
-        open={onboardingOpen}
+        open={onboardingOpen && !updateModalOpen}
         mode={mode}
         authUser={authUser}
         onClose={() => setOnboardingOpen(false)}
@@ -2841,6 +2911,7 @@ export default function App() {
         notifyOn={notifyOn}
         onToggleNotify={handleToggleNotify}
         onShowToast={showToast}
+        onOpenUpdateModal={handleOpenUpdateModal}
         onSaved={async (savedBase, online) => {
           setSettingsOpen(false);
           setBackendOnline(online);
@@ -2877,6 +2948,18 @@ export default function App() {
           } catch (err) {
             showToast(`已登录，但拉取真实后端数据失败：${err instanceof Error ? err.message : String(err)}`);
           }
+        }}
+      />
+
+      <UpdateModal
+        open={updateModalOpen}
+        updateInfo={pendingUpdate}
+        installing={updateInstalling}
+        progress={updateProgress}
+        error={updateError}
+        onDismiss={handleDismissUpdate}
+        onInstall={() => {
+          void handleInstallPendingUpdate();
         }}
       />
 

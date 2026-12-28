@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.common.exception.BizException;
 import com.opspilot.common.exception.ErrorCode;
+import com.opspilot.project.OnboardingFrameworkFingerprint.SignalSample;
+import com.opspilot.project.OnboardingFrameworkFingerprint.TypeDecision;
 import com.opspilot.project.TargetProjectModels.LocalDiscoveredService;
 import com.opspilot.project.TargetProjectModels.LocalDiscoveryResponse;
 import com.opspilot.project.TargetProjectModels.LogSourceConfig;
@@ -97,6 +99,7 @@ public class ProjectOnboardingService {
             new ProbePathSpec("HEALTH", "/ready"),
             new ProbePathSpec("HEALTH", "/readyz"),
             new ProbePathSpec("HEALTH", "/api/health"),
+            new ProbePathSpec("HEALTH", "/livez"),
             new ProbePathSpec("HEALTH", "/ping"),
             new ProbePathSpec("METRICS", "/actuator/prometheus"),
             new ProbePathSpec("METRICS", "/metrics"),
@@ -104,6 +107,10 @@ public class ProjectOnboardingService {
             new ProbePathSpec("LOGS", "/logs/tail"),
             new ProbePathSpec("LOGS", "/logs"),
             new ProbePathSpec("LOGS", "/api/logs"),
+            new ProbePathSpec("FINGERPRINT", "/actuator"),
+            new ProbePathSpec("FINGERPRINT", "/actuator/info"),
+            new ProbePathSpec("FINGERPRINT", "/openapi.json"),
+            new ProbePathSpec("FINGERPRINT", "/docs"),
             new ProbePathSpec("ROOT", "/")
     );
 
@@ -122,7 +129,16 @@ public class ProjectOnboardingService {
     record DockerContainerRow(String name, String image, List<Integer> hostPorts, String state) {
     }
 
-    private record RawHttpResult(int statusCode, String contentType, String serverHeader, String body, long latencyMs, String error) {
+    private record RawHttpResult(
+            int statusCode,
+            String contentType,
+            Map<String, String> headers,
+            String body,
+            long latencyMs,
+            String error) {
+        String serverHeader() {
+            return headers == null ? "" : headers.getOrDefault("server", "");
+        }
     }
 
     @Autowired
@@ -193,7 +209,7 @@ public class ProjectOnboardingService {
                     ? "已扫描本机 Docker，暂未发现对外映射端口的运行中容器；同时扫描常用端口。"
                     : "已扫描本机 Docker 容器并结合常用端口探测。";
         } else {
-            dockerNote = "当前后端运行环境无法直接调用 Docker（容器内未挂载 docker.sock 或未安装 docker CLI），已自动改为探测常用服务端口；云端或远端服务建议使用「粘贴地址智能探测」。";
+            dockerNote = "当前后端运行环境无法直接调用 Docker（容器内未挂载 docker.sock 或未安装 docker CLI），已自动改为探测常用服务端口；云端或远端服务建议使用「自动识别」。";
         }
 
         // 并发探测常用端口（host.docker.internal + 127.0.0.1），只补入 Docker 未覆盖的端口
@@ -256,8 +272,11 @@ public class ProjectOnboardingService {
         }
 
         // 兜底路由检测：若服务对不存在的随机路径也返回 200 + 相同纯文本（如 "ok"），不要误判为真实监控接口
+        // 同时复用该 404/错误响应参与框架指纹判定，零额外请求
         String canaryPath = "/__opspilot_probe_404_check__";
-        RawHttpResult canaryRaw = doHttpGet(baseUrl + canaryPath, 1000);
+        String canaryUrl = baseUrl + canaryPath;
+        securityValidator.validateRemoteHttpUrl(canaryUrl, "探测地址");
+        RawHttpResult canaryRaw = doHttpGet(canaryUrl, 1000);
         String canaryBody = (canaryRaw.statusCode() >= 200 && canaryRaw.statusCode() < 300 && canaryRaw.body() != null)
                 ? canaryRaw.body().strip()
                 : null;
@@ -276,7 +295,7 @@ public class ProjectOnboardingService {
         List<ProbeEvaluation> evals = futures.stream().map(CompletableFuture::join).toList();
         List<UrlProbePathResult> results = evals.stream().map(ProbeEvaluation::result).toList();
 
-        boolean reachable = results.stream().anyMatch(r -> r.httpStatus() > 0);
+        boolean reachable = results.stream().anyMatch(r -> r.httpStatus() > 0) || canaryRaw.statusCode() > 0;
         UrlProbePathResult bestHealth = results.stream()
                 .filter(r -> "HEALTH".equals(r.kind()) && r.matched())
                 .findFirst()
@@ -293,12 +312,25 @@ public class ProjectOnboardingService {
                 .anyMatch(r -> "LOGS".equals(r.kind()) && r.authRequired());
         boolean healthAuthRequired = results.stream()
                 .anyMatch(r -> "HEALTH".equals(r.kind()) && r.authRequired());
+        boolean metricsAuthRequired = results.stream()
+                .anyMatch(r -> "METRICS".equals(r.kind()) && r.authRequired());
+        boolean actuatorAuthRequired = results.stream()
+                .anyMatch(r -> r.url().toLowerCase(Locale.ROOT).contains("/actuator") && r.authRequired());
+        boolean nonStandardCustomHit = results.stream()
+                .anyMatch(r -> "CUSTOM".equals(r.kind()) && r.httpStatus() >= 200 && r.httpStatus() < 300 && !r.htmlPage());
 
-        String inferredType = evals.stream()
-                .map(ProbeEvaluation::projectTypeHint)
-                .filter(h -> h != null && !h.isBlank() && !"GENERIC".equals(h))
-                .findFirst()
-                .orElse("GENERIC");
+        List<SignalSample> samples = new ArrayList<>();
+        if (canaryRaw.statusCode() > 0) {
+            samples.add(new SignalSample("CANARY", canaryPath, canaryRaw.statusCode(),
+                    canaryRaw.contentType(), canaryRaw.headers(), canaryRaw.body()));
+        }
+        for (ProbeEvaluation eval : evals) {
+            if (eval.sample() != null) {
+                samples.add(eval.sample());
+            }
+        }
+        TypeDecision decision = OnboardingFrameworkFingerprint.decide(reachable, samples);
+        String inferredType = decision.projectType();
 
         List<String> missingItems = new ArrayList<>();
         List<String> suggestions = new ArrayList<>();
@@ -311,23 +343,34 @@ public class ProjectOnboardingService {
             }
             suggestions.add("确认协议是否正确（http:// 与 https://）。");
         } else {
+            if (!decision.confident()) {
+                suggestions.add("项目类型暂未确定：请直接在确认卡上选择类型（或点「手动调整」），系统不会替你瞎猜。");
+            }
             if (bestHealth == null) {
-                if (healthAuthRequired) {
+                if (healthAuthRequired || actuatorAuthRequired) {
                     missingItems.add("健康检查接口需要鉴权（返回 401/403）");
-                    suggestions.add("建议放行只读健康检查路径（/health 或 /actuator/health），或在「手动高级模式」保存后配鉴权头。");
+                    suggestions.add("建议放行只读健康检查路径（/health 或 /actuator/health），或点「手动调整」配鉴权头。");
                 } else {
-                    missingItems.add("未发现标准健康检查接口（已尝试 /actuator/health、/health、/healthz、/ready、/api/health、/ping）");
+                    missingItems.add("未发现标准健康检查接口（已尝试 /actuator/health、/health、/healthz、/ready、/livez、/api/health、/ping）");
                     suggestions.add("建议给服务加上 /health 返回 {\"status\":\"UP\"}（Spring Boot 开启 Actuator 即可暴露 /actuator/health）。");
                 }
             }
+            if (nonStandardCustomHit && bestHealth == null) {
+                suggestions.add("你粘贴的自定义路径有返回但不是标准健康格式；如需用它监测，可点「手动调整」指定。");
+            }
             if (bestMetrics == null) {
-                missingItems.add("未发现监控指标接口（已尝试 /actuator/prometheus、/metrics、/prometheus）");
-                suggestions.add("可选：如需 CPU/内存/连接池/QPS 诊断，建议暴露 Prometheus 格式的 /metrics，或用 PUSH 方式上报到 /api/ingest/prometheus。");
+                if (metricsAuthRequired) {
+                    missingItems.add("监控指标接口需要访问令牌（返回 401/403）");
+                    suggestions.add("可在「手动调整」中为指标地址配置鉴权，或改用 PUSH 上报到 /api/ingest/prometheus。");
+                } else {
+                    missingItems.add("未发现监控指标接口（已尝试 /actuator/prometheus、/metrics、/prometheus）");
+                    suggestions.add("可选：如需 CPU/内存/连接池/QPS 诊断，建议暴露 Prometheus 格式的 /metrics，或用 PUSH 上报到 /api/ingest/prometheus。");
+                }
             }
             if (bestLogs == null) {
                 if (logsAuthRequired) {
                     missingItems.add("日志接口需要访问令牌（返回 401/403）");
-                    suggestions.add("保护日志接口是好习惯：先点「确认接入」，再到「手动高级模式 → 高级配置」为日志源填上鉴权环境变量（如 X-Test-Token:你的环境变量名）。");
+                    suggestions.add("保护日志接口是好习惯：先点「确认接入」，后续在「手动调整」填上鉴权环境变量即可（如 X-Test-Token:你的环境变量名）。");
                 } else {
                     missingItems.add("未发现免鉴权日志接口（已尝试 /logs/tail、/logs、/api/logs）");
                     suggestions.add("可选：如需根异常堆栈定位，建议让服务把错误日志 PUSH 到 /api/ingest/jsonlog（不暴露公网日志端点更安全）。");
@@ -356,6 +399,10 @@ public class ProjectOnboardingService {
                 reachable,
                 overallVerdict,
                 inferredType,
+                decision.confident(),
+                decision.confidence(),
+                decision.reason(),
+                decision.detectedSignals(),
                 results,
                 missingItems,
                 suggestions,
@@ -363,7 +410,7 @@ public class ProjectOnboardingService {
         );
     }
 
-    private record ProbeEvaluation(UrlProbePathResult result, String projectTypeHint) {
+    private record ProbeEvaluation(UrlProbePathResult result, SignalSample sample) {
     }
 
     private ProbeEvaluation evaluateProbePath(String url, ProbePathSpec spec, String canaryBody) {
@@ -381,20 +428,40 @@ public class ProjectOnboardingService {
         String body = raw.body() == null ? "" : raw.body();
         String trimmed = body.strip();
         boolean matchesCanary = canaryBody != null && !canaryBody.isEmpty() && canaryBody.equals(trimmed);
-        String typeHint = inferProjectType(null, raw.serverHeader(), body);
+        SignalSample sample = new SignalSample(spec.kind(), spec.path(), code, raw.contentType(), raw.headers(), body);
 
         if (authRequired) {
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, code, false, true, false, false, raw.latencyMs(),
                             "HTTP " + code + "（接口存在，需要鉴权令牌）"),
-                    typeHint);
+                    sample);
+        }
+
+        if ("FINGERPRINT".equals(spec.kind())) {
+            String note;
+            if (code >= 200 && code < 300 && !matchesCanary) {
+                if (spec.path().equals("/openapi.json") && trimmed.startsWith("{") && trimmed.contains("\"openapi\"")) {
+                    note = "HTTP " + code + " · 检测到 OpenAPI 描述（仅用于识别类型）";
+                } else if (spec.path().equals("/actuator") && trimmed.startsWith("{") && trimmed.contains("\"_links\"")) {
+                    note = "HTTP " + code + " · 检测到 Spring Actuator 索引（仅用于识别类型）";
+                } else if (spec.path().equals("/docs") && htmlPage) {
+                    note = "HTTP " + code + " · 检测到接口文档页（仅用于识别类型）";
+                } else {
+                    note = "HTTP " + code + "（辅助识别探测）";
+                }
+            } else {
+                note = "HTTP " + code + "（未命中辅助特征）";
+            }
+            return new ProbeEvaluation(
+                    new UrlProbePathResult(spec.kind(), url, code, code >= 200 && code < 400, false, htmlPage, false, raw.latencyMs(), note),
+                    sample);
         }
 
         if (htmlPage) {
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, code, code < 400, false, true, false, raw.latencyMs(),
                             "HTTP " + code + "（返回了 HTML 页面，不是监控接口）"),
-                    typeHint);
+                    sample);
         }
 
         if ("HEALTH".equals(spec.kind())) {
@@ -403,38 +470,32 @@ public class ProjectOnboardingService {
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
                                 "HTTP " + code + "（返回与不存在路径相同的兜底文本，不是独立健康接口）"),
-                        typeHint);
+                        sample);
             }
             String healthStatus = detectHealthStatus(body, code, spec.path());
             if (healthStatus != null) {
-                if (spec.path().contains("/actuator/") && isJson) {
-                    typeHint = "JAVA_SPRING";
-                }
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, code >= 200 && code < 400, false, false, true, raw.latencyMs(),
                                 "HTTP " + code + " · 识别为健康接口（status=" + healthStatus + "）"),
-                        typeHint);
+                        sample);
             }
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
                             "HTTP " + code + "（未识别到健康状态字段）"),
-                    typeHint);
+                    sample);
         }
 
         if ("METRICS".equals(spec.kind())) {
             if (!matchesCanary && code >= 200 && code < 300 && isPrometheusMetrics(body)) {
-                if (spec.path().contains("/actuator/")) {
-                    typeHint = "JAVA_SPRING";
-                }
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, true, false, false, true, raw.latencyMs(),
                                 "HTTP " + code + " · 识别为 Prometheus 指标接口"),
-                        typeHint);
+                        sample);
             }
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
                             "HTTP " + code + "（未识别为 Prometheus 指标格式）"),
-                    typeHint);
+                    sample);
         }
 
         if ("LOGS".equals(spec.kind())) {
@@ -442,7 +503,7 @@ public class ProjectOnboardingService {
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
                                 "HTTP " + code + "（返回与不存在路径相同的兜底文本，不是日志接口）"),
-                        typeHint);
+                        sample);
             }
             if (code >= 200 && code < 300 && looksLikeLogPayload(trimmed)) {
                 int lineCount = body.split("\\R").length;
@@ -450,12 +511,12 @@ public class ProjectOnboardingService {
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, true, false, false, true, raw.latencyMs(),
                                 "HTTP " + code + " · 识别为日志接口（" + fmt + "，约 " + lineCount + " 行；不回显正文）"),
-                        typeHint);
+                        sample);
             }
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
                             "HTTP " + code + "（返回内容无日志特征）"),
-                    typeHint);
+                    sample);
         }
 
         // ROOT / other custom URL
@@ -463,7 +524,7 @@ public class ProjectOnboardingService {
         String summary = ok ? "HTTP " + code + "（服务可连通）" : "HTTP " + code + "（服务异常）";
         return new ProbeEvaluation(
                 new UrlProbePathResult(spec.kind(), url, code, ok, false, htmlPage, false, raw.latencyMs(), summary),
-                typeHint);
+                sample);
     }
 
     private LocalDiscoveredService probeCommonPort(PortSpec spec, List<String> hosts) {
@@ -752,7 +813,7 @@ public class ProjectOnboardingService {
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofMillis(timeoutMs))
-                    .header("User-Agent", "OpsPilot-Probe/1.14")
+                    .header("User-Agent", "OpsPilot-Probe/1.16")
                     .GET()
                     .build();
             HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
@@ -763,11 +824,11 @@ public class ProjectOnboardingService {
             }
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
             String ct = resp.headers().firstValue("content-type").orElse("");
-            String srv = resp.headers().firstValue("server").orElse("");
-            return new RawHttpResult(resp.statusCode(), ct, srv, body, elapsed, null);
+            Map<String, String> safeHeaders = OnboardingFrameworkFingerprint.extractSafeHeaders(resp.headers());
+            return new RawHttpResult(resp.statusCode(), ct, safeHeaders, body, elapsed, null);
         } catch (Exception ex) {
             long elapsed = Math.max(1L, System.currentTimeMillis() - start);
-            return new RawHttpResult(0, "", "", "", elapsed, ex.getMessage() != null ? ex.getMessage() : "connect failed");
+            return new RawHttpResult(0, "", Map.of(), "", elapsed, ex.getMessage() != null ? ex.getMessage() : "connect failed");
         }
     }
 
