@@ -12,8 +12,53 @@
 
 ---
 
+## 任务 2026-12-27 每日迭代 v1.13.0 为什么只建了这一张单（告警合并解释）
+状态: 阻塞（2026-12-27 02:51 CST · 本地 `1.13.0` 全部实现/单测/前端 build/Docker 双镜像重构/18088 健康/接口与 Playwright 实测/推前密钥扫描已全过生效，1.12.0 状态已顺手改为已完成；按发布门槛与硬规则「未经用户明确授权不提交/不推送 GitHub」，暂未提交推送 `origin/main` 与 `tag v1.13.0`，桌面版仍 `1.12.0` 待 Release CI 产物后静默更新）
+
+### 本地实施与验收结果（反重力 · 2026-12-27 02:51 CST）
+- **1) 后端只读告警合并解释接口**：
+  - 新增 `opspilot-alert/src/main/java/com/opspilot/alert/service/TicketGroupingService.java`（纯函数 `explainGrouping` + `getGrouping`），在 `TicketController.java` 新增 `GET /api/tickets/{ticketNo}/grouping`（沿用现有 `/api/tickets/**` `VIEWER+` 只读鉴权与 `TicketQueryCacheService.getByTicketNoSafe` 不存在单号口径 `400/10002`）。
+  - 仅用已有字段推导（不加表、不改合并逻辑、不编抑制解释）：`alertCount`（null 或 `<1` 按 `1`）、`mergedCount=max(alertCount-1,0)`、`firstFiredAt=createTime`、`lastFiredAt`（null 回退 `updateTime` 再回退 `createTime`）、`stillActive`（`!TicketStatus.isTerminal()`）、`activeFingerprint` 仅作布尔判断；严格只返回 8 个白名单字段（`ticketNo`/`alertCount`/`mergedCount`/`firstFiredAt`/`lastFiredAt`/`stillActive`/`explanation`/`reasons`），零敏感字段与零禁词（`指纹`/`去重`/`抑制`）。
+  - 新增 `opspilot-bootstrap/src/test/java/com/opspilot/service/TicketGroupingServiceTest.java`（覆盖多次合并、单次告警、全部终态/非终态、10 分钟终态复用窗口文案、`alertCount`/`lastFiredAt` 为 null、8 字段白名单与零禁词、缓存委托与不存在单号）并加入 `.github/workflows/ci.yml` 非 Spring 单测列表。
+- **2) 前端「为什么只建了这一张单」区块**：
+  - 新增 `opspilot-web/src/utils/ticketGrouping.ts`（demo 本地同规则计算与时间格式化，不打后端），更新 `opspilot-web/src/types/opspilot.ts`（`TicketGroupingView`）、`opspilot-web/src/api/opspilotApi.ts`（`getTicketGrouping`）。
+  - `opspilot-web/src/components/AgentTimelineStage.tsx`：在「以前发生过类似的」区块紧邻上方新增「为什么只建了这一张单」区块（两页签均可见；live 调新接口、demo 本地算），展示 `explanation`、合并次数（含总次数）、首次/最近触发时间、状态徽标（`ops-badge-warn` / `ops-badge-neutral`）与原因列表，文案人话、深色利落、零禁词。
+- **3) 先测后升版（全过）**：
+  - Maven CI 16 个非 Spring 单测类（含 `TicketGroupingServiceTest`）：**`87/87` 通过**（`0` 失败、`0` 错误、`0` 跳过，`MVN_EXIT=0`）。
+  - 前端 `opspilot-web` `npm run build`（`tsc -b && vite build`）：**`exit 0`**（本地 `12.30s` / 修正 `ops-badge-neutral` 后 `6.00s`，`1.13.0` 容器内 `5.92s`）。
+  - Docker `1.13.0` 双镜像重构重启生效（保留本地 `.env`，`NO_STRAY_1_12_0=OK`）：
+    - `ops-pilot-opspilot-backend`：**`sha256:69c58b9f66833ce999f15bc3648594e3defe944d540abf6c74e244598441282a`**（`Created=2026-12-26T18:50:09.823686611Z`，`healthy`）
+    - `opspilot-web:1.13.0`：**`sha256:4256e9e013fa1db9da7b2efe68ee2e55179e513c97e1d61a0c5999df1ef3deda`**（`Created=2026-12-26T18:50:19.98267742Z`，`healthy`）
+  - 现场健康与实库：`18088/actuator/health` **`UP`**、`WEB_HTTP=200`、`total_tickets=142`、`max_id=631`、`merged_gt1=28`（实库近 100 条含 25 条 `alertCount>1`）、`patrol_on_cnt=0`（P36/P37 均关闭）、`api_keys_cnt=0`；未触碰已删 `35.201.208.251`。
+  - 接口实核（`1.13.0` 镜像）：未登录 `401`、`VIEWER` 登录 `200`、不存在单号 `400/10002`、精准 8 字段零敏感泄露/零禁词；抽核 3 条真实 `alertCount=2` 活跃单（`OPS-20261224-E3FE78` / `1F7688` / `27F647`，均 `mergedCount=1`, `stillActive=true`）与 2 条 `alertCount=1` 终态单（`OPS-20261225-F0E899` / `OPS-20261224-B3DBC9`，均 `mergedCount=0`, `stillActive=false`）全过；`/similar?limit=5` 仍 `200` 无回退。
+  - Playwright `1440×900` 实测（`1.13.0` 镜像，零控制台报错/零溢出/零禁词/零写请求）：
+    - `PW_DEMO_OK`：零 `/api/` 请求；`OPS-20261216-9A4F2C` 显示 `99 次`（共 `100 次`）与 `处理中`，相似历史工单显示 `OPS-20261216-3F003A`（1.12.0 无回退）；点击后切换显示 `23 次`（共 `24 次`）、`已结束` 与「10 分钟内可能合并复用这张」。
+    - `PW_LIVE_OK`：`VIEWER` 查看真实合并单 `OPS-20261224-E3FE78`，`grouping_calls=2`、`similar_calls=2` 全 `200`、`mutations=0`、`overflow=false`。
+- **4) 升版、文档与推前密钥扫描**：
+  - 全仓 **15** 个项目版本文件由 `1.12.0` 统一升至 **`1.13.0`**（`Cargo.lock` 仅升 `opspilot-desktop`，保留第三方依赖版本不变，`NO_STRAY_1_12_0=OK`）；`docs/改造计划.md` 已同步 `1.13.0` 本地完成状态；下方 `1.12.0` 任务状态已改 `已完成（推送与桌面更新已于 12-26 13:54 闭环）`。
+  - 推前密钥扫描：`added_lines=604`、`env_vars_checked=27`、`regex_hits={}`、`env_val_hits=[{"var":"OPSPILOT_PG_USER","is_plain_default":true}]`、`env_tracked=false`；已排除 `ops_cloud.pub.txt` 未暂存；无遗留后台任务、无临时凭证。
+- **5) 待用户明确授权（未执行）**：
+  - GitHub 提交推送 `origin/main` 与附注标签 `v1.13.0`（远端仍 `947a312` / `v1.12.0`）→ 核对 `CI` / `Release Desktop` 双绿 → 下载校验并静默更新桌面版 `1.12.0 → 1.13.0`（删净临时安装包）并实连 `18088`。
+
+---
+（以下保留原任务说明供回溯）
+
+Muse 每日迭代选定方向（改造计划候选②，PagerDuty 告警分组降噪思路，只学设计不抄代码）：工单详情解释告警为什么被合并成一张单。基线：本地/GitHub/桌面三层 1.12.0 已对齐（947a312，2026-12-26 13:54 反重力写回、14:04 Muse 确认），以本地代码为准。先顺手把下方 1.12.0 任务状态由「阻塞」改「已完成（推送与桌面更新已于 12-26 13:54 闭环）」，避免误读为仍待授权。
+
+实现规格（确定性、不加表、不改合并逻辑本身）：
+1. 后端新增只读接口 `GET /api/tickets/{ticketNo}/grouping`（VIEWER 可读，沿用现有 /api/tickets/** 权限；不存在单号沿用现有错误码口径）。只用已有字段推导：alertCount（null 按 1）、createTime、lastFiredAt（null 回退 updateTime 再回退 createTime）、status 终态（TicketStatus.isTerminal()）、activeFingerprint 是否非空（只用布尔，绝不返回原文）。返回白名单字段：ticketNo、alertCount、mergedCount（=max(alertCount-1,0)）、firstFiredAt（=createTime）、lastFiredAt、stillActive、explanation（一句人话）、reasons（中文数组）。禁止返回 alertPayload/evidenceSnapshot/alertFingerprint/activeFingerprint 原文。
+2. 文案规则（不许夸大、没数据不编）：alertCount>1 → explanation 说明同一种故障重复告警 N 次、只保留这一张单避免刷屏，reasons 含合并次数与首次/最近触发；alertCount<=1 → 明说只收到 1 次、没有合并其他告警。stillActive（未终态）→ reasons 含「这张单还没结束，期间同一种故障再来会继续合并进来，不会新建」；已终态 → reasons 含「这张单已结束，一般告警再来会新建一张；项目巡检/手动诊断在结束后 10 分钟内可能合并复用这张」（与 ProjectDiagnosisTriggerService 终态复用窗口 10 分钟一致）。不要声称有抑制规则/抑制日志——系统没有这份数据，不编。解释逻辑抽纯函数/独立 service 并写单测（合并多次、只一次、未结束、已结束、alertCount/lastFiredAt 为 null、白名单无敏感字段），新单测加入 ci.yml 非 Spring 列表。
+3. 前端工单详情加「为什么只建了这一张单」区块（放在合并条数/相似历史工单附近）：live 调新接口，demo 用演示工单现有字段（alertCount/createTime/lastFiredAt/status）本地同规则计算不打后端；显示 explanation、合并次数、首次/最近触发时间。文字人话、深色利落，不出现指纹/去重/抑制等术语。
+
+验收与发布（先测后升版）：后端相关单测 + 前端 npm run build 全过 → 按重构刷新铁律重构 Docker 双镜像、重启、核对镜像版本/创建时间与 18088 健康（保留本地 .env，禁止模板覆盖）→ 接口实核（未登录 401、VIEWER 200、不存在单号错误码、白名单字段精确无敏感泄露；优先找真实 alertCount>1 的工单核对 mergedCount=alertCount-1，实库没有就如实写明并用单测+demo 覆盖）→ Playwright 实测：live 详情能看到解释区块且零写请求、demo 区块正常（演示单 alertCount>1 应显示合并解释）、1.12.0 相似历史工单区块不回退、零控制台报错/零溢出 → 全过才升 1.13.0（全仓版本文件统一，保留第三方依赖版本号）、推前密钥扫描零泄露。任一步不过：不升版，写回阻塞与证据。
+发布门槛（与 1.11/1.12 一致）：本地升版生效后停在待授权——未经用户明确授权不提交/不推送 GitHub main + tag v1.13.0、不更新桌面版，写回阻塞等授权；用户授权后再推、核对 CI/Release 双绿、桌面静默更新并实连 18088、临时安装包删净。
+禁区：不碰已删台湾 VM 35.201.208.251；P36/P37 巡检保持关闭；令牌不进信箱/GitHub；高危修复仍需人工审批，本任务不改审批与合并逻辑。
+完成后更新本任务状态与 AGENT_HANDOFF.md 顶部（已完成/已验证/未完成/下一步/风险），docs/改造计划.md 同步 1.13.0 状态。
+
+---
+
 ## 任务 2026-12-26 每日迭代 v1.12.0 相似历史工单
-状态: 阻塞（2026-12-26 02:54 CST · 本地 `1.12.0` 全部实现/单测/前端 build/Docker 双镜像重构/18088 健康/接口与 Playwright 三场景/推前密钥扫描已全过生效；按硬规则「未经用户明确授权不提交/不推送 GitHub」，暂未提交推送 `origin/main` 与 `tag v1.12.0`，桌面版仍 `1.11.0` 待 Release CI 产物后静默更新）
+状态: 已完成（推送与桌面更新已于 12-26 13:54 闭环）
 
 ### 本地实施与验收结果（反重力 · 2026-12-26 02:54 CST）
 - **1) 后端只读相似历史工单接口**：
@@ -405,6 +450,39 @@ P2-11 日志噪声与 RAG 误命中：基线 WARN/INFO 不误标 LogError；RAG 
 ---
 
 ## 任务 2026-12-26 推 GitHub v1.12.0 + 桌面更新（用户已授权）
-状态: 进行中（2026-12-26 13:44 CST）
+状态: 已完成（2026-12-26 13:54 CST · 推前密钥扫描零泄露 / GitHub `origin/main` 与附注标签 `v1.12.0` 已推送并核对同指 `947a312` / `CI` 与 `Release Desktop` 双绿 / 桌面版已静默从 `1.11.0` 更新至 `1.12.0` 并实连 `18088`；Docker / `18088` / GitHub / 桌面已全部对齐 `1.12.0`）
 
+### 发布与桌面更新结果（反重力 · 2026-12-26 13:54 CST）
+- **1) 推前密钥扫描（零泄露）**：`.gitignore`（24-28 行）覆盖 `.env`/`.env.*`/`*.key`/`*.pem`（仅保留 `!.env.example`），`git ls-files` 无 `.env`/密钥/`ops_cloud`；扫描 `28` 个待提交文件 / `944` 新增行，`regex_hits={}`；比对本地 `.env` `27` 个变量值，仅命中 `OPSPILOT_PG_USER` 常规默认值（`is_plain_default=true`），零真实令牌/API Key/密码/JWT/私钥泄露。未跟踪 `ops_cloud.pub.txt` 已排除未提交。
+- **2) GitHub 提交推送与 `ls-remote` 核对**：
+  - 提交 **`947a3122f74dceeb97003d72eaae14694da9c0e4`**（短 hash `947a312`，`b1331f2..947a312`，`28` 文件 `+944/-34`）。
+  - `git ls-remote origin` 实核：`refs/heads/main` → **`947a3122f74dceeb97003d72eaae14694da9c0e4`**；`refs/tags/v1.12.0` → **`2eff8dc5783d1d5fb11976449d69bbe8cb51b027`**（附注标签）；`refs/tags/v1.12.0^{}` → **`947a3122f74dceeb97003d72eaae14694da9c0e4`**。
+  - 注：本次 `已完成` 写回仅更新本地信箱与交接文档（不另推 docs 提交），以保持远端 `main` 与 `v1.12.0^{}` 同指 `947a312`。
+- **3) CI 与 Release Desktop 双绿**：
+  - `CI`（`51904762628`，`main` `947a312`）：**`completed / success`**（`2026-12-26T05:48:39Z`，5/5 job 全过：Backend 编译单测 / Desktop Rust 检查 / Web build / Hard 50 评测 / Spring 集成测试）。
+  - `Release Desktop`（`51904762854`，`v1.12.0` `947a312`）：**`completed / success`**（`2026-12-26T05:52:33Z`），官方 Release `OpsPilot v1.12.0` 发布于 `2026-12-26T05:51:51Z`。
+- **4) 桌面版静默更新 `1.11.0 → 1.12.0`（复刻 `1.11.0` 逻辑，未抢前台）**：
+  - 下载 `OpsPilot_1.12.0_x64-setup.exe` 至 `%TEMP%\OpsPilot-update-setup.exe`，校验大小 **`3183724` B** 与 SHA256 **`49bcb17b969486a051e710b89a4cd888ea499c4e446f09c139a219a06de1df7a`** 与 Release digest 完全一致；停旧版 `1.11.0`（`PID 30268`），`/S` 静默隐藏安装（`exit 0`），**已即刻删除临时包**（`TMP_EXISTS_AFTER=False`）。
+  - 版本核验：`C:\Users\19795\AppData\Local\OpsPilot\opspilot-desktop.exe`（`11361792` B，`13:51:44`，SHA256 `1a72498dd08854bf8ad1742776e99fda8d77f641d56deb48dfef581cf384b3ea`）、`uninstall.exe`（`13:54:13`）与注册表 `DisplayVersion` 均为 **`1.12.0`**。
+  - WMI `Win32_Process.Create`（`ShowWindow=7`）独立后台拉起新版 **`PID 18624`**（`Responding=True`, `VER=1.12.0`，前后前台均为 `LockApp(17148)` 未抢焦点）；nginx 日志确认 `05:54:15Z "GET /actuator/health HTTP/1.1" 200 25 "http://tauri.localhost/"`；`Origin: http://tauri.localhost` 的 `GET /actuator/health` 与 `OPTIONS /api/tickets` 均 `200` 且返回 `Access-Control-Allow-Origin: http://tauri.localhost`；`18088` `{"status":"UP"}`，无遗留后台任务或临时凭证。
+
+---
+（以下保留原任务说明供回溯）
 用户授权：1) 推前密钥扫描（.env 不进提交、只报有无不打印值），提交推送 origin main + tag v1.12.0，git ls-remote 核对，CI/Release 双绿确认。2) 桌面版静默更新到 1.12.0（等 CI Release 产物，复刻 1.11.0 路子，后台不抢前台），核对版本号并实连 18088。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
+
+---
+
+## 任务 2026-12-28 推 GitHub v1.13.0 + 桌面更新（用户已授权）
+状态: 进行中（2026-12-28 09:45 CST）
+
+用户授权推送 v1.13.0 并更新桌面版：1) 推前密钥扫描（.env 不进提交、只报有无不打印值），提交推送 origin main + tag v1.13.0，git ls-remote 核对，CI/Release 双绿确认。2) 桌面版静默更新到 1.13.0（等 CI Release 产物，后台不抢前台），核对版本号并实连 18088。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
+
+---
+
+## 任务 2026-12-28 v1.14.0 接入门槛改造（用户拍板，排在 v1.13.0 发布之后）
+状态: 待执行
+
+用户 2026-12-28 指出：演示模式能接入项目不合理、后端直连门槛高用户不知道怎么操作。拍板方案：
+1) 演示模式：去掉真实接入入口，改引导式走查（走一遍接入流程长什么样），或点接入提示这是演示、切后端模式再接并给一键切换；演示数据与真实严格隔离不变。
+2) 后端接入三档：①本地自动发现（扫本机 Docker 容器与常用端口，候选点选零填写）②粘贴地址智能探测（只填一个服务地址，自动试探 /actuator/health、/health、/metrics 等常见路径，探到什么用什么，探不到说清缺什么怎么补）③手动高级模式保留现有全手动填法。
+先测后升版：实现+单测+build+双镜像重构+18088 健康+Playwright 实测（演示走查、自动发现、智能探测、手动四路）全过再升 v1.14.0 本地生效；推 GitHub 与桌面更新等用户另行授权。刷新保留 .env。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。

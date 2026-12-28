@@ -52,6 +52,17 @@ export interface SimilarTicketView {
   updateTime: string | null;
 }
 
+export interface TicketGroupingView {
+  ticketNo: string;
+  alertCount: number;
+  mergedCount: number;
+  firstFiredAt: string | null;
+  lastFiredAt: string | null;
+  stillActive: boolean;
+  explanation: string;
+  reasons: string[];
+}
+
 export interface OpsTicketEvent {
   id: number;
   ticketId: number;

@@ -29,6 +29,7 @@ import type {
   SimFaultDomain,
   SimulatorStatus,
   SourceSnippetEvidence,
+  TicketGroupingView,
   UniversalSignalRecord,
 } from '../types/opspilot';
 
@@ -341,6 +342,10 @@ export const liveApi = {
   getSimilarTickets: (ticketNo: string, limit = 5) =>
     requestJson<SimilarTicketView[]>(
       `/api/tickets/${encodeURIComponent(ticketNo)}/similar?limit=${limit}`,
+    ),
+  getTicketGrouping: (ticketNo: string) =>
+    requestJson<TicketGroupingView>(
+      `/api/tickets/${encodeURIComponent(ticketNo)}/grouping`,
     ),
   getTicketEvents: (ticketId: number, afterId = 0) =>
     requestJson<OpsTicketEvent[]>(`/api/tickets/${ticketId}/events?afterId=${afterId}`),

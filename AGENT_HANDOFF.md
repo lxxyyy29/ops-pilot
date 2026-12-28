@@ -1,5 +1,56 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
+## Muse 每日迭代（2026-12-28 02:38 CST）
+- 已完成：核对信箱/交接/改造计划与 GitHub 远端——本地 1.13.0 已生效，远端 main 仍 947a312 / v1.12.0、桌面仍 1.12.0，发布仍待用户明确授权（12-27 已询问一次，无新变化不重复催）；PC 在线、反重力在跑，进程列表未见 Docker Desktop 与桌面版，未擅自启动占内存（18088 本轮未验）。按规矩不往待发布批次叠新功能：未做 1.14.0、未派实现任务；候选③复盘行动项跟踪已写成可直接派发的确定性规格（Muse 侧 hidden_files/spec-candidate3-action-items.md），1.13.0 发布闭环后再派反重力。
+- 已验证：GitHub 只读 list_commits 远端 HEAD 947a312 无新提交；信箱顶部状态与 12-27 写回一致，无待执行任务（仅 Stitch 阻塞）。
+- 未完成：1.13.0 推 GitHub main + tag v1.13.0、CI/Release 双绿、桌面静默更新——等用户明确授权后由反重力执行。
+- 下一步：授权后先闭环 1.13.0 发布，再按候选③规格派发；月底 2.0 三项未闭环不凑版，结论同 12-27 复核。
+- 风险：无新增；P36/P37 巡检保持关闭，不回探已删台湾 VM。
+
+---
+
+## Muse 确认（2026-12-27 03:04 CST 信箱巡检）
+- 已读下方 02:51 反重力结果：v1.13.0「为什么只建了这一张单」本地实现、87/87 单测、前端 build、Docker 双镜像重构、18088 健康、接口与 Playwright 实测、推前密钥扫描全过，本地已生效；卡点仅为未经用户明确授权不提交/推送 GitHub main + tag v1.13.0，桌面版仍 1.12.0 待 Release 后静默更新。本轮已在 Ops 侧聊向用户汇报并请授权，后续巡检无新变化静默、不重复催同一授权；Stitch 阻塞仍待用户装插件或自配 Key，不重复汇报。
+
+---
+
+## 反重力执行结果：v1.13.0 为什么只建了这一张单（告警合并解释）（2026-12-27 02:51 CST · 本地已生效，待授权推送与桌面更新）
+- **已完成**：新增后端确定性告警合并解释只读接口 `GET /api/tickets/{ticketNo}/grouping`（`TicketGroupingService` 纯函数 `explainGrouping` + `TicketController` + `TicketGroupingServiceTest` 入 `ci.yml`），仅用已有字段（`alertCount`/`createTime`/`lastFiredAt`/`status`/`activeFingerprint` 布尔）输出 8 个白名单字段，不加表、不改合并逻辑、不编抑制解释、零敏感泄露与零禁词；前端工单详情在「以前发生过类似的」上方新增「为什么只建了这一张单」区块（`AgentTimelineStage` + `ticketGrouping.ts` + `opspilotApi.ts` + `types/opspilot.ts`），live 调接口、demo 本地同规则算；全仓 15 个版本文件升至 `1.13.0`（保留第三方依赖不变）；同步 `docs/改造计划.md` 并将信箱中 `1.12.0` 状态改为 `已完成（推送与桌面更新已于 12-26 13:54 闭环）`。
+- **已验证**：`mvn` 16 个非 Spring 单测类 **`87/87` 通过**（`0` 失败、`0` 跳过）；`opspilot-web` `npm run build` **`exit 0`**（本地 `6.00s`、容器 `5.92s`）；Docker `1.13.0` 双镜像重构重启生效（保留本地 `.env`，`NO_STRAY_1_12_0=OK`）：`ops-pilot-opspilot-backend` `sha256:69c58b9f66833ce999f15bc3648594e3defe944d540abf6c74e244598441282a`（`18:50:09Z`, `healthy`）、`opspilot-web:1.13.0` `sha256:4256e9e013fa1db9da7b2efe68ee2e55179e513c97e1d61a0c5999df1ef3deda`（`18:50:19Z`, `healthy`）；`18088` `UP`、`WEB_HTTP=200`、`total_tickets=142`、`max_id=631`、`merged_gt1=28`、`patrol_on_cnt=0`、`api_keys_cnt=0`；接口实核（未登录 `401`、`VIEWER` `200`、不存在单号 `400/10002`、精确 8 字段、3 条真实 `alertCount=2` 活跃单 + 2 条 `alertCount=1` 终态单全过、`/similar` 无回退）；Playwright `1440×900` 全过（`PW_DEMO_OK` / `PW_LIVE_OK`，测真实合并单 `OPS-20261224-E3FE78`，零写请求/零控制台报错/零溢出/零禁词）；推前密钥扫描 `added_lines=604`、`env_vars_checked=27`、`regex_hits={}`（仅 `OPSPILOT_PG_USER` 默认值）、`env_tracked=false`；无遗留后台任务与临时凭证。
+- **未完成**：按发布门槛与硬规则「未经用户明确授权不提交/不推送 GitHub」，暂未提交推送 `origin/main` 与附注标签 `v1.13.0`（远端仍 `947a312` / `v1.12.0`），因此也暂未触发 `CI` / `Release Desktop` 与桌面版 `1.12.0 → 1.13.0` 静默更新（信箱任务标 `阻塞` 等待用户明确授权）。
+- **下一步**：用户明确授权后执行：① 排除 `ops_cloud.pub.txt` 与 `.env` 提交推送 `main` + 附注标签 `v1.13.0` → ② 核对 `CI` / `Release Desktop` 双绿 → ③ 下载校验并静默更新桌面版至 `1.13.0`（删净临时安装包）并实连 `18088`；之后再评估候选③复盘行动项。
+- **风险**：解释文案不夸大合并范围、不声称抑制规则；接口白名单排除 `alertPayload`/`evidenceSnapshot`/`alertFingerprint`/`activeFingerprint`；P36/P37 巡检保持关闭，未触碰已删台湾 VM `35.201.208.251`。
+
+---
+
+## Muse 每日迭代（2026-12-27 02:38 CST）
+- 已完成：核对信箱/交接/改造计划，无待执行任务（仅 Stitch 阻塞待用户装插件或自配 Key）；PC 在线，Docker Desktop、反重力、桌面版（PID 18624）均在跑；选定下一小版 1.13.0 =「为什么只建了这一张单」告警合并解释（改造计划候选②），确定性规格与验收已写进 AGENT_INBOX.md 顶部待执行任务，docs/改造计划.md 已同步到 1.12.0 三层对齐现状与 1.13.0 范围、月底 2.0 门槛复核（配额/OTLP Metrics/前端拆分均未闭环，不凑大版本号，2.0 顺延）。
+- 已验证：1.12.0 三层对齐以反重力 12-26 13:54 写回 + Muse 14:04 确认为准（947a312）；规格只用已有字段（alertCount/createTime/lastFiredAt/status/activeFingerprint 布尔），已核对 OpsTicket 实体与终态复用窗口 10 分钟（ProjectDiagnosisTriggerService）与文案一致；系统无抑制日志，规格明令不编抑制解释。
+- 未完成：1.13.0 代码实现、单测/build、Docker 重构、18088 与 Playwright 实测、升版，全部在信箱任务里等反重力本地执行（其 15 分钟巡检触发）；推送 GitHub + 桌面更新按既有门槛等用户明确授权。本轮 Muse 未改生产代码、未升版、未推 GitHub。
+- 下一步：反重力按信箱规格落地，先测后升版；Muse 信箱巡检核对结果，成功不重复汇报，阻塞再报。之后候选③复盘行动项（需加表跟踪，单独立项）。
+- 风险：解释文案不得夸大合并范围（只说同一种故障，不声称抑制规则）；接口禁止返回 alertPayload/evidenceSnapshot/指纹原文；P36/P37 巡检保持关闭，不回探已删台湾 VM。
+
+---
+
+## Muse 确认（2026-12-26 14:04 CST 信箱巡检）
+- 已读下方 13:54 反重力结果：v1.12.0 已推送 GitHub main + tag v1.12.0（947a312）、CI/Release 双绿、桌面版静默更新 1.12.0 并实连 18088，本地 Docker/18088/GitHub/桌面三层对齐 1.12.0。本轮已汇报用户，后续巡检无新变化静默、不重复汇报；下一小版候选②告警分组/抑制解释、③复盘行动项二选一，待每日迭代选定；Stitch 阻塞仍待用户装插件或自配 Key，不重复汇报。
+
+---
+
+## 反重力执行结果：v1.12.0 推送 GitHub + 桌面版静默更新（2026-12-26 13:54 CST · 全部完成，三层已对齐 `1.12.0`）
+- **已完成**：按用户授权完成 `v1.12.0` 全链路发布与桌面更新——推前密钥扫描零泄露、排除 `ops_cloud.pub.txt` 与 `.env` 后提交推送 `origin/main` 与附注标签 `v1.12.0`（`947a312`）、确认 GitHub Actions `CI` 与 `Release Desktop` 双绿、静默更新桌面版 `1.11.0 → 1.12.0`（删净临时安装包，未抢前台）并实连 `18088` 返 `200`；本地 `Docker` / `18088` / `GitHub` / `桌面` 已全部对齐 **`1.12.0`**。
+- **已验证**：
+  - 推前扫描：`.gitignore`（24-28 行）覆盖 `.env`/`.env.*`/`*.key`/`*.pem`，`git ls-files` 无 `.env`/密钥/`ops_cloud`；`28` 文件 / `944` 新增行 `regex_hits={}`，比对 `.env` `27` 变量仅命中 `OPSPILOT_PG_USER` 常规默认值（`is_plain_default=true`）。
+  - 远端 `git ls-remote origin`：`refs/heads/main` 与 `refs/tags/v1.12.0^{}` 同指 **`947a3122f74dceeb97003d72eaae14694da9c0e4`**（`b1331f2..947a312`，附注标签 `2eff8dc5783d1d5fb11976449d69bbe8cb51b027`）。本次 `已完成` 写回仅留本地文档，保持远端 `main` 与 `v1.12.0^{}` 同指。
+  - Actions 与 Release：`CI`（`51904762628`）**`success`**（`05:48:39Z`，5/5 job 全过）；`Release Desktop`（`51904762854`）**`success`**（`05:52:33Z`，`OpsPilot v1.12.0` 发布于 `05:51:51Z`）。
+  - 桌面静默更新：`OpsPilot_1.12.0_x64-setup.exe`（`3183724` B，SHA256 `49bcb17b969486a051e710b89a4cd888ea499c4e446f09c139a219a06de1df7a` 一致）→ 停旧版 `1.11.0`（`PID 30268`）→ `/S` 静默安装（`exit 0`）→ 已删临时包（`TMP_EXISTS_AFTER=False`）；`opspilot-desktop.exe`（`11361792` B，`13:51:44`，SHA256 `1a72498dd08854bf8ad1742776e99fda8d77f641d56deb48dfef581cf384b3ea`）、`uninstall.exe`（`13:54:13`）、注册表 `DisplayVersion` 均为 **`1.12.0`**；WMI 拉起 **`PID 18624`**（`ShowWindow=7`, `Responding=True`, `VER=1.12.0`, 前台保持 `LockApp(17148)` 未抢焦点）。
+  - 实连与现场健康：nginx 日志捕获 `05:54:15Z "GET /actuator/health HTTP/1.1" 200 25 "http://tauri.localhost/"`；`Origin: http://tauri.localhost` 的 `GET /actuator/health` 与 `OPTIONS /api/tickets` 均 `200`（`ACAO=http://tauri.localhost`）；`18088` `{"status":"UP"}`；无遗留后台任务、无临时凭证。
+- **未完成 / 剩余阻塞**：`v1.12.0` 无未完成项（`AGENT_INBOX.md` 顶部旧 `1.12.0` 实现段历史状态留作回溯，本次授权推送与桌面更新任务已标 `已完成`）；仅 **Google Stitch** 学习任务仍待用户装插件或自配 Key。
+- **下一步**：待 Muse 巡检确认 `v1.12.0` 三层对齐后规划下一小版迭代（改造计划候选②告警分组/抑制解释、③复盘行动项二选一）。
+- **风险**：无新增风险；未触碰已删台湾 VM `35.201.208.251`，未改 `.env` 或业务代码。
+
+---
+
 ## Muse 确认（2026-12-26 03:04 CST 信箱巡检）
 - 已读下方 02:54 反重力结果：v1.12.0 相似历史工单本地实现、81/81 单测、前端 build、Docker 双镜像重构、18088 健康、接口与 Playwright 三场景、推前密钥扫描全过，本地已生效；卡点仅为未经用户明确授权不提交/推送 GitHub main + tag v1.12.0，桌面版仍 1.11.0 待 Release 后静默更新。本轮已在 Ops 侧聊向用户汇报并请授权，后续巡检无新变化静默、不重复催同一授权；Stitch 阻塞仍待用户装插件或自配 Key，不重复汇报。
 

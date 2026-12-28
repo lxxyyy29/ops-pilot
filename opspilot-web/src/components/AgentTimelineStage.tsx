@@ -11,6 +11,7 @@ import {
   Download,
   FileText,
   History,
+  Layers,
   Lock,
   Send,
   ShieldCheck,
@@ -21,6 +22,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useState, type CSSPro
 import { liveApi } from '../api/opspilotApi';
 import { downloadTextFile, exportTicketReport } from '../utils/report';
 import { findSimilarTicketsLocal } from '../utils/similarTickets';
+import { buildTicketGroupingLocal, formatGroupingTime } from '../utils/ticketGrouping';
 import type {
   EvidenceChangeView,
   EvidenceEntry,
@@ -31,6 +33,7 @@ import type {
   PostmortemReport,
   RcaVerdict,
   SimilarTicketView,
+  TicketGroupingView,
 } from '../types/opspilot';
 import { AnimatedNumber } from './AnimatedNumber';
 import { JsonTerminalBlock } from './JsonTerminalBlock';
@@ -349,6 +352,9 @@ export function AgentTimelineStage({
   const [similarTickets, setSimilarTickets] = useState<SimilarTicketView[]>([]);
   const [similarLoading, setSimilarLoading] = useState(false);
   const [similarError, setSimilarError] = useState(false);
+  const [groupingInfo, setGroupingInfo] = useState<TicketGroupingView | null>(null);
+  const [groupingLoading, setGroupingLoading] = useState(false);
+  const [groupingError, setGroupingError] = useState(false);
   const [postmortemOpen, setPostmortemOpen] = useState(false);
   const [postmortemLoading, setPostmortemLoading] = useState(false);
   const [postmortemReport, setPostmortemReport] = useState<PostmortemReport | null>(null);
@@ -451,6 +457,61 @@ export function AgentTimelineStage({
       cancelled = true;
     };
   }, [mode, isLiveTicket, ticket?.ticketNo, ticket?.status, allTickets]);
+
+  useEffect(() => {
+    if (!ticket) {
+      setGroupingInfo(null);
+      setGroupingLoading(false);
+      setGroupingError(false);
+      return;
+    }
+    if (mode !== 'live') {
+      setGroupingLoading(false);
+      setGroupingError(false);
+      setGroupingInfo(buildTicketGroupingLocal(ticket));
+      return;
+    }
+    if (!(isLiveTicket ?? true)) {
+      setGroupingLoading(false);
+      setGroupingError(false);
+      setGroupingInfo(null);
+      return;
+    }
+    let cancelled = false;
+    setGroupingLoading(true);
+    setGroupingError(false);
+    liveApi
+      .getTicketGrouping(ticket.ticketNo)
+      .then((info) => {
+        if (!cancelled) {
+          setGroupingInfo(info ?? null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGroupingInfo(null);
+          setGroupingError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setGroupingLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mode,
+    isLiveTicket,
+    ticket?.ticketNo,
+    ticket?.status,
+    ticket?.alertCount,
+    ticket?.createTime,
+    ticket?.lastFiredAt,
+    ticket?.updateTime,
+    ticket?.activeFingerprint,
+  ]);
 
   const evidenceList = useMemo<EvidenceEntry[]>(() => {
     if (!ticket?.evidenceSnapshot) return [];
@@ -1298,6 +1359,59 @@ export function AgentTimelineStage({
             )}
           </div>
         )}
+
+        {/* 为什么只建了这一张单（告警合并解释，确定性推导） */}
+        <section className="ops-evidence-card" aria-label="为什么只建了这一张单">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <Layers size={14} className="text-volt shrink-0" aria-hidden="true" />
+              <h3 className="m-0 text-[13.5px] font-semibold text-ink-1">为什么只建了这一张单</h3>
+            </div>
+            {groupingInfo && (
+              <span className={`ops-badge ${groupingInfo.stillActive ? 'ops-badge-warn' : 'ops-badge-neutral'}`}>
+                {groupingInfo.stillActive ? '处理中' : '已结束'}
+              </span>
+            )}
+          </div>
+
+          {groupingLoading ? (
+            <div className="text-xs text-ink-3">正在汇总合并说明...</div>
+          ) : groupingError || !groupingInfo ? (
+            <div className="text-xs text-ink-3">暂时没取到合并说明</div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <div className="text-[12.5px] text-ink-1 leading-relaxed">{groupingInfo.explanation}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="rounded-[8px] border border-line-1 bg-surface-2 px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[11px] text-ink-4">合并次数</span>
+                  <span className="ops-mono text-[12px] text-ink-1 ops-tabular">
+                    {groupingInfo.mergedCount} 次
+                    <span className="text-ink-4 ml-1">（共 {groupingInfo.alertCount} 次）</span>
+                  </span>
+                </div>
+                <div className="rounded-[8px] border border-line-1 bg-surface-2 px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[11px] text-ink-4">首次触发</span>
+                  <span className="ops-mono text-[11.5px] text-ink-2 ops-tabular truncate">
+                    {formatGroupingTime(groupingInfo.firstFiredAt)}
+                  </span>
+                </div>
+                <div className="rounded-[8px] border border-line-1 bg-surface-2 px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[11px] text-ink-4">最近触发</span>
+                  <span className="ops-mono text-[11.5px] text-ink-2 ops-tabular truncate">
+                    {formatGroupingTime(groupingInfo.lastFiredAt)}
+                  </span>
+                </div>
+              </div>
+              {groupingInfo.reasons.length > 0 && (
+                <ul className="m-0 pl-4 flex flex-col gap-1 text-[12px] text-ink-3 leading-relaxed">
+                  {groupingInfo.reasons.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* 以前发生过类似的（确定性规则匹配，仅供参考、不自动套结论） */}
         <section className="ops-evidence-card" aria-label="以前发生过类似的">

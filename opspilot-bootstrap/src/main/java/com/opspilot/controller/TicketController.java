@@ -6,6 +6,8 @@ import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.entity.OpsTicketEvent;
 import com.opspilot.alert.service.SimilarTicketService;
 import com.opspilot.alert.service.SimilarTicketService.SimilarTicketView;
+import com.opspilot.alert.service.TicketGroupingService;
+import com.opspilot.alert.service.TicketGroupingService.TicketGroupingView;
 import com.opspilot.alert.service.TicketStateMachineService;
 import com.opspilot.common.model.Result;
 import com.opspilot.sse.SseTicketEventPublisher;
@@ -30,16 +32,19 @@ public class TicketController {
     private final TicketStateMachineService ticketService;
     private final TicketQueryCacheService ticketQueryCacheService;
     private final SimilarTicketService similarTicketService;
+    private final TicketGroupingService ticketGroupingService;
     private final SseTicketEventPublisher ssePublisher;
 
     public TicketController(
             TicketStateMachineService ticketService,
             TicketQueryCacheService ticketQueryCacheService,
             SimilarTicketService similarTicketService,
+            TicketGroupingService ticketGroupingService,
             SseTicketEventPublisher ssePublisher) {
         this.ticketService = ticketService;
         this.ticketQueryCacheService = ticketQueryCacheService;
         this.similarTicketService = similarTicketService;
+        this.ticketGroupingService = ticketGroupingService;
         this.ssePublisher = ssePublisher;
     }
 
@@ -67,6 +72,11 @@ public class TicketController {
             @PathVariable String ticketNo,
             @RequestParam(defaultValue = "5") int limit) {
         return Result.ok(similarTicketService.findSimilar(ticketNo, limit));
+    }
+
+    @GetMapping("/{ticketNo}/grouping")
+    public Result<TicketGroupingView> ticketGrouping(@PathVariable String ticketNo) {
+        return Result.ok(ticketGroupingService.getGrouping(ticketNo));
     }
 
     @GetMapping("/{id}/events")
