@@ -4,9 +4,9 @@
 services:
   opspilot-backend:
     environment:
-      # 开启可控故障靶场与幂等演示工单/信号种子（仅演示档生效）
+      # 开启可控故障靶场；关闭演示工单/信号种子，避免向真实库写回 OPS-DEMO-001/002
       OPSPILOT_SIMULATOR_ENABLED: "true"
-      OPSPILOT_DEMO_ENABLED: "true"
+      OPSPILOT_DEMO_ENABLED: "false"
 
   opspilot-web:
     ports: !override

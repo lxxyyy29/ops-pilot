@@ -39,6 +39,10 @@ docker-data/
 .DS_Store
 Thumbs.db
 
+# Local agent coordination files (keep locally, do not commit)
+AGENT_INBOX.md
+AGENT_HANDOFF.md
+
 # Frontend / Desktop build
 node_modules/
 dist/
