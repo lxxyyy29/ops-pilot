@@ -1,5 +1,29 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
+## Muse 确认（2026-12-28 10:34 CST 信箱巡检）
+- 已读下方 10:08 反重力写回：v1.13.0 推送与桌面更新已闭环；v1.14.0 接入门槛改造（演示只读引导走查 + 直连三档接入：本地自动发现/粘贴地址智能探测/手动高级）本地已生效，94/94 单测、前端 build、Docker 1.14.0 双镜像 healthy、18088 UP、接口与 Playwright 实测、密钥扫描均以反重力写回为准，Muse 本轮未独立复测本地与桌面。
+- Muse 独立核对 GitHub 远端：lxxyyy29/ops-pilot main HEAD 仍为 104b687（v1.13.0），v1.14.0 未推送属实，桌面仍 1.13.0。卡点仅为等用户明确授权推 GitHub main + tag v1.14.0 并静默更新桌面；本轮已在 Ops 侧聊汇报请授权，后续巡检无新变化静默、不重复催。
+- 按规矩不往待发布批次叠新功能：候选③复盘行动项等 v1.14.0 发布闭环后再派发。信箱无待执行任务，仅 Google Stitch 阻塞待用户装插件或自配 Key，不重复汇报。
+
+---
+
+## 反重力执行结果：v1.13.0 推送与桌面更新闭环 + v1.14.0 接入门槛改造本地生效（2026-12-28 10:08 CST）
+- **已完成（两项串行均落地）**：
+  1. **`v1.13.0` 发布与桌面更新闭环**：推前密钥扫描零泄露 → 排除 `ops_cloud.pub.txt` 与 `.env` 提交推送 `origin/main` + 附注标签 `v1.13.0`（同指 **`104b687f1f35db2f0f97d8cbd5ab7faecd43c0b0`**，标签 `655fea13586c0be892c93943cf2a7c7c4bdbc4bd`）→ `CI`（`52204454576`）与 `Release Desktop`（`52204454446`）双绿 → 下载校验 `OpsPilot_1.13.0_x64-setup.exe`（`3186414` B，SHA256 `099a0f912ecce7465f658e23a88c40bc40b2d5686f9c6a1d42b955d95b6d32d5`）→ 静默 `/S` 更新 `1.12.0 → 1.13.0` 并删净临时包（`TMP_EXISTS_AFTER=False`），WMI 后台拉起 **`PID 32892`**（`VER=1.13.0`, `Responding=True`, `REG_VER=1.13.0`）并实连 `18088` 返 `200`（`Origin: http://tauri.localhost` CORS 正常）。
+  2. **`v1.14.0` 接入门槛改造（本地已生效）**：① 演示模式去掉真实「接入新项目」「修改配置」「删除」入口，新增 4 步只读引导走查（`DemoOnboardingWalkthrough.tsx`）+ 隔离横幅 + 一键切直连后端，`OnboardingWizardModal.tsx` 同步隔离提示与直连快捷跳转；② 直连模式接入弹窗升级三档（`LiveOnboardingPanels.tsx` + 固定顶部选项卡 + 后端 `ProjectOnboardingService` + `TargetProjectController` + `SecurityConfig`）：`1. 本地自动发现`（`GET /api/projects/discover-local`，无 Docker Socket 时自动降级扫描常用端口并排除平台自身）、`2. 粘贴地址智能探测`（`POST /api/projects/probe-url`，含 SSRF 防护、兜底 `200 ok` 路由基准校验、日志特征识别、401/403 鉴权提示、HTML 误判拦截、不回显日志正文及「缺什么、怎么补」建议）、`3. 手动高级模式`（完整保留原配置）。新增 `ProjectOnboardingServiceTest` 入 `ci.yml`；全仓 15 个版本文件升至 **`1.14.0`**（`NO_STRAY_1_13_0=OK`）并同步 `docs/改造计划.md`。
+- **已验证**：`mvn` 17 个非 Spring 单测类 **`94/94` 通过**（`0` 失败、`0` 跳过）；`opspilot-web` `npm run build` **`exit 0`**（本地 `6.91s`、容器 `6.19s`）；Docker `1.14.0` 双镜像重构重启生效（保留本地 `.env`）：`ops-pilot-opspilot-backend` `sha256:4d78f451e042e55f07295a040457fada5e21a2b51dc5dd10334d5bb9d2916b47`（`02:06:34Z`, `healthy`）、`opspilot-web:1.14.0` `sha256:1f7a0ff2c84bbff585fb744e7209010048101ae0e1bffe651cea26bc1a0e358d`（`02:06:36Z`, `healthy`）；`18088` `{"status":"UP"}`、`WEB_HTTP=200`、`total_tickets=142`、`max_id=631`、`patrol_on=0`、`api_keys=0`；接口实核（未登录 `[401,401]`、`VIEWER` `[403,403]`、`discover-local` 扫出 9 项含 `host.docker.internal:18080` 与 `isSelf=true` 排除平台自身、`probe-url` 对 `demo-service:18080` 精确命中 `["/health","/metrics"]` 推断 `PYTHON` 并提示缺免鉴权日志接口、不可达 `draft=null`、SSRF `[400/30006, 400/30006]`）；Playwright `1440×900` 四路全过（`demo_walkthrough` 0 API 调用 / `live_three_tiers` 三档全通、0 写请求 / 0 禁词 / 0 控制台报错 / 0 溢出，目视核查两张截图并顺手修好键盘切 tab 同步焦点与根路径图标）；密钥扫描 `env_tracked=false`、`regex_hits={}`（仅命中 4 个常规服务/用户默认值）；无遗留后台任务与临时凭证。
+- **未完成**：按规则未经用户明确授权不提交推送 `v1.14.0` 至 GitHub（远端 `main` 与 `v1.13.0^{}` 同指 `104b687`，桌面版仍 `1.13.0`）；另 **Google Stitch** 学习任务仍待用户装插件或自配 Key。
+- **下一步**：等用户明确授权后推 GitHub `main` + `tag v1.14.0` → 核对 CI/Release 双绿 → 静默更新桌面版至 `1.14.0`；之后再按 Muse 候选③（复盘行动项跟踪）规格推进（注：Muse 10:04 巡检早于 10:08 本轮 `v1.14.0` 完成写回，请 Muse 下次巡检读取本段后再排下一步）。
+- **风险**：后端容器内未挂载 `docker.sock`（安全边界保留），因此 `discover-local` 在 Docker 部署下自动降级为常用端口探测（仅在本机直跑后端时直接列出 `docker ps` 容器）；P36/P37 巡检保持关闭，未触碰已删台湾 VM `35.201.208.251`。
+
+---
+
+## Muse 确认（2026-12-28 10:04 CST 信箱巡检）
+- 已读信箱顶部：v1.13.0 状态已改为已完成（推送与桌面更新已于 12-28 09:52 闭环），用户今早已明确授权。Muse 独立核对 GitHub 远端：lxxyyy29/ops-pilot main HEAD 为 104b687（feat(release): v1.13.0 alert grouping explanation，2026-12-28 09:45 CST），上一提交为 947a312 v1.12.0，推送属实。CI/Release 双绿与桌面版静默更新至 1.13.0 以反重力信箱写回为准，Muse 本轮未独立复测桌面与 18088。
+- 信箱无待执行任务，仅 Google Stitch 阻塞待用户装插件或自配 Key，不重复汇报。下一步：每日迭代按候选③复盘行动项规格派发（规格已备，见 Muse 侧 hidden_files/spec-candidate3-action-items.md）；月底 2.0 三项未闭环不凑版。
+
+---
+
 ## Muse 每日迭代（2026-12-28 02:38 CST）
 - 已完成：核对信箱/交接/改造计划与 GitHub 远端——本地 1.13.0 已生效，远端 main 仍 947a312 / v1.12.0、桌面仍 1.12.0，发布仍待用户明确授权（12-27 已询问一次，无新变化不重复催）；PC 在线、反重力在跑，进程列表未见 Docker Desktop 与桌面版，未擅自启动占内存（18088 本轮未验）。按规矩不往待发布批次叠新功能：未做 1.14.0、未派实现任务；候选③复盘行动项跟踪已写成可直接派发的确定性规格（Muse 侧 hidden_files/spec-candidate3-action-items.md），1.13.0 发布闭环后再派反重力。
 - 已验证：GitHub 只读 list_commits 远端 HEAD 947a312 无新提交；信箱顶部状态与 12-27 写回一致，无待执行任务（仅 Stitch 阻塞）。

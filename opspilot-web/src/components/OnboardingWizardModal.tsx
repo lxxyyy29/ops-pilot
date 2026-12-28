@@ -69,6 +69,7 @@ interface OnboardingWizardModalProps {
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onShowToast: (msg: string) => void;
   onRunDemo?: () => void;
+  onOpenProjectOnboarding?: () => void;
 }
 
 export function OnboardingWizardModal({
@@ -81,6 +82,7 @@ export function OnboardingWizardModal({
   onSwitchMode,
   onShowToast,
   onRunDemo,
+  onOpenProjectOnboarding,
 }: OnboardingWizardModalProps) {
   const [step, setStep] = useState(0);
   const [selectedSource, setSelectedSource] = useState('jsonlog');
@@ -219,9 +221,13 @@ export function OnboardingWizardModal({
                 onClick={() => setStep(1)}
                 className="text-left p-4 rounded border border-white/10 bg-white/[0.02] hover:border-white/25 transition-colors"
               >
-                <div className="text-sm font-semibold text-slate-100">接入我的项目</div>
+                <div className="text-sm font-semibold text-slate-100">
+                  {mode === 'demo' ? '看看接入流程（演示走查）' : '接入我的项目'}
+                </div>
                 <p className="text-[11px] text-slate-400 m-0 mt-1.5 leading-relaxed">
-                  把你的服务日志或健康检查推过来，真实故障自动建单。不用改业务代码。
+                  {mode === 'demo'
+                    ? '当前是演示模式，先走查一遍接入步骤；想接入真实项目需先切到直连后端模式。'
+                    : '支持自动发现本机服务、粘贴地址智能探测，或推信号自动建单。'}
                 </p>
               </button>
             </div>
@@ -230,6 +236,40 @@ export function OnboardingWizardModal({
 
         {step === 1 && (
           <div className="flex flex-col gap-2.5">
+            {mode === 'demo' && (
+              <Alert
+                type="warning"
+                showIcon
+                message="当前是演示模式：下面仅作流程走查，不会写入真实数据"
+                description={
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                    <span>演示数据与真实后端严格隔离。准备接自己项目时，先一键切到直连后端。</span>
+                    <Button size="small" type="primary" onClick={() => onSwitchMode('live')}>
+                      切到直连后端
+                    </Button>
+                  </div>
+                }
+              />
+            )}
+            {mode === 'live' && onOpenProjectOnboarding && (
+              <Alert
+                type="success"
+                showIcon
+                message="更省事：不用手动抄命令，直接去项目接入页自动发现或粘贴地址探测"
+                action={
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => {
+                      onClose();
+                      onOpenProjectOnboarding();
+                    }}
+                  >
+                    去自动接入
+                  </Button>
+                }
+              />
+            )}
             <p className="text-xs text-slate-400 m-0">
               不用改你的程序：把下面任意一种信号推过来，故障就会自动建单，AI 拿着现场证据帮你排查。
             </p>
@@ -262,13 +302,17 @@ export function OnboardingWizardModal({
         {step === 2 && (
           <div className="flex flex-col gap-3">
             <Alert
-              type="info"
+              type={mode === 'demo' ? 'warning' : 'info'}
               showIcon
-              message="发送前先准备一把 API Key（或使用演示档预置工单）"
+              message={
+                mode === 'demo'
+                  ? '演示模式走查示例（切到直连后端并建 Key 后再实际发送）'
+                  : '发送前先准备一把 API Key（或使用演示档预置工单）'
+              }
               description={
                 <span>
                   用管理员登录「项目接入与通知中心 → AI 凭证与审计 (MCP)」生成 <code>ONCALL_SRE</code> Key 后替换命令中的占位符；
-                  只想先逛界面可以直接切到「演示模式」。
+                  {mode === 'demo' ? '当前为演示模式，不会向真实后端发请求。' : '只想先逛界面可以直接切到「演示模式」。'}
                 </span>
               }
             />

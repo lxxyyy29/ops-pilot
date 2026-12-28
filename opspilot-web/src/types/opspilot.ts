@@ -332,6 +332,67 @@ export interface DiscoverDraftResponse {
   discoveredFiles: string[];
 }
 
+export interface LocalDiscoveredService {
+  candidateId: string;
+  source: 'DOCKER' | 'PORT' | string;
+  name: string;
+  projectKey: string;
+  containerName: string | null;
+  image: string | null;
+  domain: string;
+  protocol: string;
+  endpoint: string;
+  port: number;
+  healthFound: boolean;
+  healthUrl: string | null;
+  metricsFound: boolean;
+  metricsUrl: string | null;
+  projectType: string;
+  isSelf: boolean;
+  summary: string;
+}
+
+export interface LocalDiscoveryResponse {
+  dockerAvailable: boolean;
+  dockerNote: string;
+  scannedHosts: string[];
+  candidates: LocalDiscoveredService[];
+}
+
+export interface UrlProbePathResult {
+  kind: 'HEALTH' | 'METRICS' | 'LOGS' | 'ROOT' | 'CUSTOM' | string;
+  url: string;
+  httpStatus: number;
+  ok: boolean;
+  authRequired: boolean;
+  htmlPage: boolean;
+  matched: boolean;
+  latencyMs: number;
+  summary: string;
+}
+
+export interface UrlProbeDraft {
+  projectKey: string;
+  displayName: string;
+  projectType: string;
+  sourceMode: string;
+  topology: TopologyNode[];
+  logSources: LogSourceConfig[];
+  signalConfig: SignalConfig | null;
+}
+
+export interface UrlProbeResponse {
+  inputUrl: string;
+  baseUrl: string;
+  reachable: boolean;
+  overallVerdict: 'READY' | 'PARTIAL' | 'UNREACHABLE' | string;
+  inferredProjectType: string;
+  probedPaths: UrlProbePathResult[];
+  missingItems: string[];
+  suggestions: string[];
+  draft: UrlProbeDraft | null;
+}
+
 export interface ComponentHealthStatus {
   id: string;
   name: string;

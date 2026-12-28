@@ -13,7 +13,7 @@
 ---
 
 ## 任务 2026-12-27 每日迭代 v1.13.0 为什么只建了这一张单（告警合并解释）
-状态: 阻塞（2026-12-27 02:51 CST · 本地 `1.13.0` 全部实现/单测/前端 build/Docker 双镜像重构/18088 健康/接口与 Playwright 实测/推前密钥扫描已全过生效，1.12.0 状态已顺手改为已完成；按发布门槛与硬规则「未经用户明确授权不提交/不推送 GitHub」，暂未提交推送 `origin/main` 与 `tag v1.13.0`，桌面版仍 `1.12.0` 待 Release CI 产物后静默更新）
+状态: 已完成（推送与桌面更新已于 12-28 09:52 闭环）
 
 ### 本地实施与验收结果（反重力 · 2026-12-27 02:51 CST）
 - **1) 后端只读告警合并解释接口**：
@@ -473,16 +473,60 @@ P2-11 日志噪声与 RAG 误命中：基线 WARN/INFO 不误标 LogError；RAG 
 ---
 
 ## 任务 2026-12-28 推 GitHub v1.13.0 + 桌面更新（用户已授权）
-状态: 进行中（2026-12-28 09:45 CST）
+状态: 已完成（2026-12-28 09:52 CST · 推前密钥扫描零泄露 / GitHub `origin/main` 与附注标签 `v1.13.0` 已推送并核对同指 `104b687` / `CI` 与 `Release Desktop` 双绿 / 桌面版已静默从 `1.12.0` 更新至 `1.13.0` 并实连 `18088`；Docker / `18088` / GitHub / 桌面已全部对齐 `1.13.0`）
+
+### 发布与桌面更新结果（反重力 · 2026-12-28 09:52 CST）
+- **1) 推前密钥扫描（零泄露）**：`env_tracked=false`、`key_tracked=false`，扫描 `26` 个提交文件 / `735` 新增行，`regex_hits={}`；比对本地 `.env` `27` 变量仅命中 `OPSPILOT_PG_USER` 常规默认值（`is_plain_default=true`）；`ops_cloud.pub.txt` 已排除未提交。
+- **2) GitHub 推送与 `ls-remote` 核对**：提交 **`104b687f1f35db2f0f97d8cbd5ab7faecd43c0b0`**（`947a312..104b687`，`26` 文件 `+735/-26`）；`refs/heads/main` 与 `refs/tags/v1.13.0^{}` 同指 `104b687f1f35db2f0f97d8cbd5ab7faecd43c0b0`（附注标签 `655fea13586c0be892c93943cf2a7c7c4bdbc4bd`）。
+- **3) CI 与 Release Desktop 双绿**：`CI`（`52204454576`）**`completed / success`**（`01:48:28Z`）；`Release Desktop`（`52204454446`）**`completed / success`**（`01:52:38Z`），官方 Release `v1.13.0` 发布于 `2026-12-28T01:51:53Z`。
+- **4) 桌面版静默更新 `1.12.0 → 1.13.0`（未抢前台）**：下载 `OpsPilot_1.13.0_x64-setup.exe` 校验大小 **`3186414` B** 与 SHA256 **`099a0f912ecce7465f658e23a88c40bc40b2d5686f9c6a1d42b955d95b6d32d5`** 完全一致；停旧版 `PID 26364`，`/S` 静默安装 `exit 0`，临时包已删除（`TMP_EXISTS_AFTER=False`）；`opspilot-desktop.exe`（`11367424` B，`09:51:46`，SHA256 `806b1f97482cca4670af1bc1e6c534147eda7b0576a48a1f8e0edc076d8e6cc3`）、`uninstall.exe`（`09:52:39`）、注册表 `DisplayVersion` 均为 **`1.13.0`**；WMI（`ShowWindow=7`）后台拉起 **`PID 32892`**（`Responding=True`, `VER=1.13.0`）；nginx 日志确认 `01:52:41Z "GET /actuator/health HTTP/1.1" 200 25 "http://tauri.localhost/"`，`Origin: http://tauri.localhost` 的 `GET /actuator/health` 与 `OPTIONS /api/tickets` 均 `200` 且返回 CORS 头，`18088` `{"status":"UP"}`。
+
+---
+（以下保留原任务说明供回溯）
 
 用户授权推送 v1.13.0 并更新桌面版：1) 推前密钥扫描（.env 不进提交、只报有无不打印值），提交推送 origin main + tag v1.13.0，git ls-remote 核对，CI/Release 双绿确认。2) 桌面版静默更新到 1.13.0（等 CI Release 产物，后台不抢前台），核对版本号并实连 18088。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
 
 ---
 
 ## 任务 2026-12-28 v1.14.0 接入门槛改造（用户拍板，排在 v1.13.0 发布之后）
-状态: 待执行
+状态: 已完成（2026-12-28 10:08 CST · 本地 `1.14.0` 全部实现/单测/build/Docker 双镜像重构/18088 健康/API 与 Playwright 四路实测/密钥扫描全过并生效；未提交推送 GitHub，待用户另行授权推 `main` + `tag v1.14.0` 与更新桌面版）
+
+### 本地实施与验收结果（反重力 · 2026-12-28 10:08 CST）
+- **1) 演示模式去真实接入入口、改只读引导走查**：
+  - 新增 `opspilot-web/src/components/DemoOnboardingWalkthrough.tsx`（原生 `<dialog>` 4 步只读走查，零 API 调用、零数据写入，带隔离提示与「切到直连后端接入」一键切换）。
+  - `ProjectAccessView.tsx`：演示模式下移除「接入新项目」「修改配置」「删除」及行菜单编辑项，替换为顶部隔离横幅、「接入流程走查」「切到直连后端接入」与只读徽标「演示样本（只读）」；演示与真实严格隔离。
+  - `OnboardingWizardModal.tsx`：演示模式卡片文案改为走查提示并加「切到直连后端」黄色警示条；直连模式加「去自动接入」一键直达项目接入页弹窗。
+- **2) 直连后端接入三档（后端 + 前端）**：
+  - 新增 `opspilot-bootstrap/src/main/java/com/opspilot/project/ProjectOnboardingService.java`（含 `TargetProjectModels.java` 响应模型、`TargetProjectController.java` 接口与 `SecurityConfig.java` `ONCALL_SRE/ADMIN` 鉴权，置于 `GET /api/projects/**` 之前）：
+    - `GET /api/projects/discover-local`：尝试 `docker ps`（容器内无 Docker CLI/Socket 时诚实降级为常用端口扫描 `host.docker.internal` + `127.0.0.1`），识别健康/指标端点并自动标记 `OpsPilot 自身`（`isSelf=true` 禁止误接）。
+    - `POST /api/projects/probe-url`：仅凭一个地址并发试探 `/actuator/health`、`/health`、`/metrics`、`/logs/tail` 等路径；强制 SSRF 校验；加入兜底路由 `200 ok` 基准校验（实测修复 `demo-service:18080` 被兜底文本误判为多个健康/日志接口与 `JAVA_SPRING` 的问题）与日志特征检测、401/403 鉴权提示、HTML 页面拦截、不回显日志正文，并输出「缺什么、怎么补」建议与可直接接入的 `draft`（不可达时 `draft=null`）。
+  - 新增 `opspilot-web/src/components/LiveOnboardingPanels.tsx`（`AutoDiscoverPanel` + `SmartProbePanel`）与 `theme.css` 固定顶部选项卡（`flex: none` 修复弹性压缩问题，键盘 `ArrowLeft`/`ArrowRight` 切换同步焦点），保留第 3 档「手动高级模式」全部现有表单与能力。
+  - 新增 `opspilot-bootstrap/src/test/java/com/opspilot/project/ProjectOnboardingServiceTest.java`（覆盖 Docker 解析/降级、正常/鉴权/HTML/兜底路由/不可达/SSRF）并加入 `.github/workflows/ci.yml`。
+- **3) 先测后升版（全过）**：
+  - Maven CI 17 个非 Spring 单测类：**`94/94` 通过**（`0` 失败、`0` 错误、`0` 跳过）。
+  - 前端 `opspilot-web` `npm run build`（`tsc -b && vite build`）：**`exit 0`**（本地 `6.91s`、容器内 `6.19s`）。
+  - Docker `1.14.0` 双镜像重构重启生效（保留本地 `.env`，全仓 15 个项目版本文件已升 `1.14.0`，`NO_STRAY_1_13_0=OK`，`docs/改造计划.md` 已同步）：
+    - `ops-pilot-opspilot-backend`：**`sha256:4d78f451e042e55f07295a040457fada5e21a2b51dc5dd10334d5bb9d2916b47`**（`Created=2026-12-28T02:06:34.953695291Z`，`healthy`）
+    - `opspilot-web:1.14.0`：**`sha256:1f7a0ff2c84bbff585fb744e7209010048101ae0e1bffe651cea26bc1a0e358d`**（`Created=2026-12-28T02:06:36.331019766Z`，`healthy`）
+  - 现场健康与实库：`18088/actuator/health` **`{"status":"UP"}`**、`WEB_HTTP=200`、`total_tickets=142`、`max_id=631`、`patrol_on=0`（P36/P37 均关闭）、`api_keys=0`。
+  - 接口实核（`1.14.0` 镜像）：未登录 `[401, 401]`、`VIEWER` `[403, 403]`、`discover-local`（`dockerAvailable=false`，扫出 `9` 项含 `host.docker.internal:18080` 且 `OpsPilot 自身 :8080` `isSelf=true`）、`probe-url`（`http://demo-service:18080` → `READY`/`PYTHON`/`["/health","/metrics"]`/`missing=["未发现免鉴权日志接口..."]`；不可达 `127.0.0.1:19991` → `UNREACHABLE`/`draft=null`；SSRF `file://` 与 `169.254.169.254` → `[400/30006, 400/30006]`）。
+  - Playwright `1440×900` 四路实测（`1.14.0` 镜像）：`demo_walkthrough`（`ok=true`, `api_calls=0`, `console_errors=[]`, `overflow=false`）、`live_three_tiers`（`ok=true`, `cand_list_visible=true`, `cand_pick_buttons=7`, `probe_demo_has_confirm=true`, `probe_unreach_ok=true`, `manual_ok=true`, `mutations=[]`, `banned_hits=[]`, `console_errors=[]`, `overflow=false`）；已目视核查自动发现与智能探测截图。
+  - 推前密钥扫描：`env_tracked=false`、`added_lines=2717`、`regex_hits={}`、`env_vars_checked=27`（仅命中 4 个常规服务/用户默认值 `OPSPILOT_MYSQL_HOST`/`PG_HOST`/`PG_USER`/`REDIS_HOST`）。无遗留后台任务、无临时凭证。
+- **4) 待用户另行授权（未执行）**：提交推送 GitHub `origin/main` + `tag v1.14.0`（排除 `ops_cloud.pub.txt` 与 `.env`）并更新桌面版（当前桌面版为 `1.13.0` `PID 32892`）。
+
+---
+（以下保留原任务说明供回溯）
 
 用户 2026-12-28 指出：演示模式能接入项目不合理、后端直连门槛高用户不知道怎么操作。拍板方案：
 1) 演示模式：去掉真实接入入口，改引导式走查（走一遍接入流程长什么样），或点接入提示这是演示、切后端模式再接并给一键切换；演示数据与真实严格隔离不变。
 2) 后端接入三档：①本地自动发现（扫本机 Docker 容器与常用端口，候选点选零填写）②粘贴地址智能探测（只填一个服务地址，自动试探 /actuator/health、/health、/metrics 等常见路径，探到什么用什么，探不到说清缺什么怎么补）③手动高级模式保留现有全手动填法。
 先测后升版：实现+单测+build+双镜像重构+18088 健康+Playwright 实测（演示走查、自动发现、智能探测、手动四路）全过再升 v1.14.0 本地生效；推 GitHub 与桌面更新等用户另行授权。刷新保留 .env。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
+
+补充（用户 2026-12-28 已装 Stitch 插件并确认）：v1.14.0 接入向导先用 Stitch 出高保真样例，经 Stitch MCP 读设计原始数据（色值/间距/字体/组件）存 DESIGN.md，样例截图/链接写回信箱等用户点头后再照着实现；用户未确认样例前不要直接改界面代码。
+
+---
+
+## 任务 2026-12-28 推 GitHub v1.14.0 + 桌面更新（用户已授权）
+状态: 进行中（2026-12-28 10:45 CST）
+
+用户授权推送 v1.14.0 并更新桌面版：1) 推前密钥扫描（.env 不进提交、只报有无不打印值），提交推送 origin main + tag v1.14.0，git ls-remote 核对，CI/Release 双绿确认。2) 桌面版静默更新到 1.14.0（等 CI Release 产物，后台不抢前台），核对版本号并实连 18088。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。

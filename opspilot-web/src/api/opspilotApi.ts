@@ -10,6 +10,7 @@ import type {
   FaultDomain,
   GovernanceStatus,
   HitlDecisionResult,
+  LocalDiscoveryResponse,
   NotifyChannelTypeInfo,
   NotifyChannelUpsertRequest,
   NotifyChannelView,
@@ -31,6 +32,7 @@ import type {
   SourceSnippetEvidence,
   TicketGroupingView,
   UniversalSignalRecord,
+  UrlProbeResponse,
 } from '../types/opspilot';
 
 interface ApiResult<T> {
@@ -382,6 +384,13 @@ export const liveApi = {
     requestJson<DiscoverDraftResponse>('/api/projects/discover', {
       method: 'POST',
       body: JSON.stringify({ repoRoot }),
+    }),
+  discoverLocalProjects: () =>
+    requestJson<LocalDiscoveryResponse>('/api/projects/discover-local'),
+  probeProjectUrl: (url: string) =>
+    requestJson<UrlProbeResponse>('/api/projects/probe-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
     }),
   createProject: (payload: ProjectUpsertRequest) =>
     requestJson<ProjectProfile>('/api/projects', {

@@ -79,6 +79,9 @@ public class SecurityConfig {
                         // IM 卡片内审批回调（内部强制校验渠道密钥签名 + 时间戳防重放 + 审批人白名单 + 双表 CAS）
                         .requestMatchers(HttpMethod.POST, "/api/notify/callbacks/**").permitAll()
 
+                        // 本机自动发现仅限 ONCALL_SRE / ADMIN（需排在 GET /api/projects/** 之前）
+                        .requestMatchers(HttpMethod.GET, "/api/projects/discover-local").hasAnyRole("ONCALL_SRE", "ADMIN")
+
                         // 只读查询与 SSE 流：VIEWER / ONCALL_SRE / ADMIN
                         .requestMatchers(HttpMethod.GET,
                                 "/api/auth/me",
@@ -98,6 +101,7 @@ public class SecurityConfig {
                                 "/api/tickets/*/actions/*/decision",
                                 "/api/tickets/*/postmortem/push",
                                 "/api/projects/discover",
+                                "/api/projects/probe-url",
                                 "/api/projects",
                                 "/api/projects/*/diagnose",
                                 "/api/kb/docs",

@@ -11,11 +11,15 @@ import com.opspilot.common.spi.ProjectProbePort.SourceSnippetEvidence;
 import com.opspilot.project.ProjectAutoDiscoveryService;
 import com.opspilot.project.ProjectDiagnosisTriggerService;
 import com.opspilot.project.ProjectDiagnosisTriggerService.ProjectDiagnoseResult;
+import com.opspilot.project.ProjectOnboardingService;
 import com.opspilot.project.TargetProjectModels.DiscoverDraftResponse;
 import com.opspilot.project.TargetProjectModels.DiscoverRequest;
+import com.opspilot.project.TargetProjectModels.LocalDiscoveryResponse;
 import com.opspilot.project.TargetProjectModels.ProjectProfileDto;
 import com.opspilot.project.TargetProjectModels.ProjectStatusSnapshot;
 import com.opspilot.project.TargetProjectModels.ProjectUpsertRequest;
+import com.opspilot.project.TargetProjectModels.UrlProbeRequest;
+import com.opspilot.project.TargetProjectModels.UrlProbeResponse;
 import com.opspilot.project.TargetProjectService;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -42,16 +46,19 @@ public class TargetProjectController {
 
     private final TargetProjectService targetProjectService;
     private final ProjectAutoDiscoveryService autoDiscoveryService;
+    private final ProjectOnboardingService onboardingService;
     private final ProjectProbePort projectProbePort;
     private final ProjectDiagnosisTriggerService diagnosisTriggerService;
 
     public TargetProjectController(
             TargetProjectService targetProjectService,
             ProjectAutoDiscoveryService autoDiscoveryService,
+            ProjectOnboardingService onboardingService,
             ProjectProbePort projectProbePort,
             ProjectDiagnosisTriggerService diagnosisTriggerService) {
         this.targetProjectService = targetProjectService;
         this.autoDiscoveryService = autoDiscoveryService;
+        this.onboardingService = onboardingService;
         this.projectProbePort = projectProbePort;
         this.diagnosisTriggerService = diagnosisTriggerService;
     }
@@ -78,6 +85,18 @@ public class TargetProjectController {
     @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
     public Result<DiscoverDraftResponse> discover(@Valid @RequestBody DiscoverRequest request) {
         return Result.ok(autoDiscoveryService.discover(request.repoRoot()));
+    }
+
+    @GetMapping("/discover-local")
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
+    public Result<LocalDiscoveryResponse> discoverLocal() {
+        return Result.ok(onboardingService.discoverLocal());
+    }
+
+    @PostMapping("/probe-url")
+    @PreAuthorize("hasAnyRole('ONCALL_SRE', 'ADMIN')")
+    public Result<UrlProbeResponse> probeUrl(@Valid @RequestBody UrlProbeRequest request) {
+        return Result.ok(onboardingService.probeUrl(request.url()));
     }
 
     @PostMapping

@@ -170,6 +170,78 @@ public final class TargetProjectModels {
     ) {
     }
 
+    public record LocalDiscoveredService(
+            String candidateId,
+            String source,
+            String name,
+            String projectKey,
+            String containerName,
+            String image,
+            String domain,
+            String protocol,
+            String endpoint,
+            int port,
+            boolean healthFound,
+            String healthUrl,
+            boolean metricsFound,
+            String metricsUrl,
+            String projectType,
+            boolean isSelf,
+            String summary
+    ) {
+    }
+
+    public record LocalDiscoveryResponse(
+            boolean dockerAvailable,
+            String dockerNote,
+            List<String> scannedHosts,
+            List<LocalDiscoveredService> candidates
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record UrlProbeRequest(
+            @NotBlank(message = "服务地址不能为空") String url
+    ) {
+    }
+
+    public record UrlProbePathResult(
+            String kind,
+            String url,
+            int httpStatus,
+            boolean ok,
+            boolean authRequired,
+            boolean htmlPage,
+            boolean matched,
+            long latencyMs,
+            String summary
+    ) {
+    }
+
+    public record UrlProbeDraft(
+            String projectKey,
+            String displayName,
+            String projectType,
+            String sourceMode,
+            List<TopologyNode> topology,
+            List<LogSourceConfig> logSources,
+            SignalConfig signalConfig
+    ) {
+    }
+
+    public record UrlProbeResponse(
+            String inputUrl,
+            String baseUrl,
+            boolean reachable,
+            String overallVerdict,
+            String inferredProjectType,
+            List<UrlProbePathResult> probedPaths,
+            List<String> missingItems,
+            List<String> suggestions,
+            UrlProbeDraft draft
+    ) {
+    }
+
     public record ProbeOutcome(
             boolean up,
             long latencyMs,

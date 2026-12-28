@@ -368,6 +368,7 @@ export default function App() {
   const [projectStatus, setProjectStatus] = useState<ProjectStatusSnapshot | null>(DEMO_PROJECT_STATUS);
   const [projectDeepStatus, setProjectDeepStatus] = useState<ProjectDeepStatus | null>(null);
   const [latestProjectDiagnosis, setLatestProjectDiagnosis] = useState<ProjectDiagnoseResult | null>(null);
+  const [autoOpenProjectCreateSeq, setAutoOpenProjectCreateSeq] = useState(0);
   const [replaying, setReplaying] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [lastScanSummary, setLastScanSummary] = useState<string | null>(null);
@@ -2546,10 +2547,14 @@ export default function App() {
               }}
               onRefreshStatus={refreshProjectStatus}
               onDiscover={handleDiscoverProject}
+              onDiscoverLocal={() => liveApi.discoverLocalProjects()}
+              onProbeProjectUrl={(url) => liveApi.probeProjectUrl(url)}
+              onSwitchToLive={() => void handleChangeMode('live')}
               onSaveProject={handleSaveProject}
               onDeleteProject={handleDeleteProject}
               onReadSourceSnippet={handleReadProjectSource}
               onDiagnoseProject={handleDiagnoseProject}
+              autoOpenCreateSignal={autoOpenProjectCreateSeq}
               onOpenTicket={(tid) => {
                 setSelectedTicketId(tid);
                 setActiveView('command');
@@ -2578,6 +2583,10 @@ export default function App() {
         onSwitchMode={(nextMode) => handleChangeMode(nextMode)}
         onShowToast={showToast}
         onRunDemo={() => void handleRunScenario('db-hitl', true)}
+        onOpenProjectOnboarding={() => {
+          setActiveView('projects');
+          setAutoOpenProjectCreateSeq((s) => s + 1);
+        }}
       />
 
       <SettingsModal

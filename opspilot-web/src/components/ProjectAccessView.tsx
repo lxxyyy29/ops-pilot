@@ -30,6 +30,7 @@ import type {
   ComponentHealthStatus,
   ContainerRuntimeInfo,
   DiscoverDraftResponse,
+  LocalDiscoveryResponse,
   LogSourceConfig,
   ProjectDeepStatus,
   ProjectDiagnoseResult,
@@ -40,9 +41,12 @@ import type {
   RemediationWebhookConfig,
   SourceSnippetEvidence,
   TopologyNode,
+  UrlProbeResponse,
 } from '../types/opspilot';
 import type { AuthUser } from '../api/opspilotApi';
 import { AnimatedNumber } from './AnimatedNumber';
+import { DemoOnboardingWalkthrough } from './DemoOnboardingWalkthrough';
+import { AutoDiscoverPanel, SmartProbePanel } from './LiveOnboardingPanels';
 import { PageHeader } from './PageHeader';
 import { NotifyChannelPanel } from './NotifyChannelPanel';
 import { ApiKeyAuditPanel, SignalsIngestPanel } from './SignalAndKeyHub';
@@ -61,11 +65,15 @@ interface ProjectAccessViewProps {
   onSelectProject: (id: number) => void;
   onRefreshStatus: (id: number) => void;
   onDiscover: (repoRoot: string) => Promise<DiscoverDraftResponse>;
+  onDiscoverLocal: () => Promise<LocalDiscoveryResponse>;
+  onProbeProjectUrl: (url: string) => Promise<UrlProbeResponse>;
+  onSwitchToLive: () => void;
   onSaveProject: (editingId: number | null, payload: ProjectUpsertRequest) => Promise<void>;
   onDeleteProject: (id: number) => Promise<void>;
   onReadSourceSnippet: (projectId: number, relativePath: string, line?: number | null) => Promise<SourceSnippetEvidence>;
   onDiagnoseProject: (projectId: number) => void;
   onOpenTicket: (ticketId: number) => void;
+  autoOpenCreateSignal?: number;
 }
 
 const PROJECT_TYPE_LABELS: Record<string, string> = {
@@ -168,17 +176,23 @@ export function ProjectAccessView({
   onSelectProject,
   onRefreshStatus,
   onDiscover,
+  onDiscoverLocal,
+  onProbeProjectUrl,
+  onSwitchToLive,
   onSaveProject,
   onDeleteProject,
   onReadSourceSnippet,
   onDiagnoseProject,
   onOpenTicket,
+  autoOpenCreateSignal = 0,
 }: ProjectAccessViewProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
 
   const [hubTab, setHubTab] = useState<'topology' | 'signals' | 'keys' | 'notify'>('topology');
   const [modalOpen, setModalOpen] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [onboardTab, setOnboardTab] = useState<'discover' | 'probe' | 'manual'>('discover');
   const [deployEnv, setDeployEnv] = useState<'local' | 'remote'>('local');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ProjectUpsertRequest>(EMPTY_FORM);
@@ -241,8 +255,13 @@ export function ProjectAccessView({
   }, [modalOpen]);
 
   const openCreateModal = (env: 'local' | 'remote' = 'local') => {
+    if (mode === 'demo') {
+      setWalkthroughOpen(true);
+      return;
+    }
     setEditingId(null);
     setDeployEnv(env);
+    setOnboardTab(env === 'remote' ? 'probe' : 'discover');
     setForm(
       env === 'remote'
         ? {
@@ -271,7 +290,12 @@ export function ProjectAccessView({
   };
 
   const openEditModal = (project: ProjectProfile) => {
+    if (mode === 'demo') {
+      setWalkthroughOpen(true);
+      return;
+    }
     setEditingId(project.id);
+    setOnboardTab('manual');
     setDeployEnv(project.sourceMode === 'LOCAL_PATH' ? 'local' : 'remote');
     setForm(profileToForm(project));
     setDiscoverPath(project.repoRoot ?? '');
@@ -311,6 +335,76 @@ export function ProjectAccessView({
         sourceMode: prev.sourceMode === 'NONE' ? 'LOCAL_PATH' : prev.sourceMode,
       }));
     }
+  };
+
+  const lastAutoOpenRef = useRef(0);
+  useEffect(() => {
+    if (autoOpenCreateSignal > lastAutoOpenRef.current) {
+      lastAutoOpenRef.current = autoOpenCreateSignal;
+      if (mode === 'demo') {
+        setWalkthroughOpen(true);
+      } else {
+        openCreateModal('local');
+      }
+    }
+  }, [autoOpenCreateSignal, mode]);
+
+  const handleQuickSaveFromOnboarding = async (payload: ProjectUpsertRequest) => {
+    await onSaveProject(null, payload);
+    closeModal();
+  };
+
+  const handleDiscoverDirFromAutoPanel = async (repoRoot: string) => {
+    const targetPath = repoRoot.trim();
+    if (!targetPath) {
+      setFormError('请先填写本地项目根目录路径再点击扫描目录');
+      return;
+    }
+    setDiscoverPath(targetPath);
+    setDiscovering(true);
+    setFormError(null);
+    try {
+      const draft = await onDiscover(targetPath);
+      setForm((prev) => ({
+        ...prev,
+        projectKey: prev.projectKey.trim() || draft.projectKey,
+        displayName: prev.displayName.trim() || draft.displayName,
+        projectType: draft.projectType,
+        sourceMode: 'LOCAL_PATH',
+        repoRoot: draft.repoRoot,
+        basePackage: draft.basePackage ?? prev.basePackage,
+        topology: draft.topology,
+        logSources: draft.logSources,
+      }));
+      setDiscoveredFiles(draft.discoveredFiles ?? []);
+      setOnboardTab('manual');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleApplyProbeDraftToManual = (res: UrlProbeResponse) => {
+    if (!res.draft) return;
+    const d = res.draft;
+    setDeployEnv('remote');
+    setForm((prev) => ({
+      ...prev,
+      projectKey: d.projectKey,
+      displayName: d.displayName,
+      projectType: d.projectType || 'GENERIC',
+      sourceMode: d.sourceMode || 'NONE',
+      topology: d.topology,
+      logSources: d.logSources,
+      probeConfig: {
+        actuatorHealthUrl: d.signalConfig?.healthUrl ?? '',
+        metricsUrl: d.signalConfig?.metricsUrl ?? '',
+      },
+      signalConfig: d.signalConfig ?? { ...EMPTY_SIGNAL_CONFIG },
+    }));
+    setFormError(null);
+    setOnboardTab('manual');
   };
 
   const closeModal = () => {
@@ -714,7 +808,7 @@ export function ProjectAccessView({
             onClick: () => setInspectContainer(cInfo),
           });
         }
-        if (selectedProject) {
+        if (selectedProject && mode === 'live') {
           moreItems.push({
             key: 'edit',
             icon: <Pencil size={13} aria-hidden="true" />,
@@ -784,16 +878,40 @@ export function ProjectAccessView({
         title="项目接入与通知中心"
         lead="不用改业务代码：接入项目监控和日志信号，故障时在飞书/钉钉群里审批，也能给 AI 编程助手提供只读证据。"
         action={
-          <button
-            type="button"
-            className="ops-btn-ghost"
-            aria-label="接入新项目"
-            data-testid="access-create-project"
-            onClick={() => openCreateModal('local')}
-          >
-            <Plus size={14} aria-hidden="true" />
-            <span>接入新项目</span>
-          </button>
+          mode === 'demo' ? (
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                className="ops-btn-ghost"
+                aria-label="接入流程走查"
+                data-testid="access-demo-walkthrough"
+                onClick={() => setWalkthroughOpen(true)}
+              >
+                <Radar size={14} aria-hidden="true" />
+                <span>接入流程走查</span>
+              </button>
+              <button
+                type="button"
+                className="ops-btn-volt"
+                data-testid="access-switch-live"
+                onClick={onSwitchToLive}
+              >
+                <span>切到直连后端接入</span>
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="ops-btn-ghost"
+              aria-label="接入新项目"
+              data-testid="access-create-project"
+              onClick={() => openCreateModal('local')}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span>接入新项目</span>
+            </button>
+          )
         }
       />
 
@@ -858,6 +976,37 @@ export function ProjectAccessView({
 
       {hubTab === 'topology' && (
       <>
+      {mode === 'demo' && (
+        <section
+          className="ops-panel p-3.5 border-[rgba(245,165,36,0.34)] bg-[rgba(245,165,36,0.06)] flex items-center justify-between gap-3 flex-wrap"
+          aria-label="演示模式隔离提示"
+          data-testid="demo-isolation-banner"
+        >
+          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+            <strong className="text-xs text-amber">当前是演示模式（仅浏览示例，不会接入真实项目）</strong>
+            <span className="text-[11.5px] text-ink-2 leading-relaxed">
+              演示数据与真实后端严格隔离。你可以先点「开始引导走查」看看 3 档接入长什么样，或直接切到直连后端接入自己的项目。
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              className="ops-btn-volt !min-h-[32px] !text-xs"
+              onClick={() => setWalkthroughOpen(true)}
+            >
+              <span>开始引导走查</span>
+            </button>
+            <button
+              type="button"
+              className="ops-btn-ghost !min-h-[32px] !text-xs"
+              onClick={onSwitchToLive}
+            >
+              <span>切到直连后端</span>
+              <ArrowRight size={12} aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      )}
       {/* 顶部项目条：项目名 + 20px 状态读数 + 操作组（唯一实心青柠「立即体检」） */}
       <section className="ops-panel p-4 flex flex-col gap-3" aria-label="当前监控项目概览">
         <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -944,30 +1093,36 @@ export function ProjectAccessView({
                   <RefreshCw size={13} className={busy ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
                   <span>重新检查</span>
                 </button>
-                <button
-                  type="button"
-                  className="ops-btn-ghost"
-                  onClick={() => openEditModal(selectedProject)}
-                >
-                  <Pencil size={13} aria-hidden="true" />
-                  <span>修改配置</span>
-                </button>
-                <Popconfirm
-                  title="确认删除项目监控配置？"
-                  description={`删除后将移除「${selectedProject.displayName}」的服务关系与巡检档案。`}
-                  okText="确认删除"
-                  cancelText="取消"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => onDeleteProject(selectedProject.id)}
-                >
-                  <button
-                    type="button"
-                    className="ops-btn-text text-flame hover:!bg-[rgba(255,91,51,0.10)]"
-                  >
-                    <Trash2 size={13} aria-hidden="true" />
-                    <span>删除</span>
-                  </button>
-                </Popconfirm>
+                {mode === 'demo' ? (
+                  <span className="ops-badge ops-badge-neutral">演示样本（只读）</span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="ops-btn-ghost"
+                      onClick={() => openEditModal(selectedProject)}
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                      <span>修改配置</span>
+                    </button>
+                    <Popconfirm
+                      title="确认删除项目监控配置？"
+                      description={`删除后将移除「${selectedProject.displayName}」的服务关系与巡检档案。`}
+                      okText="确认删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => onDeleteProject(selectedProject.id)}
+                    >
+                      <button
+                        type="button"
+                        className="ops-btn-text text-flame hover:!bg-[rgba(255,91,51,0.10)]"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        <span>删除</span>
+                      </button>
+                    </Popconfirm>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -1155,8 +1310,12 @@ export function ProjectAccessView({
           <div className="ops-panel">
             <DashboardEmptyState
               title="暂无已接入项目"
-              description="支持一键扫描本机项目目录自动识别服务与日志，或直接填写云服务器端点。"
-              actionLabel="接入第一个项目"
+              description={
+                mode === 'demo'
+                  ? '当前是演示模式，不会写入真实项目。可先走查接入流程，或切到直连后端接入。'
+                  : '支持自动发现本机容器/端口、粘贴地址智能探测，也保留全手动高级配置。'
+              }
+              actionLabel={mode === 'demo' ? '开始接入走查' : '接入第一个项目'}
               onAction={() => openCreateModal('local')}
             />
           </div>
@@ -1519,9 +1678,9 @@ export function ProjectAccessView({
       >
         <form className="ops-dialog-shell" onSubmit={handleSubmit}>
           <div className="ops-dialog-header">
-            <h2 id={titleId} className="m-0 ops-display text-[15px] font-semibold text-ink-1">
-              {editingId ? '修改项目监控配置' : '接入新项目（本机项目 & 云服务器项目都支持）'}
-            </h2>
+            <h1 id={titleId} className="m-0 ops-display text-[15px] font-semibold text-ink-1">
+              {editingId ? '修改项目监控配置' : '接入新项目'}
+            </h1>
             <button
               type="button"
               className="ops-icon-btn !w-8 !h-8"
@@ -1531,6 +1690,75 @@ export function ProjectAccessView({
               <X size={15} aria-hidden="true" />
             </button>
           </div>
+
+          {!editingId && (
+            <div
+              className="ops-onboard-tabs"
+              role="tablist"
+              aria-label="选择项目接入方式"
+              onKeyDown={(e) => {
+                const order: Array<'discover' | 'probe' | 'manual'> = ['discover', 'probe', 'manual'];
+                const cur = order.indexOf(onboardTab);
+                let next: 'discover' | 'probe' | 'manual' | null = null;
+                if (e.key === 'ArrowRight') {
+                  next = order[(cur + 1) % order.length];
+                } else if (e.key === 'ArrowLeft') {
+                  next = order[(cur - 1 + order.length) % order.length];
+                }
+                if (next) {
+                  e.preventDefault();
+                  setOnboardTab(next);
+                  document.getElementById(`onboard-tab-${next}`)?.focus();
+                }
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                id="onboard-tab-discover"
+                aria-selected={onboardTab === 'discover'}
+                data-testid="onboard-tab-discover"
+                className="ops-onboard-tab"
+                onClick={() => {
+                  setFormError(null);
+                  setOnboardTab('discover');
+                }}
+              >
+                <Radar size={13} aria-hidden="true" />
+                <span>1. 本地自动发现</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="onboard-tab-probe"
+                aria-selected={onboardTab === 'probe'}
+                data-testid="onboard-tab-probe"
+                className="ops-onboard-tab"
+                onClick={() => {
+                  setFormError(null);
+                  setOnboardTab('probe');
+                }}
+              >
+                <Globe size={13} aria-hidden="true" />
+                <span>2. 粘贴地址智能探测</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="onboard-tab-manual"
+                aria-selected={onboardTab === 'manual'}
+                data-testid="onboard-tab-manual"
+                className="ops-onboard-tab"
+                onClick={() => {
+                  setFormError(null);
+                  setOnboardTab('manual');
+                }}
+              >
+                <Pencil size={13} aria-hidden="true" />
+                <span>3. 手动高级模式</span>
+              </button>
+            </div>
+          )}
 
           <div className="ops-dialog-body scroller">
             {formError && (
@@ -1542,6 +1770,40 @@ export function ProjectAccessView({
               </div>
             )}
 
+            {!editingId && (
+              <div role="tabpanel" aria-labelledby="onboard-tab-discover" hidden={onboardTab !== 'discover'}>
+                <AutoDiscoverPanel
+                  active={modalOpen && !editingId && onboardTab === 'discover'}
+                  onDiscoverLocal={onDiscoverLocal}
+                  onQuickSave={handleQuickSaveFromOnboarding}
+                  onDiscoverDirectory={handleDiscoverDirFromAutoPanel}
+                  onSwitchToManual={() => setOnboardTab('manual')}
+                  onSwitchToProbe={() => setOnboardTab('probe')}
+                  discoverPath={discoverPath}
+                  setDiscoverPath={setDiscoverPath}
+                  discoveringDir={discovering}
+                  discoveredFiles={discoveredFiles}
+                />
+              </div>
+            )}
+
+            {!editingId && (
+              <div role="tabpanel" aria-labelledby="onboard-tab-probe" hidden={onboardTab !== 'probe'}>
+                <SmartProbePanel
+                  onProbeUrl={onProbeProjectUrl}
+                  onQuickSave={handleQuickSaveFromOnboarding}
+                  onApplyDraftToManual={handleApplyProbeDraftToManual}
+                  onSwitchToManual={() => setOnboardTab('manual')}
+                />
+              </div>
+            )}
+
+            <div
+              role={editingId ? undefined : 'tabpanel'}
+              aria-labelledby={editingId ? undefined : 'onboard-tab-manual'}
+              hidden={!editingId && onboardTab !== 'manual'}
+              className="flex flex-col gap-4"
+            >
             {/* 顶部二选一：本机项目 vs 云服务器项目 */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
@@ -2150,18 +2412,27 @@ export function ProjectAccessView({
                 </div>
               </div>
             </details>
+            </div>
           </div>
 
           <div className="ops-dialog-footer">
             <button type="button" className="ops-btn-text" onClick={closeModal}>
-              取消
+              {editingId || onboardTab === 'manual' ? '取消' : '关闭'}
             </button>
-            <button type="submit" className="ops-btn-volt" disabled={saving}>
-              {saving ? '保存中...' : editingId ? '保存修改' : '保存并接入项目'}
-            </button>
+            {(editingId || onboardTab === 'manual') && (
+              <button type="submit" className="ops-btn-volt" disabled={saving}>
+                {saving ? '保存中...' : editingId ? '保存修改' : '保存并接入项目'}
+              </button>
+            )}
           </div>
         </form>
       </dialog>
+
+      <DemoOnboardingWalkthrough
+        open={walkthroughOpen}
+        onClose={() => setWalkthroughOpen(false)}
+        onSwitchToLive={onSwitchToLive}
+      />
     </div>
   );
 }
