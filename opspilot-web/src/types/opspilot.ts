@@ -37,7 +37,11 @@ export interface OpsTicket {
   createTime: string;
   updateTime?: string | null;
   traceId?: string;
+  /** 仅前端演示沙盒数据置 true；直连模式严禁混入 */
+  isDemo?: boolean;
 }
+
+export type TicketDataScope = 'projects' | 'real';
 
 export interface SimilarTicketView {
   ticketNo: string;
@@ -61,6 +65,28 @@ export interface TicketGroupingView {
   stillActive: boolean;
   explanation: string;
   reasons: string[];
+}
+
+export type ActionItemStatus = 'OPEN' | 'DONE';
+export type ActionItemSource = 'POSTMORTEM' | 'MANUAL';
+
+export interface ActionItemView {
+  id: number;
+  ticketNo: string;
+  title: string;
+  owner: string | null;
+  dueDate: string | null;
+  status: ActionItemStatus;
+  source: ActionItemSource;
+  createdAt: string | null;
+  updatedAt: string | null;
+  doneAt: string | null;
+}
+
+export interface FromPostmortemActionItemsResult {
+  createdCount: number;
+  skippedCount: number;
+  items: ActionItemView[];
 }
 
 export interface OpsTicketEvent {

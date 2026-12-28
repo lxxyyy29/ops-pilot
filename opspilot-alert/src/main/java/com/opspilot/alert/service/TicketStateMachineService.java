@@ -1,6 +1,5 @@
 package com.opspilot.alert.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.opspilot.alert.cache.TicketQueryCacheService;
 import com.opspilot.alert.dedup.AlertStormAggregator;
 import com.opspilot.alert.dedup.AlertStormAggregator.DecisionType;
@@ -300,14 +299,24 @@ public class TicketStateMachineService {
     }
 
     public List<OpsTicket> listTickets(String status, String faultDomain, String severity, int limit) {
+        return listTickets(status, faultDomain, severity, limit, DataIsolationRules.TicketDataScope.REAL);
+    }
+
+    public List<OpsTicket> listTickets(
+            String status,
+            String faultDomain,
+            String severity,
+            int limit,
+            DataIsolationRules.TicketDataScope scope) {
         int safeLimit = Math.max(1, Math.min(limit, 100));
-        LambdaQueryWrapper<OpsTicket> wrapper = new LambdaQueryWrapper<OpsTicket>()
-                .eq(status != null && !status.isBlank(), OpsTicket::getStatus, status)
-                .eq(faultDomain != null && !faultDomain.isBlank(), OpsTicket::getFaultDomain, faultDomain)
-                .eq(severity != null && !severity.isBlank(), OpsTicket::getSeverity, severity)
-                .orderByDesc(OpsTicket::getId)
-                .last("LIMIT " + safeLimit);
-        return opsTicketMapper.selectList(wrapper);
+        DataIsolationRules.TicketDataScope effectiveScope = scope != null ? scope : DataIsolationRules.TicketDataScope.REAL;
+        return opsTicketMapper.selectTicketsByScope(
+                status != null && !status.isBlank() ? status.trim() : null,
+                faultDomain != null && !faultDomain.isBlank() ? faultDomain.trim() : null,
+                severity != null && !severity.isBlank() ? severity.trim() : null,
+                effectiveScope.name(),
+                safeLimit
+        );
     }
 
     /**

@@ -211,6 +211,7 @@ export function SignalsIngestPanel({ mode, authUser, onOpenTicket }: SignalsInge
 
   const loadSignals = useCallback(async () => {
     setError(null);
+    setBackfillResult(null);
     if (mode === 'demo') {
       const q = serviceFilter.trim().toLowerCase();
       setSignals(
@@ -222,6 +223,7 @@ export function SignalsIngestPanel({ mode, authUser, onOpenTicket }: SignalsInge
       );
       return;
     }
+    setSignals([]);
     setLoading(true);
     try {
       const [rows, srcList] = await Promise.all([
@@ -529,11 +531,14 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
 
   const loadData = useCallback(async () => {
     setError(null);
+    setCreatedKey(null);
     if (mode === 'demo') {
       setKeys(DEMO_KEYS);
       setAudits(DEMO_AUDIT);
       return;
     }
+    setKeys([]);
+    setAudits([]);
     if (!isAdmin) return;
     setLoading(true);
     try {

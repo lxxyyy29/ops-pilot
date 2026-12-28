@@ -71,76 +71,158 @@ import type {
   SimFaultDomain,
   SimulatorStatus,
   SourceSnippetEvidence,
+  TicketDataScope,
 } from './types/opspilot';
+
+function isDemoTicketRecord(ticket: OpsTicket): boolean {
+  if (ticket.isDemo) return true;
+  if (ticket.ticketNo && ticket.ticketNo.toUpperCase().startsWith('OPS-DEMO-')) return true;
+  return Boolean(ticket.alertFingerprint && ticket.alertFingerprint.toLowerCase().startsWith('demo-fp-'));
+}
+
+const EMPTY_SIMULATOR_STATUS: SimulatorStatus = {
+  simulator: {
+    dbFaultActive: false,
+    appNpeEnabled: false,
+    appPoolSaturated: false,
+    redisFaultActive: false,
+    mqConsumerPaused: false,
+    mqConsumerLag: 0,
+    mqDlqCount: 0,
+    degradeSwitches: {},
+    appRejectedCount: 0,
+    bufferedErrorLogs: 0,
+  },
+  dbPool: {
+    poolName: '-',
+    activeConnections: 0,
+    idleConnections: 0,
+    totalConnections: 0,
+    threadsAwaitingConnection: 0,
+    maxPoolSize: 5,
+  },
+  appThreadPool: {
+    poolName: '-',
+    activeCount: 0,
+    poolSize: 0,
+    maxPoolSize: 4,
+    queueSize: 0,
+    queueCapacity: 20,
+    rejectedCount: 0,
+  },
+  activeSlowSqlCount: 0,
+  redisBigKeyCount: 0,
+  mqLag: {
+    topic: '-',
+    consumerGroup: '-',
+    paused: false,
+    consumerLag: 0,
+    producedCount: 0,
+    consumedCount: 0,
+    dlqCount: 0,
+  },
+};
+
+const EMPTY_CACHE_STATS: CacheStats = {
+  bloomBlockedCount: 0,
+  nullCacheHitCount: 0,
+  cacheHitCount: 0,
+  dbFallbackCount: 0,
+};
+
+const EMPTY_GOVERNANCE_STATUS: GovernanceStatus = {
+  rateLimiter: {
+    maxCapacity: 10,
+    activePermits: 0,
+    queuedRequests: 0,
+    p0Granted: 0,
+    p1Granted: 0,
+    p2Granted: 0,
+    agedPromotedCount: 0,
+    rejectedCount: 0,
+    p1AgingMs: 15000,
+    p2AgingMs: 30000,
+  },
+  circuitBreaker: {
+    state: 'CLOSED',
+    windowSamples: 0,
+    windowFailureRate: 0,
+    consecutiveFailures: 0,
+    totalTrips: 0,
+    lastTripReason: '',
+    ttftTimeoutMs: 5000,
+    openCooldownMs: 30000,
+  },
+};
 
 type NavView = 'command' | 'chaos' | 'resilience' | 'projects';
 
 const DEMO_PROJECTS: ProjectProfile[] = [
   {
-    id: 1,
-    projectKey: 'ragent-local',
-    displayName: 'Ragent AI（预置本地档案）',
+    id: -101,
+    projectKey: 'demo-sandbox-shop',
+    displayName: '演示商城样本（离线模拟）',
     projectType: 'JAVA_SPRING',
     sourceMode: 'LOCAL_PATH',
-    repoRoot: 'D:\\workspace\\ragent-main',
+    repoRoot: '/demo-sandbox/shop-service',
     gitRepoUrl: null,
     gitBranch: 'main',
-    basePackage: 'com.nageoffer.ai.ragent',
+    basePackage: 'com.demo.shop',
     topology: [
       {
-        id: 'ragent-backend',
-        name: 'Ragent 主服务 (:9090)',
+        id: 'demo-orders-api',
+        name: '订单主服务 (:9090)',
         domain: 'APP',
         protocol: 'HTTP',
-        endpoint: 'http://127.0.0.1:9090/api/ragent/',
+        endpoint: 'http://demo-orders.local:9090/health',
         containerName: null,
         accept4xxAsAlive: true,
-        dependsOn: ['ragent-postgres', 'ragent-redis', 'lightrag'],
-        dockerHint: '启动 Spring Boot :9090',
+        dependsOn: ['demo-postgres', 'demo-redis', 'demo-search'],
+        dockerHint: '启动演示订单服务 :9090',
       },
       {
-        id: 'ragent-postgres',
-        name: 'PostgreSQL 向量库 (:5432)',
+        id: 'demo-postgres',
+        name: '示例 PostgreSQL (:5432)',
         domain: 'DB',
         protocol: 'TCP',
-        endpoint: '127.0.0.1:5432',
-        containerName: 'ragent-postgres',
+        endpoint: 'demo-postgres.local:5432',
+        containerName: 'demo-postgres',
         accept4xxAsAlive: true,
         dependsOn: [],
-        dockerHint: 'docker start ragent-postgres',
+        dockerHint: 'docker start demo-postgres',
       },
       {
-        id: 'ragent-redis',
-        name: 'Redis 缓存 (:6379)',
+        id: 'demo-redis',
+        name: '示例 Redis 缓存 (:6379)',
         domain: 'REDIS',
         protocol: 'TCP',
-        endpoint: '127.0.0.1:6379',
-        containerName: 'ragent-redis',
+        endpoint: 'demo-redis.local:6379',
+        containerName: 'demo-redis',
         accept4xxAsAlive: true,
         dependsOn: [],
-        dockerHint: 'docker start ragent-redis',
+        dockerHint: 'docker start demo-redis',
       },
       {
-        id: 'lightrag',
-        name: 'LightRAG 知识图谱 (:9621)',
+        id: 'demo-search',
+        name: '示例搜索服务 (:9621)',
         domain: 'APP',
         protocol: 'HTTP',
-        endpoint: 'http://127.0.0.1:9621/health',
-        containerName: 'lightrag',
+        endpoint: 'http://demo-search.local:9621/health',
+        containerName: 'demo-search',
         accept4xxAsAlive: false,
-        dependsOn: ['neo4j'],
-        dockerHint: 'docker start lightrag',
+        dependsOn: ['demo-index-db'],
+        dockerHint: 'docker start demo-search',
       },
       {
-        id: 'neo4j',
-        name: 'Neo4j 图数据库 (:7474)',
+        id: 'demo-index-db',
+        name: '示例索引库 (:7474)',
         domain: 'DB',
         protocol: 'HTTP',
-        endpoint: 'http://127.0.0.1:7474',
-        containerName: 'neo4j',
+        endpoint: 'http://demo-index-db.local:7474',
+        containerName: 'demo-index-db',
         accept4xxAsAlive: true,
         dependsOn: [],
-        dockerHint: 'docker start neo4j',
+        dockerHint: 'docker start demo-index-db',
       },
     ],
     logSources: [
@@ -157,9 +239,9 @@ const DEMO_PROJECTS: ProjectProfile[] = [
 ];
 
 const DEMO_PROJECT_STATUS: ProjectStatusSnapshot = {
-  projectId: 1,
-  projectKey: 'ragent-local',
-  displayName: 'Ragent AI（预置本地档案）',
+  projectId: -101,
+  projectKey: 'demo-sandbox-shop',
+  displayName: '演示商城样本（离线模拟）',
   projectType: 'JAVA_SPRING',
   sourceMode: 'LOCAL_PATH',
   overallStatus: 'DEGRADED',
@@ -168,143 +250,143 @@ const DEMO_PROJECT_STATUS: ProjectStatusSnapshot = {
   checkedAt: new Date().toISOString(),
   components: [
     {
-      id: 'ragent-backend',
-      name: 'Ragent 主服务 (:9090)',
+      id: 'demo-orders-api',
+      name: '订单主服务 (:9090)',
       domain: 'APP',
       protocol: 'HTTP',
-      endpoint: 'http://127.0.0.1:9090/api/ragent/',
+      endpoint: 'http://demo-orders.local:9090/health',
       containerName: null,
       up: false,
       latencyMs: 3,
-      detail: '连接失败（服务未启动或端口未监听）',
-      dependsOn: ['ragent-postgres', 'ragent-redis', 'lightrag'],
+      detail: '连接失败（示例服务未启动）',
+      dependsOn: ['demo-postgres', 'demo-redis', 'demo-search'],
       role: 'CASCADING_IMPACT',
-      blockedBy: ['PostgreSQL 向量库 (:5432)', 'Neo4j 图数据库 (:7474)'],
-      dockerHint: '启动 Spring Boot :9090',
+      blockedBy: ['示例 PostgreSQL (:5432)', '示例索引库 (:7474)'],
+      dockerHint: '启动演示订单服务 :9090',
     },
     {
-      id: 'ragent-postgres',
-      name: 'PostgreSQL 向量库 (:5432)',
+      id: 'demo-postgres',
+      name: '示例 PostgreSQL (:5432)',
       domain: 'DB',
       protocol: 'TCP',
-      endpoint: '127.0.0.1:5432',
-      containerName: 'ragent-postgres',
+      endpoint: 'demo-postgres.local:5432',
+      containerName: 'demo-postgres',
       up: false,
       latencyMs: 2,
-      detail: '端口未监听（容器或服务未启动）',
+      detail: '端口未监听（示例容器未启动）',
       dependsOn: [],
       role: 'ROOT_CAUSE_CANDIDATE',
       blockedBy: [],
-      dockerHint: 'docker start ragent-postgres',
+      dockerHint: 'docker start demo-postgres',
     },
     {
-      id: 'ragent-redis',
-      name: 'Redis 缓存 (:6379)',
+      id: 'demo-redis',
+      name: '示例 Redis 缓存 (:6379)',
       domain: 'REDIS',
       protocol: 'TCP',
-      endpoint: '127.0.0.1:6379',
-      containerName: 'ragent-redis',
+      endpoint: 'demo-redis.local:6379',
+      containerName: 'demo-redis',
       up: true,
       latencyMs: 1,
       detail: '端口连通正常（1ms）',
       dependsOn: [],
       role: 'HEALTHY',
       blockedBy: [],
-      dockerHint: 'docker start ragent-redis',
+      dockerHint: 'docker start demo-redis',
     },
     {
-      id: 'lightrag',
-      name: 'LightRAG 知识图谱 (:9621)',
+      id: 'demo-search',
+      name: '示例搜索服务 (:9621)',
       domain: 'APP',
       protocol: 'HTTP',
-      endpoint: 'http://127.0.0.1:9621/health',
-      containerName: 'lightrag',
+      endpoint: 'http://demo-search.local:9621/health',
+      containerName: 'demo-search',
       up: false,
       latencyMs: 2,
-      detail: '连接失败（服务未启动或端口未监听）',
-      dependsOn: ['neo4j'],
+      detail: '连接失败（示例服务未启动）',
+      dependsOn: ['demo-index-db'],
       role: 'CASCADING_IMPACT',
-      blockedBy: ['Neo4j 图数据库 (:7474)'],
-      dockerHint: 'docker start lightrag',
+      blockedBy: ['示例索引库 (:7474)'],
+      dockerHint: 'docker start demo-search',
     },
     {
-      id: 'neo4j',
-      name: 'Neo4j 图数据库 (:7474)',
+      id: 'demo-index-db',
+      name: '示例索引库 (:7474)',
       domain: 'DB',
       protocol: 'HTTP',
-      endpoint: 'http://127.0.0.1:7474',
-      containerName: 'neo4j',
+      endpoint: 'http://demo-index-db.local:7474',
+      containerName: 'demo-index-db',
       up: false,
       latencyMs: 2,
-      detail: '连接失败（服务未启动或端口未监听）',
+      detail: '连接失败（示例服务未启动）',
       dependsOn: [],
       role: 'ROOT_CAUSE_CANDIDATE',
       blockedBy: [],
-      dockerHint: 'docker start neo4j',
+      dockerHint: 'docker start demo-index-db',
     },
   ],
   rootCauseCandidates: [
     {
-      id: 'ragent-postgres',
-      name: 'PostgreSQL 向量库 (:5432)',
+      id: 'demo-postgres',
+      name: '示例 PostgreSQL (:5432)',
       domain: 'DB',
       protocol: 'TCP',
-      endpoint: '127.0.0.1:5432',
-      containerName: 'ragent-postgres',
+      endpoint: 'demo-postgres.local:5432',
+      containerName: 'demo-postgres',
       up: false,
       latencyMs: 2,
       detail: '端口未监听',
       dependsOn: [],
       role: 'ROOT_CAUSE_CANDIDATE',
       blockedBy: [],
-      dockerHint: 'docker start ragent-postgres',
+      dockerHint: 'docker start demo-postgres',
     },
     {
-      id: 'neo4j',
-      name: 'Neo4j 图数据库 (:7474)',
+      id: 'demo-index-db',
+      name: '示例索引库 (:7474)',
       domain: 'DB',
       protocol: 'HTTP',
-      endpoint: 'http://127.0.0.1:7474',
-      containerName: 'neo4j',
+      endpoint: 'http://demo-index-db.local:7474',
+      containerName: 'demo-index-db',
       up: false,
       latencyMs: 2,
       detail: '连接失败',
       dependsOn: [],
       role: 'ROOT_CAUSE_CANDIDATE',
       blockedBy: [],
-      dockerHint: 'docker start neo4j',
+      dockerHint: 'docker start demo-index-db',
     },
   ],
   cascadingNodes: [
     {
-      id: 'ragent-backend',
-      name: 'Ragent 主服务 (:9090)',
+      id: 'demo-orders-api',
+      name: '订单主服务 (:9090)',
       domain: 'APP',
       protocol: 'HTTP',
-      endpoint: 'http://127.0.0.1:9090/api/ragent/',
+      endpoint: 'http://demo-orders.local:9090/health',
       containerName: null,
       up: false,
       latencyMs: 3,
       detail: '连接失败',
-      dependsOn: ['ragent-postgres', 'ragent-redis', 'lightrag'],
+      dependsOn: ['demo-postgres', 'demo-redis', 'demo-search'],
       role: 'CASCADING_IMPACT',
-      blockedBy: ['PostgreSQL 向量库 (:5432)', 'Neo4j 图数据库 (:7474)'],
-      dockerHint: '启动 Spring Boot :9090',
+      blockedBy: ['示例 PostgreSQL (:5432)', '示例索引库 (:7474)'],
+      dockerHint: '启动演示订单服务 :9090',
     },
     {
-      id: 'lightrag',
-      name: 'LightRAG 知识图谱 (:9621)',
+      id: 'demo-search',
+      name: '示例搜索服务 (:9621)',
       domain: 'APP',
       protocol: 'HTTP',
-      endpoint: 'http://127.0.0.1:9621/health',
-      containerName: 'lightrag',
+      endpoint: 'http://demo-search.local:9621/health',
+      containerName: 'demo-search',
       up: false,
       latencyMs: 2,
       detail: '连接失败',
-      dependsOn: ['neo4j'],
+      dependsOn: ['demo-index-db'],
       role: 'CASCADING_IMPACT',
-      blockedBy: ['Neo4j 图数据库 (:7474)'],
-      dockerHint: 'docker start lightrag',
+      blockedBy: ['示例索引库 (:7474)'],
+      dockerHint: 'docker start demo-search',
     },
   ],
 };
@@ -380,6 +462,7 @@ export default function App() {
   const [ticketDomainFilter, setTicketDomainFilter] = useState<string>('ALL');
   const [ticketStatusFilter, setTicketStatusFilter] = useState<string>('ALL');
   const [ticketSearch, setTicketSearch] = useState<string>('');
+  const [liveTicketScope, setLiveTicketScope] = useState<TicketDataScope>('projects');
 
   // 动效开关：系统开启「减少动态效果」时仍默认强开（可一键关闭），偏好持久化到 localStorage
   const [motionOn, setMotionOn] = useState<boolean>(() => {
@@ -457,6 +540,14 @@ export default function App() {
   const timersRef = useRef<number[]>([]);
   const knownTicketIdsRef = useRef<Set<number>>(new Set());
   const backendOnlineNotifiedRef = useRef(false);
+  const modeRef = useRef<'live' | 'demo'>(mode);
+  const liveRequestSeqRef = useRef(0);
+  modeRef.current = mode;
+
+  const clearScheduledTimers = useCallback(() => {
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    timersRef.current = [];
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -473,15 +564,47 @@ export default function App() {
     }
   }, []);
 
-  const refreshLiveData = useCallback(async () => {
+  const clearStateForLiveSwitch = useCallback(() => {
+    clearScheduledTimers();
+    liveRequestSeqRef.current += 1;
+    liveTicketIdsRef.current = new Set();
+    knownTicketIdsRef.current = new Set();
+    modeRef.current = 'live';
+    setMode('live');
+    setTickets([]);
+    setEventsByTicket({});
+    setActionsByTicket({});
+    setSelectedTicketId(null);
+    setProjects([]);
+    setSelectedProjectId(null);
+    setProjectStatus(null);
+    setProjectDeepStatus(null);
+    setLatestProjectDiagnosis(null);
+    setLastScanSummary(null);
+    setSimStatus(EMPTY_SIMULATOR_STATUS);
+    setCacheStats(EMPTY_CACHE_STATS);
+    setGovernanceStatus(EMPTY_GOVERNANCE_STATUS);
+    setTicketDomainFilter('ALL');
+    setTicketStatusFilter('ALL');
+    setTicketSearch('');
+  }, [clearScheduledTimers]);
+
+  const refreshLiveData = useCallback(async (scopeOverride?: TicketDataScope) => {
+    const reqId = ++liveRequestSeqRef.current;
+    const effectiveScope = scopeOverride ?? liveTicketScope;
     setRefreshing(true);
     try {
-      const [sim, list, stats, gov] = await Promise.all([
+      const [sim, rawList, stats, gov, projList] = await Promise.all([
         liveApi.getSimulatorStatus(),
-        liveApi.listTickets(),
+        liveApi.listTickets(effectiveScope, 30),
         liveApi.getCacheStats(),
         liveApi.getGovernanceStatus(),
+        liveApi.listProjects().catch(() => null),
       ]);
+      if (modeRef.current !== 'live' || reqId !== liveRequestSeqRef.current) {
+        return;
+      }
+      const list = rawList.filter((t) => !isDemoTicketRecord(t));
       setSimStatus(sim);
       const known = knownTicketIdsRef.current;
       if (known.size > 0) {
@@ -499,13 +622,21 @@ export default function App() {
       setTickets(list);
       setCacheStats(stats);
       setGovernanceStatus(gov);
-      if (list.length > 0) {
-        setSelectedTicketId((prev) => (prev && list.some((t) => t.id === prev) ? prev : list[0].id));
+      if (Array.isArray(projList)) {
+        setProjects(projList);
+        setSelectedProjectId((prev) =>
+          prev && projList.some((p) => p.id === prev) ? prev : (projList[0]?.id ?? null),
+        );
       }
+      setSelectedTicketId((prev) =>
+        list.length === 0 ? null : prev && list.some((t) => t.id === prev) ? prev : list[0].id,
+      );
     } finally {
-      setRefreshing(false);
+      if (reqId === liveRequestSeqRef.current) {
+        setRefreshing(false);
+      }
     }
-  }, [pushNotification]);
+  }, [liveTicketScope, pushNotification]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -527,8 +658,10 @@ export default function App() {
           const user = await liveApi.fetchMe();
           if (!active) return;
           setAuthUser(user);
-          setMode('live');
-          refreshLiveData().catch(() => {});
+          clearStateForLiveSwitch();
+          refreshLiveData('projects').catch((err) => {
+            showToast(`拉取真实后端数据失败：${err instanceof Error ? err.message : String(err)}`);
+          });
         } catch {
           clearAuthToken();
           if (active) setAuthUser(null);
@@ -537,9 +670,9 @@ export default function App() {
     });
     return () => {
       active = false;
-      timersRef.current.forEach((t) => window.clearTimeout(t));
+      clearScheduledTimers();
     };
-  }, [refreshLiveData]);
+  }, [clearScheduledTimers, clearStateForLiveSwitch, refreshLiveData, showToast]);
 
   // 演示模式下低频探测本地后端是否上线，首次检测到上线时提示可切换直连
   useEffect(() => {
@@ -726,7 +859,11 @@ export default function App() {
   }, [mode, activeView]);
 
   const resetToDemoState = useCallback(() => {
+    clearScheduledTimers();
+    liveRequestSeqRef.current += 1;
     liveTicketIdsRef.current = new Set();
+    knownTicketIdsRef.current = new Set();
+    modeRef.current = 'demo';
     setMode('demo');
     setTickets(initialDemo.tickets);
     setEventsByTicket(initialDemo.eventsByTicket);
@@ -735,7 +872,16 @@ export default function App() {
     setSimStatus(initialDemo.simulatorStatus);
     setCacheStats(initialDemo.cacheStats);
     setGovernanceStatus(initialDemo.governanceStatus);
-  }, [initialDemo]);
+    setProjects(DEMO_PROJECTS);
+    setSelectedProjectId(DEMO_PROJECTS[0].id);
+    setProjectStatus(DEMO_PROJECT_STATUS);
+    setProjectDeepStatus(null);
+    setLatestProjectDiagnosis(null);
+    setLastScanSummary(null);
+    setTicketDomainFilter('ALL');
+    setTicketStatusFilter('ALL');
+    setTicketSearch('');
+  }, [clearScheduledTimers, initialDemo]);
 
   const handleChangeMode = async (nextMode: 'live' | 'demo') => {
     if (nextMode === 'live') {
@@ -754,12 +900,16 @@ export default function App() {
         setLoginModalOpen(true);
         return;
       }
-      setMode('live');
-      await refreshLiveData();
-      showToast(`已切换至直连后端模式（${getApiBaseUrl() || '同源反代'}）`);
+      clearStateForLiveSwitch();
+      try {
+        await refreshLiveData('projects');
+        showToast(`已切换至直连后端模式（${getApiBaseUrl() || '同源反代'} · 仅显示真实项目）`);
+      } catch (err) {
+        showToast(`拉取真实后端数据失败：${err instanceof Error ? err.message : String(err)}`);
+      }
     } else {
       resetToDemoState();
-      showToast('已切换至演示模式（无需启动后端）');
+      showToast('已切换至演示模式（仅模拟样本，无需启动后端）');
     }
   };
 
@@ -1007,6 +1157,7 @@ export default function App() {
         version: 0,
         createTime: new Date().toISOString(),
         traceId,
+        isDemo: true,
       };
 
       const pushEv = (
@@ -1434,7 +1585,7 @@ export default function App() {
             topology: DEMO_PROJECT_STATUS,
             containers: [
               {
-                containerName: 'ragent-postgres',
+                containerName: 'demo-postgres',
                 found: true,
                 status: 'exited',
                 running: false,
@@ -1444,10 +1595,10 @@ export default function App() {
                 startedAt: '',
                 finishedAt: '',
                 diagnosisTag: 'STOPPED_NORMALLY (ExitCode 0)',
-                tailLogs: ['LOG: database system is shut down'],
+                tailLogs: ['LOG: demo database system is shut down'],
               },
               {
-                containerName: 'neo4j',
+                containerName: 'demo-index-db',
                 found: true,
                 status: 'exited',
                 running: false,
@@ -1504,13 +1655,17 @@ export default function App() {
       return;
     }
     setProjectBusy(true);
+    setProjectStatus(null);
+    setProjectDeepStatus(null);
     try {
       const list = await liveApi.listProjects();
+      if (modeRef.current !== 'live') return;
       setProjects(list);
       if (list.length > 0) {
         const nextId = selectedProjectId && list.some((p) => p.id === selectedProjectId) ? selectedProjectId : list[0].id;
         setSelectedProjectId(nextId);
         const deep = await liveApi.getProjectDeepStatus(nextId);
+        if (modeRef.current !== 'live') return;
         setProjectDeepStatus(deep);
         setProjectStatus(deep.topology);
       } else {
@@ -1534,7 +1689,7 @@ export default function App() {
       return liveApi.readProjectSourceSnippet(projectId, relativePath, line);
     }
     return {
-      projectKey: 'ragent-local',
+      projectKey: 'demo-sandbox-shop',
       relativePath,
       startLine: 1,
       endLine: 30,
@@ -1674,8 +1829,8 @@ export default function App() {
       const newTicket: OpsTicket = {
         id: newId,
         ticketNo,
-        serviceName: proj?.displayName ?? 'Ragent AI',
-        alertFingerprint: `manual:${proj?.projectKey ?? 'ragent-local'}:demo`,
+        serviceName: proj?.displayName ?? '演示商城样本',
+        alertFingerprint: `manual:${proj?.projectKey ?? 'demo-sandbox-shop'}:demo`,
         activeFingerprint: null,
         faultDomain: 'DB',
         severity: 'P1',
@@ -1683,7 +1838,7 @@ export default function App() {
         diagnosisMode: 'AI',
         alertCount: 1,
         lastFiredAt: new Date().toISOString(),
-        alertPayload: JSON.stringify({ summary: `${proj?.displayName ?? 'Ragent AI'} 深度故障锁定`, projectKey: proj?.projectKey }),
+        alertPayload: JSON.stringify({ summary: `${proj?.displayName ?? '演示商城样本'} 深度故障锁定`, projectKey: proj?.projectKey }),
         targetProjectId: projectId,
         rcaSummary: demoSummary,
         rcaVerdictJson: JSON.stringify(demoVerdict),
@@ -1691,6 +1846,7 @@ export default function App() {
         ownerNode: 'opspilot-demo',
         version: 2,
         createTime: new Date().toISOString(),
+        isDemo: true,
       };
       setTickets((prev) => [newTicket, ...prev]);
       setEventsByTicket((prev) => ({
@@ -1738,8 +1894,8 @@ export default function App() {
         deduplicated: false,
         alertCount: 1,
         targetProjectId: projectId,
-        projectKey: proj?.projectKey ?? 'ragent-local',
-        displayName: proj?.displayName ?? 'Ragent AI',
+        projectKey: proj?.projectKey ?? 'demo-sandbox-shop',
+        displayName: proj?.displayName ?? '演示商城样本',
         streamUrl: `/api/tickets/${newId}/stream`,
         rcaSummary: demoSummary,
         rcaVerdict: demoVerdict,
@@ -1944,6 +2100,10 @@ export default function App() {
 
   const handleSelectTicketByNo = useCallback(
     async (ticketNo: string) => {
+      if (mode === 'live' && ticketNo.toUpperCase().startsWith('OPS-DEMO-')) {
+        showToast('直连模式下已隔离演示工单，请切回演示模式查看');
+        return;
+      }
       const existing = tickets.find((t) => t.ticketNo === ticketNo);
       if (existing) {
         setSelectedTicketId(existing.id);
@@ -2188,6 +2348,23 @@ export default function App() {
           </div>
         </div>
 
+        <div
+          className={`hidden lg:flex mx-1 mb-1 px-2.5 py-1.5 rounded-[8px] border text-[11px] items-center gap-1.5 ${
+            mode === 'demo'
+              ? 'border-[rgba(245,165,36,0.34)] bg-[rgba(245,165,36,0.08)] text-amber'
+              : 'border-[rgba(63,207,142,0.30)] bg-[rgba(63,207,142,0.08)] text-mint'
+          }`}
+          data-testid="sidebar-mode-badge"
+        >
+          <span
+            className={`ops-dot ${mode === 'demo' ? 'ops-dot-amber' : 'ops-dot-mint'} !w-1.5 !h-1.5 shrink-0`}
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium">
+            {mode === 'demo' ? '演示沙盒 · 仅模拟数据' : '直连后端 · 仅真实项目'}
+          </span>
+        </div>
+
         <nav className="ops-nav-list" aria-label="页面切换">
           <button
             type="button"
@@ -2209,7 +2386,9 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">AI 取证找根因 · 你授权才修复</span>
+            <span className="ops-nav-desc">
+              {mode === 'demo' ? '演示工单 · 体验 AI 排查闭环' : '真实项目工单 · 已隔离演示数据'}
+            </span>
             <Terminal size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">排障台</span>
             {pendingApprovalCount > 0 && (
@@ -2230,14 +2409,18 @@ export default function App() {
                 <Flame size={16} className="ops-nav-icon" aria-hidden="true" />
                 <span className="ops-nav-title truncate">故障模拟实验室</span>
               </span>
-              {activeFaultCount > 0 && (
+              {activeFaultCount > 0 ? (
                 <span className="inline-flex items-center gap-1.5 ops-mono text-[11px] text-flame shrink-0">
                   <span className="ops-dot ops-dot-flame !w-1.5 !h-1.5" aria-hidden="true" />
                   <span>{activeFaultCount}</span>
                 </span>
-              )}
+              ) : mode === 'live' ? (
+                <span className="ops-mono text-[10px] text-ink-4 shrink-0">演练</span>
+              ) : null}
             </div>
-            <span className="ops-nav-desc">安全制造 4 类故障用于演练测试</span>
+            <span className="ops-nav-desc">
+              {mode === 'demo' ? '安全制造 4 类模拟故障演练' : '隔离演练靶场（不影响线上）'}
+            </span>
             <Flame size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">模拟室</span>
             {activeFaultCount > 0 && (
@@ -2288,17 +2471,29 @@ export default function App() {
                 <Link2 size={16} className="ops-nav-icon" aria-hidden="true" />
                 <span className="ops-nav-title truncate">项目接入与通知</span>
               </span>
-              {projectStatus && (
-                <span
-                  className={`ops-mono text-[11px] shrink-0 ${
-                    projectStatus.overallStatus === 'HEALTHY' ? 'text-mint' : 'text-amber'
-                  }`}
-                >
-                  {projectStatus.upCount}/{projectStatus.totalCount}
+              {mode === 'live' ? (
+                projectStatus ? (
+                  <span
+                    className={`ops-mono text-[11px] shrink-0 ${
+                      projectStatus.overallStatus === 'HEALTHY' ? 'text-mint' : 'text-amber'
+                    }`}
+                  >
+                    {projectStatus.upCount}/{projectStatus.totalCount}
+                  </span>
+                ) : projects.length > 0 ? (
+                  <span className="ops-mono text-[11px] text-mint shrink-0" data-testid="sidebar-projects-badge">
+                    {projects.length} 项
+                  </span>
+                ) : null
+              ) : (
+                <span className="ops-mono text-[10px] text-amber shrink-0" data-testid="sidebar-projects-badge">
+                  示例
                 </span>
               )}
             </div>
-            <span className="ops-nav-desc">接项目、信号与审批</span>
+            <span className="ops-nav-desc">
+              {mode === 'demo' ? '只读走查接入流程与通知示例' : '管理真实接入项目、信号与审批'}
+            </span>
             <Link2 size={18} className="ops-nav-icon ops-nav-dock-icon" aria-hidden="true" />
             <span className="ops-nav-short-label">接入通知</span>
             {projectStatus && projectStatus.overallStatus !== 'HEALTHY' && (
@@ -2345,11 +2540,36 @@ export default function App() {
         {activeView === 'command' && (
           <div key="command" className="ops-view-enter ops-stagger ops-command-view flex flex-col gap-3.5 min-w-0">
             <PageHeader
-              eyebrow="01 / INCIDENT COMMAND"
-              title="智能排障台"
-              lead="AI 自动查证据定位根因，高危修复经你确认后执行并复查。"
+              eyebrow={mode === 'demo' ? '01 / DEMO SANDBOX' : '01 / LIVE COMMAND'}
+              title={mode === 'demo' ? '智能排障台（演示模式）' : '智能排障台（直连后端）'}
+              lead={
+                mode === 'demo'
+                  ? '当前为离线演示沙盒，仅展示模拟工单与排查流程；切到「直连后端」即可查看真实项目。'
+                  : '已直连真实后端，仅展示真实接入项目的工单、统计与根因结论，已彻底隔离演示样本。'
+              }
               action={
-                <div className="relative" ref={scenarioMenuRef}>
+                mode === 'live' ? (
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      className="ops-btn-ghost"
+                      disabled={refreshing}
+                      onClick={handleManualRefresh}
+                    >
+                      <RefreshCw size={14} className={refreshing ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
+                      <span>刷新真实工单</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ops-btn-volt"
+                      onClick={() => setActiveView('projects')}
+                    >
+                      <Link2 size={14} aria-hidden="true" />
+                      <span>查看接入项目</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative" ref={scenarioMenuRef}>
                   <button
                     type="button"
                     className="ops-btn-volt"
@@ -2397,7 +2617,8 @@ export default function App() {
                       ))}
                     </div>
                   )}
-                </div>
+                  </div>
+                )
               }
             />
 
@@ -2449,6 +2670,25 @@ export default function App() {
                 onChange={(e) => setTicketSearch(e.target.value)}
               />
 
+              {mode === 'live' && (
+                <Select
+                  id="cmd-filter-scope"
+                  aria-label="真实数据范围"
+                  className="w-full sm:w-[146px]"
+                  value={liveTicketScope}
+                  onChange={(nextScope: TicketDataScope) => {
+                    setLiveTicketScope(nextScope);
+                    refreshLiveData(nextScope).catch((err) => {
+                      showToast(`切换数据范围失败：${err instanceof Error ? err.message : String(err)}`);
+                    });
+                  }}
+                  options={[
+                    { value: 'projects', label: '仅已接入项目' },
+                    { value: 'real', label: '含未归属告警' },
+                  ]}
+                />
+              )}
+
               <div className="flex items-center gap-1 ml-auto shrink-0">
                 <button
                   type="button"
@@ -2458,15 +2698,17 @@ export default function App() {
                 >
                   重置
                 </button>
-                <button
-                  type="button"
-                  className="ops-btn-text !min-h-[32px]"
-                  disabled={busyAction !== null}
-                  onClick={() => handleRecoverFault('ALL')}
-                >
-                  <RotateCcw size={13} aria-hidden="true" />
-                  <span>恢复模拟故障</span>
-                </button>
+                {mode === 'demo' && (
+                  <button
+                    type="button"
+                    className="ops-btn-text !min-h-[32px]"
+                    disabled={busyAction !== null}
+                    onClick={() => handleRecoverFault('ALL')}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" />
+                    <span>恢复模拟故障</span>
+                  </button>
+                )}
               </div>
             </section>
 
@@ -2476,11 +2718,14 @@ export default function App() {
                 tickets={filteredTickets}
                 totalCount={tickets.length}
                 selectedTicketId={selectedTicketId}
+                mode={mode}
+                liveScope={liveTicketScope}
                 loading={refreshing && tickets.length === 0}
                 hasActiveFilter={hasActiveTicketFilter}
                 onSelectTicket={setSelectedTicketId}
                 onResetFilters={resetTicketFilters}
                 onSimulateFault={() => void handleRunScenario('db-hitl')}
+                onGoProjects={() => setActiveView('projects')}
               />
 
               <AgentTimelineStage
@@ -2489,6 +2734,7 @@ export default function App() {
                 actions={selectedActions}
                 allTickets={tickets}
                 mode={mode}
+                userRole={authUser?.role ?? null}
                 isLiveTicket={mode === 'live' && selectedTicketId !== null && liveTicketIdsRef.current.has(selectedTicketId)}
                 loading={eventsLoading}
                 replaying={replaying}
@@ -2624,9 +2870,13 @@ export default function App() {
           setLoginModalOpen(false);
           setLoginHint(null);
           setBackendOnline(true);
-          setMode('live');
-          await refreshLiveData().catch(() => {});
-          showToast(`已登录 ${user.username}（${user.role}）并切换至直连模式`);
+          clearStateForLiveSwitch();
+          try {
+            await refreshLiveData('projects');
+            showToast(`已登录 ${user.username}（${user.role}）并切换至直连模式（仅真实项目）`);
+          } catch (err) {
+            showToast(`已登录，但拉取真实后端数据失败：${err instanceof Error ? err.message : String(err)}`);
+          }
         }}
       />
 

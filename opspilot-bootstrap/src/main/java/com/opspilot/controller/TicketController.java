@@ -4,6 +4,7 @@ import com.opspilot.alert.cache.TicketQueryCacheService;
 import com.opspilot.alert.cache.TicketQueryCacheService.CacheStats;
 import com.opspilot.alert.entity.OpsTicket;
 import com.opspilot.alert.entity.OpsTicketEvent;
+import com.opspilot.alert.service.DataIsolationRules.TicketDataScope;
 import com.opspilot.alert.service.SimilarTicketService;
 import com.opspilot.alert.service.SimilarTicketService.SimilarTicketView;
 import com.opspilot.alert.service.TicketGroupingService;
@@ -53,8 +54,10 @@ public class TicketController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String faultDomain,
             @RequestParam(required = false) String severity,
+            @RequestParam(required = false, defaultValue = "real") String scope,
             @RequestParam(defaultValue = "20") int limit) {
-        return Result.ok(ticketService.listTickets(status, faultDomain, severity, limit));
+        TicketDataScope parsedScope = TicketDataScope.parseOrDefault(scope, TicketDataScope.REAL);
+        return Result.ok(ticketService.listTickets(status, faultDomain, severity, limit, parsedScope));
     }
 
     @GetMapping("/cache/stats")

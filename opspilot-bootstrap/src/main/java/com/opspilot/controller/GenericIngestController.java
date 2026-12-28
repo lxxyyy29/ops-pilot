@@ -82,7 +82,8 @@ public class GenericIngestController {
     public Result<List<OpsSignal>> recent(
             @RequestParam(value = "service", required = false) String serviceName,
             @RequestParam(value = "unlinkedOnly", defaultValue = "false") boolean unlinkedOnly,
+            @RequestParam(value = "includeDemo", defaultValue = "false") boolean includeDemo,
             @RequestParam(defaultValue = "50") int limit) {
-        return Result.ok(service.recent(serviceName, unlinkedOnly, limit));
+        return Result.ok(service.recent(serviceName, unlinkedOnly, includeDemo, limit));
     }
 }

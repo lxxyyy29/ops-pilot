@@ -19,7 +19,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
-import { liveApi } from '../api/opspilotApi';
+import { liveApi, type UserRole } from '../api/opspilotApi';
+import { ActionItemsPanel } from './ActionItemsPanel';
 import { downloadTextFile, exportTicketReport } from '../utils/report';
 import { findSimilarTicketsLocal } from '../utils/similarTickets';
 import { buildTicketGroupingLocal, formatGroupingTime } from '../utils/ticketGrouping';
@@ -46,6 +47,7 @@ interface AgentTimelineStageProps {
   actions: OpsTicketAction[];
   allTickets?: OpsTicket[];
   mode?: 'live' | 'demo';
+  userRole?: UserRole | null;
   /** 当前工单是否确实存在于真实后端队列（防 Demo -> Live 切换瞬间用演示号请求 /api/evidence） */
   isLiveTicket?: boolean;
   loading?: boolean;
@@ -332,6 +334,7 @@ export function AgentTimelineStage({
   actions,
   allTickets = [],
   mode = 'demo',
+  userRole = null,
   isLiveTicket,
   loading = false,
   replaying,
@@ -411,7 +414,7 @@ export function AgentTimelineStage({
     return () => {
       cancelled = true;
     };
-  }, [mode, ticket?.ticketNo, ticket?.status]);
+  }, [mode, isLiveTicket, ticket?.ticketNo, ticket?.status]);
 
   useEffect(() => {
     if (!ticket) {
@@ -630,6 +633,11 @@ export function AgentTimelineStage({
       <div className="ops-incident-head">
         <div className="flex flex-col gap-1.5 min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
+            {(mode === 'demo' || ticket.isDemo) && (
+              <span className="ops-badge ops-badge-warn" data-testid="detail-demo-badge">
+                演示样本
+              </span>
+            )}
             <span className={`ops-badge ${statusInfo.badgeClass}`}>
               <span className={`ops-dot ${statusVisual.dotClass}`} aria-hidden="true" />
               <span>{statusInfo.text}</span>
@@ -1412,6 +1420,14 @@ export function AgentTimelineStage({
             </div>
           )}
         </section>
+
+        {/* 复盘后要做的事（复盘建议与手动待办跟踪） */}
+        <ActionItemsPanel
+          ticket={ticket}
+          mode={mode}
+          isLiveTicket={isLiveTicket}
+          userRole={userRole}
+        />
 
         {/* 以前发生过类似的（确定性规则匹配，仅供参考、不自动套结论） */}
         <section className="ops-evidence-card" aria-label="以前发生过类似的">

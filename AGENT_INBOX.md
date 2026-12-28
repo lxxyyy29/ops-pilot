@@ -489,7 +489,7 @@ P2-11 日志噪声与 RAG 误命中：基线 WARN/INFO 不误标 LogError；RAG 
 ---
 
 ## 任务 2026-12-28 v1.14.0 接入门槛改造（用户拍板，排在 v1.13.0 发布之后）
-状态: 已完成（2026-12-28 10:08 CST · 本地 `1.14.0` 全部实现/单测/build/Docker 双镜像重构/18088 健康/API 与 Playwright 四路实测/密钥扫描全过并生效；未提交推送 GitHub，待用户另行授权推 `main` + `tag v1.14.0` 与更新桌面版）
+状态: 已完成（推送与桌面更新已于 12-28 10:52 闭环）
 
 ### 本地实施与验收结果（反重力 · 2026-12-28 10:08 CST）
 - **1) 演示模式去真实接入入口、改只读引导走查**：
@@ -527,6 +527,100 @@ P2-11 日志噪声与 RAG 误命中：基线 WARN/INFO 不误标 LogError；RAG 
 ---
 
 ## 任务 2026-12-28 推 GitHub v1.14.0 + 桌面更新（用户已授权）
-状态: 进行中（2026-12-28 10:45 CST）
+状态: 已完成（2026-12-28 10:52 CST · 推前密钥扫描零泄露 / GitHub `origin/main` 与附注标签 `v1.14.0` 已推送并核对同指 `6fa4112` / `CI` 与 `Release Desktop` 双绿 / 桌面版已静默从 `1.13.0` 更新至 `1.14.0` 并实连 `18088`；Docker / `18088` / GitHub / 桌面已全部对齐 `1.14.0`）
+
+### 发布与桌面更新结果（反重力 · 2026-12-28 10:52 CST）
+- **1) 推前密钥扫描（零泄露）**：`.gitignore` 覆盖 `.env`/`.env.*`/`*.key`/`*.pem`，`env_tracked=false`、`key_tracked=false`；扫描 `32` 个提交文件 / `2768` 新增行，`regex_hits={}`；比对本地 `.env` `31` 个变量仅命中 `8` 个常规服务/端口/用户默认值（`OPSPILOT_MYSQL_HOST`/`PORT`/`USER`、`OPSPILOT_PG_HOST`/`PORT`/`USER`、`OPSPILOT_REDIS_HOST`/`PORT`，均 `is_plain_default=true`）；`ops_cloud.pub.txt` 与 `.env` 已排除未提交。
+- **2) GitHub 推送与 `ls-remote` 核对**：提交 **`6fa411252f8160978406240ef86a49b51a802721`**（`104b687..6fa4112`，`32` 文件 `+2768/-72`）；`refs/heads/main` 与 `refs/tags/v1.14.0^{}` 同指 `6fa411252f8160978406240ef86a49b51a802721`（附注标签 `1ac2fe348933376a541ed7d87dec343ad0dd712e`）。本次 `已完成` 写回仅留本地文档，保持远端 `main` 与 `v1.14.0^{}` 同指。
+- **3) CI 与 Release Desktop 双绿**：`CI`（`52211812179`）**`completed / success`**（`02:48:37Z`）；`Release Desktop`（`52211817753`）**`completed / success`**（`02:51:33Z`，6m1s），官方 Release `OpsPilot v1.14.0` 发布于 `2026-12-28T02:50:35Z`。
+- **4) 桌面版静默更新 `1.13.0 → 1.14.0`（未抢前台）**：下载 `OpsPilot_1.14.0_x64-setup.exe` 校验大小 **`3188812` B** 与 SHA256 **`db247495353595a15040e4fc215e18b4a4cd325c167fe49f93e40109c509cf4a`** 完全一致；停旧版 `PID 32892`，`/S` 静默隐藏安装 `exit 0`，临时包与目录已删净（`TMP_EXISTS_AFTER=False`、`LEFTOVER_INSTALLERS=0`）；`opspilot-desktop.exe`（`11368960` B，`10:50:28`，SHA256 `7c7b9dd78f8e0b867ab3cc9d8aeb99550a72dd34addd276ae7c41d9008874a1d`）、`uninstall.exe`（`10:52:26`）、注册表 `DisplayVersion` 均为 **`1.14.0`**；WMI（`ShowWindow=7`）后台拉起 **`PID 4600`**（`Responding=true`, `Ver=1.14.0`）；nginx 日志确认 `02:52:28Z "GET /actuator/health HTTP/1.1" 200 25 "http://tauri.localhost/"`，`Origin: http://tauri.localhost` 的 `GET /actuator/health` 与 `OPTIONS /api/tickets` 均 `200` 且返回 CORS 头，`18088` `{"status":"UP"}`，无遗留后台任务。
+
+---
+（以下保留原任务说明供回溯）
 
 用户授权推送 v1.14.0 并更新桌面版：1) 推前密钥扫描（.env 不进提交、只报有无不打印值），提交推送 origin main + tag v1.14.0，git ls-remote 核对，CI/Release 双绿确认。2) 桌面版静默更新到 1.14.0（等 CI Release 产物，后台不抢前台），核对版本号并实连 18088。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
+
+---
+
+## 任务 2026-12-28 每日迭代 v1.15.0 复盘行动项跟踪（候选③，Muse 11:04 信箱巡检派发）
+状态: 阻塞（2026-12-28 11:23 CST · 本地实现与全部验收已通过，`1.15.0` 双镜像已在 `18088` 生效；未经用户明确授权未提交/推送 GitHub `main` + `tag v1.15.0`、未更新桌面版，待用户明确授权后闭环）
+
+### 本地实施与验收结果（反重力 · 2026-12-28 11:23 CST）
+- **1) 新表与后端接口**：
+  - 新增 `docker/mysql/init/04-action-item.sql`、`opspilot-bootstrap/src/main/java/com/opspilot/config/ActionItemSchemaInitializer.java`（幂等 `CREATE TABLE IF NOT EXISTS ops_action_item`，含唯一索引 `uk_action_item_ticket_title (ticket_no, title)`，不改任何已有表；启动日志确认校验完成）。
+  - 新增 `OpsActionItem.java`、`OpsActionItemMapper.java`（显式 `@Update` 确保清空 `owner`/`due_date`/`done_at` 可写入 `NULL`）、`ActionItemService.java`（纯逻辑 `applyPatch`/校验/去重截断 + `nowMillis()` 截断对齐 MySQL `DATETIME(3)`，严格 10 字段白名单零原始载荷/指纹）、`ActionItemController.java`（`GET/POST /api/tickets/{ticketNo}/action-items`、`POST .../from-postmortem`、`PATCH /api/action-items/{id}`，不存在工单沿用 `400/10002`）。
+  - 更新 `SecurityConfig.java`（补齐 `POST`/`PATCH` `ONCALL_SRE`/`ADMIN` 鉴权规则及 CORS `PATCH` 方法）。
+  - 新增 `ActionItemServiceTest.java`（覆盖状态流转、局部补丁与清空、`from-postmortem` 去重/并发冲突/`>200` 字截断、`title`/`owner` 校验、不存在工单、10 字段白名单）并加入 `.github/workflows/ci.yml`。
+- **2) 前端「复盘后要做的事」区块**：
+  - 新增 `opspilot-web/src/components/ActionItemsPanel.tsx`，更新 `types/opspilot.ts`、`api/opspilotApi.ts`、`AgentTimelineStage.tsx`、`App.tsx`（透传 `userRole`）。
+  - 支持列表（标题/负责人/期限/来源/状态/过期提示）、勾选完成/重开、手动新增、行内改负责人与期限、「从复盘生成」按钮；live 走新接口且 `VIEWER` 只读隐藏全部写按钮（仅 `ONCALL_SRE`/`ADMIN` 显示）；demo 本地状态不打后端；文案人话深色利落、零禁词。
+- **3) 先测后升版（全过）**：
+  - Maven CI 18 个非 Spring 单测类（含 `ActionItemServiceTest`）：**`98/98` 通过**（`0` 失败、`0` 错误、`0` 跳过；修正 `nowMillis()` 后复跑 `98/98` 全过）。
+  - 前端 `opspilot-web` `npm run build`（`tsc -b && vite build`）：**`exit 0`**（本地 `8.92s`，`1.15.0` 容器内 `7.07s`）。
+  - 全仓 **15** 个项目版本文件由 `1.14.0` 统一升至 **`1.15.0`**（保留第三方 `object-inspect 1.14.0` 与 `unicode-segmentation 1.14.0` 不变），已同步 `docs/改造计划.md`。
+  - Docker `1.15.0` 双镜像重构重启生效（保留本地 `.env`）：
+    - `ops-pilot-opspilot-backend`：**`sha256:102f4159798223b9bc340e442da1be7311a91a9ce024fb8743ff35580935ce9c`**（`Created=2026-12-28T03:22:02.944653832Z`，`healthy`）
+    - `opspilot-web:1.15.0`：**`sha256:77174409f030de2cc9cbf17a5296afa4a097bfaeeebf85db09ad3ca44b7773e1`**（`Created=2026-12-28T03:22:13.682967529Z`，`healthy`）
+  - 现场健康与实库：`18088/actuator/health` **`{"status":"UP"}`**、`WEB_HTTP=200`、`tickets=142`、`max_id=631`、`patrol_on=0`（P36/P37 均关闭）、`api_keys=0`、`action_items=0`（测试行已清净）。
+  - 接口实核（`1.15.0` 正式镜像）：未登录 4 端点全 `401`；`Origin: http://tauri.localhost` 预检 `OPTIONS /api/action-items/1` `200`（`Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS`）；`VIEWER` `GET 200`、写 3 端点全 `403`；不存在工单 `400/10002`；空/超长标题与非法日期 `400`；重复标题 `400`；`DONE` 写 `doneAt`、清 `owner`/`dueDate` 且严格保留毫秒一致 `doneAt`、重开 `OPEN` 清 `doneAt`；`from-postmortem` 首调 `created=1, skipped=0`、复调 `created=0, skipped=1`；精确 10 字段白名单零敏感泄露。
+  - Playwright `1440×900` 三场景全过（`1.15.0` 正式镜像，已目视核查截图）：`demo`（`api_calls=0`, `grouping_ok=true`, `similar_ok=true`, 零报错/零溢出/零禁词）、`live_viewer`（`write_buttons_hidden=true`, `mutations=[]`, 零报错/零溢出）、`live_sre`（新增/从复盘生成/勾选完成全过，零报错/零溢出/零禁词，库已清理）。
+  - 推前密钥扫描：`env_tracked=false`、`key_tracked=false`、`added_lines=1492`、`regex_hits={}`、`env_vars_checked=31`（仅命中 `OPSPILOT_PG_USER` 常规默认值）；无遗留后台任务、无临时凭证。
+- **4) 卡点（待用户明确授权，未执行）**：
+  - 按规则未经用户明确授权暂不提交/推送 GitHub `origin/main` 与附注标签 `v1.15.0`（远端仍 `6fa4112` / `v1.14.0`，排除 `ops_cloud.pub.txt` 与 `.env`）→ 待授权后推送、核对 `CI` / `Release Desktop` 双绿并静默更新桌面版 `1.14.0 → 1.15.0` 实连 `18088`（删净临时安装包）。
+
+---
+（以下保留原任务说明供回溯）
+
+基线：v1.14.0 已三层对齐（Docker/18088/GitHub main 6fa4112/桌面 1.14.0，Muse 已独立核对 GitHub 远端 HEAD）。现有复盘：PostmortemController GET /api/evidence/tickets/{ticketNo}/postmortem（VIEWER+）、POST /api/tickets/{ticketNo}/postmortem/push（ONCALL_SRE/ADMIN）；PostmortemService 生成含 actionItems 文本的报告，无落表跟踪。目标：复盘建议变成可跟踪事项，不停在文本。
+规格：
+1. 新表 ops_action_item：id、ticket_no、title（≤200字）、owner（可空文本，不接用户系统）、due_date（可空）、status（OPEN/DONE，默认 OPEN）、source（POSTMORTEM/MANUAL）、created_at/updated_at/done_at。幂等建表沿用现有 SignalSchemaInitializer 式样，不改已有表。
+2. 接口：GET /api/tickets/{ticketNo}/action-items（VIEWER+）；POST 同路径新建（ONCALL_SRE/ADMIN，title 必填校验）；PATCH /api/action-items/{id} 改 status/owner/due_date（ONCALL_SRE/ADMIN，DONE 写 done_at、重开清 done_at）；POST /api/tickets/{ticketNo}/action-items/from-postmortem（ONCALL_SRE/ADMIN，把报告 actionItems 逐条落表，同 ticket_no+title 已存在则跳过，返回新建/跳过数）。不存在工单沿用现有错误码口径；返回白名单字段，不带原始载荷。
+3. 前端工单详情加「复盘后要做的事」区块：列表（标题/负责人/期限/状态）、勾选完成、手动新增、从复盘生成按钮；demo 本地状态不打后端；文案人话、深色利落、零术语。VIEWER 只读（隐藏写按钮，后端仍鉴权）。
+4. 单测：状态流转、from-postmortem 去重、title 校验、不存在工单；入 ci.yml 非 Spring 列表（纯逻辑抽 service）。
+验收：单测+build 全过→Docker 双镜像重构（保留本地 .env，禁止模板覆盖）→核对镜像版本与 18088 健康→接口实核（401/VIEWER 只读/写角色/去重）→Playwright live+demo 零报错零溢出→才升 1.15.0（15 个版本文件统一，同步 docs/改造计划.md）；推 GitHub main+tag v1.15.0 与桌面静默更新等用户明确授权，未授权前状态标阻塞并写清卡点。禁区：不碰已删台湾 VM 35.201.208.251、P36/P37 巡检保持关闭、令牌/密钥不进信箱/GitHub、高危审批逻辑不改。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段，冲突两段都保留带时间）。
+
+---
+
+## 任务 2026-12-28 直连/演示数据彻底隔离（用户拍板，优先于 v1.15.0 发布）
+状态: 已完成（2026-12-28 11:54 CST · 本地 `1.15.1` 双镜像已生效；真实库未删任何数据；推 GitHub `main` + `tag v1.15.1`、桌面更新及真实库清理待用户明确授权）
+
+### 执行结果摘要（反重力 · 2026-12-28 11:54 CST）
+- **1) 根因结论（后端入库 + 前端未隔离双叠加）**：
+  - **后端真实库确实写入了演示种子**：`docker-compose.demo.yml` 默认 `OPSPILOT_DEMO_ENABLED=true`，`DemoSeedRunner` 启动时向真实 `opspilot` 库幂等写入 **2** 张演示工单（`#481 OPS-DEMO-001` `demo-order-service`、`#482 OPS-DEMO-002` `demo-pay-service`，`target_project_id=NULL`）、**6** 条事件、**1** 条审批单、**3** 条信号（`demo-sig-fp-1..3`）；且真实库另混有 **39** 张已删除集成测试项目孤儿单（`297` 条事件、`24` 条审批单，挂在已删项目 ID `7,9,10,11,12,16,17,20,21,23,38,39,40,42,43,44,46,47,48`）与 **7** 张早期无归属单（`#231/#399/#400` `order-service` `live-db-*` + `#232..#235` `ragent-service` `ragent-live-patrol-*`）。真正绑定现存 15 个项目的工单共 **94** 张（合计 `2+39+7+94=142`）。原 `GET /api/tickets`、`similar`、`GET /api/ingest/signals` 均未过滤演示与测试孤儿数据。
+  - **前端切换未清空状态 + 左侧工作台无区分**：`App.tsx` 在切 `live`（手动切换/登录成功/启动恢复 JWT）前未清空 `demo` 的 `tickets`/`eventsByTicket`/`actionsByTicket`/`selectedTicketId`/`projects`/`projectStatus`/定时器（`timersRef`），且 `refreshLiveData()` 遇到空列表不清空 `selectedTicketId`、从未刷新左侧项目角标（停留在演示 `1/5`）；`DEMO_PROJECTS` 复用 `id=1`/`ragent-local` 与真实库预置项目撞名撞 ID；`SignalAndKeyHub`/`NotifyChannelPanel`/`ActionItemsPanel` 切模式未先清空旧列表；左侧导航与队列外观无模式/数据源标识，直连头部还暴露 `模拟一次故障` 与 `恢复模拟故障`。
+- **2) 硬隔离改造**：
+  - **后端**：新增 `opspilot-alert/.../service/DataIsolationRules.java` 与 `DataIsolationRulesTest.java`（入 `ci.yml`）；`OpsTicketMapper.selectTicketsByScope` + `TicketStateMachineService.listTickets` + `TicketController` 支持 `scope=projects|real|demo|all`（默认 `real` 排除 `OPS-DEMO-%`/`demo-fp-%` 及已删项目孤儿单）；`SimilarTicketService` + `OpsTicketMapper.selectSimilarCandidates` 对非演示工单排除演示候选与孤儿单；`OpsSignalMapper.selectRecentFiltered` / `selectUnlinkedError` + `SignalIngestService` + `GenericIngestController` 默认 `includeDemo=false`（排除 `demo-sig-%`/`demo-fp-%` 及关联 `OPS-DEMO-%` 信号）。保留按单号直查（`GET /api/tickets/OPS-DEMO-001`）兼容 MCP。
+  - **前端**：`App.tsx` 新增 `clearStateForLiveSwitch()`/`clearScheduledTimers()`/`liveRequestSeqRef`/`modeRef` 防竞态与定时器串扰；`resetToDemoState()` 全量还原演示状态；`refreshLiveData()` 默认查 `scope=projects` 并同步真实项目数与 `selectedTicketId=null`；侧栏新增模式标识（`演示沙盒 · 仅模拟数据` vs `直连后端 · 仅真实项目`）、`演练` 标签及真实项目数角标（`15 项`）；`command` 直连模式替换头部操作为 `刷新真实工单`/`查看接入项目`，新增 `数据范围` 下拉（`仅已接入项目`/`含未归属告警`）并隐藏 `恢复模拟故障`；`TicketQueuePanel`/`AgentTimelineStage` 明确区分 `演示工单`/`真实工单` 与 `演示` 徽标（直连空态指引 `查看已接入项目`）；`DEMO_PROJECTS` 改为 `id=-101`/`demo-sandbox-shop`/`演示商城样本（离线模拟）` 及 `demo-*` 示例节点/容器；`SignalAndKeyHub`/`NotifyChannelPanel`/`ActionItemsPanel` 切模式即时清空旧数据；`OnboardingWizardModal` 校验首单改传 `'real'`。
+- **3) 真实库清理方案（未执行任何 DELETE，待用户确认）**：
+  - 建议先 `mysqldump` 备份 `opspilot` 库，再在事务中按依赖顺序预览/清理：
+    - **A. 演示种子（若希望真实库彻底不含演示行）**：先将 `docker-compose.demo.yml` 的 `OPSPILOT_DEMO_ENABLED` 改为 `"false"`（否则重启会幂等再插），再删 `ops_signal`（`demo-sig-%` / `ticket_id IN (481,482)`：`3` 行）、`ops_ticket_action`（`ticket_id IN (481,482)`：`1` 行）、`ops_ticket_event`（`ticket_id IN (481,482)`：`6` 行）、`ops_ticket`（`OPS-DEMO-001`/`002`：`2` 行）。
+    - **B. 集成测试孤儿数据（推荐清理）**：按 `alert_fingerprint LIKE 'manual:it-t3-%' OR 'webhook:it-t3-%' OR 'patrol:it-t3-%' OR 'it:hitl:%'` 先删关联 `ops_ticket_action`（`24` 行）、`ops_ticket_event`（`297` 行），再删 `ops_ticket`（`39` 行）。
+    - **C. 早期无归属演练/旧巡检单（按需保留或清理）**：`#231/#399/#400`（`order-service` `live-db-*`，`3` 行）与 `#232..#235`（`ragent-service` `ragent-live-patrol-*`，`4` 行）；清理后库内仅剩 `94` 条绑定现存 15 个项目的真实工单。
+- **4) 先测后升版 `1.15.1`（全过）**：
+  - 决定单独升补丁版 **`1.15.1`**（含未发布的 `1.15.0` 复盘行动项与本次硬隔离），全仓 **15** 个版本文件统一升至 `1.15.1`（保留第三方 crate `cc 1.15.0` 不变），已同步 `docs/改造计划.md`。
+  - Maven CI 19 个非 Spring 单测类（含 `DataIsolationRulesTest` 与更新后的 `SimilarTicketServiceTest`）：**`102/102` 通过**（`0` 失败/`0` 错误/`0` 跳过）；`opspilot-web` `npm run build` **`exit 0`**（本地 `4.96s`、容器 `5.33s`）。
+  - Docker `1.15.1` 双镜像重构重启生效（保留本地 `.env`）：`ops-pilot-opspilot-backend` `sha256:cfe88ec57c7291fe07580d6f6cdf37d57363ee1d834190775d2bb6743f80a52f`（`03:53:38Z`, `healthy`）、`opspilot-web:1.15.1` `sha256:35adf437b81438e96707d4f2b16c5b47a941383068f270a28fd1e41612d55e86`（`03:53:48Z`, `healthy`）。
+  - 现场健康与实库：`18088` `{"status":"UP"}`、`WEB_HTTP=200`、`tickets=142`、`max_id=631`、`patrol_on=0`、`api_keys=0`、`action_items=0`（零数据删除/污染）。
+  - 接口与 Playwright `1440×900` 实测全过（`PY_EXIT=0`，已目视核查刷新后截图）：`unauth=401`、`scope=projects` 返 `94`（零演示/零孤儿/零 null）、`scope=real` 返 `100`（上限 100，零演示/零孤儿）、`scope=demo` 精准 `["OPS-DEMO-001","OPS-DEMO-002"]`、`signals` 默认 `200` 条零演示 / `includeDemo=true` 精确 `3` 条、`similar`/`grouping` 正常、`GET /api/tickets/OPS-DEMO-001` 兼容 MCP；Playwright 演示(`演示沙盒 · 仅模拟数据`/`仅模拟数据`/`api_calls=0`) ↔ 直连(`直连后端 · 仅真实项目`/`仅已接入项目`/`15 项`/`mutations=[]`) ↔ 演示(`示例`) 往返与 `#/projects`（`演示商城样本` vs `Ragent AI`）全隔离，零控制台报错/零溢出。
+  - 推前密钥扫描：`env_tracked=false`、`key_tracked=false`、`added_lines=2344`、`regex_hits={}`、`env_vars_checked=31`（仅常规默认值 `OPSPILOT_PG_USER`）。无遗留后台任务与临时凭证。
+- **5) 待用户明确授权（未执行）**：GitHub 推送 `origin/main` + 附注标签 `v1.15.1`（合并发布 `1.15.0` + `1.15.1`，排除 `ops_cloud.pub.txt` 与 `.env`）→ CI/Release 双绿 → 桌面版静默更新 `1.14.0 → 1.15.1` 并实连 `18088`；以及是否执行上述真实库 A/B/C 清理。
+
+---
+（以下保留原任务说明供回溯）
+
+用户 2026-12-28 指出：直连后端与演示模式左边工作台一模一样、记录也一样；直连应只显示接入的真实项目数据，演示数据不要展开，要有隔离性。
+要求：
+1) 先查清根因：演示数据是进了真实库、还是前端共用列表没按模式过滤，写回结论。
+2) 数据源按模式硬隔离：直连工作台/工单列表/统计只查真实接入项目数据；演示只查模拟数据；切换模式列表与记录跟着换。演示记录明确标记，绝不混进直连视图与统计。
+3) 若演示数据已污染真实库，给出清理方案但不要擅自删数据，等用户确认。
+4) 先测后升版：单测+build+双镜像重构（保留 .env）+18088 健康+Playwright 实测（直连看不到演示记录、演示看不到真实记录、切换即换）全过再升版；与 v1.15.0 合并发布或单独升版由实施判断，推 GitHub 与桌面更新等用户授权。
+结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。
+
+补充（用户 2026-12-28 确认）：隔离修复与 v1.15.0 复盘行动项合并一版发布；隔离修复验收全过后，用户已授权推送 GitHub main + tag（合并版版本号由实施定）并静默更新桌面版，核对 CI/Release 双绿与 18088 实连，不必再等单独授权。
+
+---
+
+## 任务 2026-12-28 推 GitHub v1.15.1 + 桌面更新（用户已授权，Muse 12:04 信箱巡检派发）
+状态: 进行中（2026-12-28 12:14 CST）
+
+隔离修复已于 11:54 验收全过并本地生效 1.15.1，按上方用户补充授权直接执行，不必再等单独授权：1) 推前密钥扫描（.env/ops_cloud.pub.txt 不进提交、只报有无不打印值），提交推送 origin main + 附注标签 v1.15.1（合并 v1.15.0 复盘行动项 + v1.15.1 硬隔离），git ls-remote 核对 main 与 v1.15.1^{} 同指，CI/Release Desktop 双绿确认。2) 桌面版静默更新 1.14.0 → 1.15.1（等 Release 产物，后台不抢前台，删净临时安装包），核对版本号并实连 18088。3) 真实库 A/B/C 清理不在本任务内，未经用户确认不删任何数据、不改 docker-compose.demo.yml。结果写回本文件改状态并同步 AGENT_HANDOFF.md 顶部（不覆盖 Muse 段）。Muse 已独立核对 GitHub 远端 main HEAD 仍为 6fa4112（v1.14.0），v1.15.1 未推送属实。

@@ -82,6 +82,7 @@ public class SimilarTicketService {
             return List.of();
         }
 
+        boolean includeDemo = DataIsolationRules.isDemoTicket(target);
         List<OpsTicket> candidates = opsTicketMapper.selectSimilarCandidates(
                 target.getTicketNo(),
                 TERMINAL_STATUS_NAMES,
@@ -90,7 +91,8 @@ public class SimilarTicketService {
                 projectId,
                 domain,
                 severity,
-                CANDIDATE_SCAN_LIMIT
+                CANDIDATE_SCAN_LIMIT,
+                includeDemo
         );
         return rankSimilarTickets(target, candidates, safeLimit);
     }
@@ -113,9 +115,13 @@ public class SimilarTicketService {
         String targetDomain = normalize(target.getFaultDomain());
         String targetSeverity = normalize(target.getSeverity());
 
+        boolean targetIsDemo = DataIsolationRules.isDemoTicket(target);
         List<SimilarTicketView> matched = new ArrayList<>();
         for (OpsTicket candidate : candidates) {
             if (candidate == null) {
+                continue;
+            }
+            if (!targetIsDemo && DataIsolationRules.isDemoTicket(candidate)) {
                 continue;
             }
             if (isSelf(target.getId(), targetNo, candidate)) {

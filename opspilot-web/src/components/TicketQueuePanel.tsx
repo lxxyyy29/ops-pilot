@@ -7,11 +7,14 @@ interface TicketQueuePanelProps {
   tickets: OpsTicket[];
   totalCount?: number;
   selectedTicketId: number | null;
+  mode?: 'live' | 'demo';
+  liveScope?: 'projects' | 'real';
   loading?: boolean;
   hasActiveFilter?: boolean;
   onSelectTicket: (id: number) => void;
   onResetFilters?: () => void;
   onSimulateFault?: () => void;
+  onGoProjects?: () => void;
 }
 
 export const DOMAIN_NAMES: Record<string, string> = {
@@ -90,13 +93,17 @@ export function TicketQueuePanel({
   tickets,
   totalCount,
   selectedTicketId,
+  mode = 'demo',
+  liveScope = 'projects',
   loading = false,
   hasActiveFilter = false,
   onSelectTicket,
   onResetFilters,
   onSimulateFault,
+  onGoProjects,
 }: TicketQueuePanelProps) {
   const total = totalCount ?? tickets.length;
+  const isDemoMode = mode === 'demo';
 
   // 新到达的工单在列表里做一次青柠扫光提示（首次加载不算）。
   const seenIdsRef = useRef<Set<number> | null>(null);
@@ -127,43 +134,69 @@ export function TicketQueuePanel({
   }, [tickets]);
 
   return (
-    <aside className="ops-panel" aria-label="故障工单列表">
-      <div className="ops-panel-header">
-        <h2 className="m-0 ops-eyebrow text-ink-3 flex items-center gap-1.5">
-          <span>FAULT QUEUE</span>
-          <span className="text-ink-4" aria-hidden="true">·</span>
-          <span className="text-ink-1 ops-tabular">
-            {hasActiveFilter ? (
-              <>
-                <AnimatedNumber value={tickets.length} />
-                /{total}
-              </>
-            ) : (
-              <AnimatedNumber value={total} />
-            )}
+    <aside
+      className={`ops-panel ${isDemoMode ? 'border-[rgba(245,165,36,0.22)]' : 'border-[rgba(63,207,142,0.18)]'}`}
+      aria-label={isDemoMode ? '演示故障工单列表' : '真实故障工单列表'}
+      data-testid="ticket-queue-panel"
+    >
+      <div className="ops-panel-header flex-col !items-stretch gap-1.5">
+        <div className="flex items-center justify-between gap-2 w-full">
+          <h2 className="m-0 ops-eyebrow text-ink-3 flex items-center gap-1.5">
+            <span>{isDemoMode ? '演示工单' : '真实工单'}</span>
+            <span className="text-ink-4" aria-hidden="true">·</span>
+            <span className="text-ink-1 ops-tabular" data-testid="ticket-queue-count">
+              {hasActiveFilter ? (
+                <>
+                  <AnimatedNumber value={tickets.length} />
+                  /{total}
+                </>
+              ) : (
+                <AnimatedNumber value={total} />
+              )}
+            </span>
+          </h2>
+          <span
+            className={`ops-badge ${isDemoMode ? 'ops-badge-warn' : 'ops-badge-ok'} !text-[10.5px] !py-0.5 !px-1.5`}
+            data-testid="ticket-queue-source-badge"
+          >
+            {isDemoMode ? '仅模拟数据' : liveScope === 'projects' ? '仅已接入项目' : '含未归属告警'}
           </span>
-        </h2>
-        <span className="text-[11px] text-ink-4">点击切换现场</span>
+        </div>
+        <span className="text-[11px] text-ink-4">
+          {isDemoMode ? '离线模拟样本，切到「直连后端」即换成真实项目工单' : '仅展示真实后端记录，已排除全部演示样本'}
+        </span>
       </div>
 
       {loading ? (
         <TicketListSkeleton count={4} />
       ) : tickets.length === 0 ? (
         <DashboardEmptyState
-          title={hasActiveFilter ? '没有匹配的故障工单' : '还没有故障工单'}
+          title={
+            hasActiveFilter
+              ? '没有匹配的故障工单'
+              : isDemoMode
+                ? '还没有演示工单'
+                : liveScope === 'projects'
+                  ? '暂无已接入项目工单'
+                  : '暂无真实故障工单'
+          }
           description={
             hasActiveFilter
               ? '当前条件下暂无匹配工单，可调整筛选或一键重置。'
-              : '点下面按钮模拟一次故障，30 秒看完 AI 怎么排查、怎么等你确认。'
+              : isDemoMode
+                ? '点下面按钮模拟一次故障，30 秒看完 AI 怎么排查、怎么等你确认。'
+                : '真实后端暂未收到匹配工单。可前往「项目接入与通知」检查监控状态，或等待新告警触发。'
           }
           actionLabel={
             hasActiveFilter && onResetFilters
               ? '重置筛选条件'
-              : onSimulateFault
+              : isDemoMode && onSimulateFault
                 ? '模拟一次故障'
-                : undefined
+                : !isDemoMode && onGoProjects
+                  ? '查看已接入项目'
+                  : undefined
           }
-          onAction={hasActiveFilter ? onResetFilters : onSimulateFault}
+          onAction={hasActiveFilter ? onResetFilters : isDemoMode ? onSimulateFault : onGoProjects}
           actionPrimary={!hasActiveFilter}
         />
       ) : (
@@ -199,10 +232,15 @@ export function TicketQueuePanel({
                 onClick={() => onSelectTicket(ticket.id)}
               >
                 <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span className="ops-domain-code">
                       {DOMAIN_SHORT[ticket.faultDomain] ?? ticket.faultDomain}
                     </span>
+                    {(isDemoMode || ticket.isDemo) && (
+                      <span className="ops-badge ops-badge-warn !text-[10px] !py-0 !px-1 shrink-0">
+                        演示
+                      </span>
+                    )}
                     <span className="ops-mono text-[11px] text-ink-4 truncate">
                       {ticket.ticketNo}
                     </span>

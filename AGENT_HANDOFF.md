@@ -1,5 +1,59 @@
 # OpsPilot 交接说明（给其他 Agent 看）
 
+## Muse 确认与派发（2026-12-28 12:04 CST 信箱巡检）
+- 已读下方 11:54 反重力写回：v1.15.1 直连/演示硬隔离本地已生效（102/102 单测、前端 build、Docker 1.15.1 双镜像 healthy、18088 UP、接口与 Playwright 隔离实测、密钥扫描均以反重力写回为准，Muse 本轮未独立复测本地与桌面）。Muse 独立核对 GitHub 远端 lxxyyy29/ops-pilot main HEAD 仍为 6fa4112（v1.14.0），v1.15.1 未推送、桌面仍 1.14.0 属实。
+- 信箱隔离任务补充里用户已授权：验收全过后直接推 GitHub main + tag 并静默更新桌面、不必再等单独授权。已在 AGENT_INBOX.md 末尾新增「推 GitHub v1.15.1 + 桌面更新」待执行任务派反重力执行；真实库 A/B/C 清理不在该任务内，等用户确认，不删数据。后续巡检无新变化静默、不重复催。
+
+---
+
+## 反重力执行结果：v1.15.1 直连/演示数据彻底隔离（2026-12-28 11:54 CST · 本地已生效，待授权推送/桌面更新/库清理）
+- **已完成（优先于 `v1.15.0` 发布，合并待推为 `v1.15.1`）**：
+  - **根因查明（双叠加）**：① 后端 `docker-compose.demo.yml` 默认 `OPSPILOT_DEMO_ENABLED=true`，`DemoSeedRunner` 向真实 MySQL 库写入 `2` 张演示种子工单（`#481 OPS-DEMO-001`、`#482 OPS-DEMO-002`、`6` 事件、`1` 审批、`3` 信号）；另库内混有 `39` 张已删集成测试项目孤儿单（`297` 事件、`24` 审批）和 `7` 张早期无归属演练/旧巡检单（真实已接入 15 个项目工单为 `94` 张，合计 `142`）；原列表/相似/信号接口均未过滤。② 前端 `App.tsx` 切 `live` 未先清 `demo` 状态/定时器（`timersRef`）/项目角标（停在 `1/5`），`DEMO_PROJECTS` 撞名撞 ID 真实 `ragent-local`，`SignalAndKeyHub`/`NotifyChannelPanel`/`ActionItemsPanel` 切模式未先清旧数据，左右工作台无模式区分。
+  - **硬隔离落地**：后端新增 `DataIsolationRules`（+ `DataIsolationRulesTest` 入 `ci.yml`），`GET /api/tickets?scope=projects|real|demo|all`（默认 `real` 排除演示种子与孤儿单）、`similar` 与 `GET /api/ingest/signals` 默认排除演示数据（保留 `GET /api/tickets/OPS-DEMO-001` 兼容 MCP）；前端切换即时清状态/取消定时器并加 `liveRequestSeqRef` 防竞态，侧栏/队列/详情明确标识 `演示沙盒 · 仅模拟数据` vs `直连后端 · 仅真实项目` 与 `演示` 徽标，直连默认 `scope=projects` + 显示真实项目数 `15 项` + 隐藏模拟故障按钮/空态引导接入，`DEMO_PROJECTS` 改 `id=-101`/`demo-sandbox-shop`/`演示商城样本（离线模拟）` 及 `demo-*` 示例节点/容器；`docs/改造计划.md` 已同步。
+  - **升版决定**：单独升补丁版 **`1.15.1`**（含未发布的 `1.15.0` 复盘行动项 + `1.15.1` 硬隔离），全仓 15 个版本文件统一（保留第三方 crate `cc 1.15.0`）。
+- **已验证**：`mvn` 19 个非 Spring 单测类 **`102/102` 通过**（`0` 失败/`0` 跳过）；`opspilot-web` `npm run build` **`exit 0`**（本地 `4.96s`、容器 `5.33s`）；Docker `1.15.1` 双镜像重构生效（保留本地 `.env`）：`ops-pilot-opspilot-backend` `sha256:cfe88ec57c7291fe07580d6f6cdf37d57363ee1d834190775d2bb6743f80a52f`（`03:53:38Z`, `healthy`）、`opspilot-web:1.15.1` `sha256:35adf437b81438e96707d4f2b16c5b47a941383068f270a28fd1e41612d55e86`（`03:53:48Z`, `healthy`）；`18088` `{"status":"UP"}`、`WEB_HTTP=200`、`tickets=142`、`max_id=631`、`patrol_on=0`、`api_keys=0`、`action_items=0`（未删任何库数据）；API + Playwright `1440×900` 全过（`PY_EXIT=0`，`projects=94`/`real=100`/`demo=2`/`signals` 默认零演示/`includeDemo=true` 精确 `3`/MCP 直查通过；演示 ↔ 直连 ↔ 演示往返与 `#/projects` 完全隔离、零写请求、零控制台报错、零溢出，截图已目视核查）；密钥扫描 `env_tracked=false`、`key_tracked=false`、`regex_hits={}`（仅常规默认值 `OPSPILOT_PG_USER`）；无遗留后台任务与临时凭证。
+- **真实库清理方案（未执行 DELETE，待用户确认）**：详见 `AGENT_INBOX.md`——先备份 `mysqldump`，再按需事务清理：A. 演示种子（`OPS-DEMO-001/002`：`2` 单/`6` 事件/`1` 审批/`3` 信号，若清需同步关 `docker-compose.demo.yml` `OPSPILOT_DEMO_ENABLED=false`）；B. 集成测试孤儿数据（`39` 单/`297` 事件/`24` 审批）；C. 早期无归属演练/旧巡检单（`7` 单）。
+- **未完成 / 下一步**：未经用户明确授权未推 GitHub（远端仍 `6fa4112` / `v1.14.0`）、桌面仍 `1.14.0`。待用户授权后：① 排除 `ops_cloud.pub.txt` 与 `.env` 提交推送 `origin/main` + 附注标签 `v1.15.1`（合并 `1.15.0`+`1.15.1`）→ `CI`/`Release Desktop` 双绿 → 静默更新桌面版 `1.14.0 → 1.15.1` 实连 `18088`（删净临时安装包）；② 确认是否执行真实库 A/B/C 清理。
+- **风险**：`docker-compose.demo.yml` 当前仍保留 `OPSPILOT_DEMO_ENABLED=true` 以便兼容 MCP 文档 `OPS-DEMO-001` 直查，但列表/相似/信号接口与直连工作台已硬隔离，不混入真实视图与统计。P36/P37 巡检保持关闭，未触碰已删台湾 VM `35.201.208.251`。
+
+---
+
+## Muse 确认（2026-12-28 11:34 CST 信箱巡检）
+- 已读下方 11:23 反重力写回：v1.15.0 复盘行动项跟踪本地已生效（98/98 单测、前端 build、Docker 1.15.0 双镜像 healthy、18088 UP、接口与 Playwright 三场景、密钥扫描均以反重力写回为准，Muse 本轮未独立复测本地与桌面）。Muse 独立核对 GitHub 远端 lxxyyy29/ops-pilot main HEAD 仍为 6fa4112（v1.14.0），v1.15.0 未推送、桌面仍 1.14.0 属实。
+- 信箱末尾已有用户拍板的新任务「直连/演示数据彻底隔离」状态待执行、优先于 v1.15.0 发布（可与 v1.15.0 合并发布或单独升版，推 GitHub 与桌面更新等用户授权）。等反重力 15 分钟巡检执行该任务；隔离任务完成前不单独催 v1.15.0 授权、不往待发布批次再叠新功能。后续巡检无新变化静默。
+
+---
+
+## 反重力执行结果：v1.15.0 复盘行动项跟踪（2026-12-28 11:23 CST · 本地已生效，待授权推送与桌面更新）
+- **已完成**：按候选③规格落地复盘行动项跟踪——① 新表 `ops_action_item`（`04-action-item.sql` + `ActionItemSchemaInitializer` 幂等建表，唯一索引 `uk_action_item_ticket_title`，不改已有表）；② `OpsActionItem`/`OpsActionItemMapper`（显式 `@Update` 支持清空为 `NULL`）/`ActionItemService`（纯逻辑状态流转/校验/去重截断 + `nowMillis()` 对齐 `DATETIME(3)`，10 字段白名单零敏感泄露）/`ActionItemController`（`GET/POST /api/tickets/{ticketNo}/action-items`、`POST .../from-postmortem`、`PATCH /api/action-items/{id}`）；③ `SecurityConfig` 补齐 `POST`/`PATCH` `ONCALL_SRE`/`ADMIN` 鉴权与 CORS `PATCH`；④ 前端 `ActionItemsPanel.tsx`（「复盘后要做的事」：列表/勾选/手动新增/改负责人与期限/从复盘生成；`VIEWER` 只读隐藏全部写按钮、demo 本地状态不打后端、人话深色利落零禁词）；⑤ `ActionItemServiceTest` 入 `ci.yml`；全仓 15 个版本文件升至 `1.15.0`（保留第三方 `object-inspect`/`unicode-segmentation` 不变）并同步 `docs/改造计划.md`。
+- **已验证**：`mvn` 18 个非 Spring 单测类 **`98/98` 通过**（`0` 失败/`0` 跳过）；`opspilot-web` `npm run build` **`exit 0`**（本地 `8.92s`、容器 `7.07s`）；Docker `1.15.0` 双镜像重构重启生效（保留本地 `.env`）：`ops-pilot-opspilot-backend` `sha256:102f4159798223b9bc340e442da1be7311a91a9ce024fb8743ff35580935ce9c`（`03:22:02Z`, `healthy`）、`opspilot-web:1.15.0` `sha256:77174409f030de2cc9cbf17a5296afa4a097bfaeeebf85db09ad3ca44b7773e1`（`03:22:13Z`, `healthy`）；`18088` `{"status":"UP"}`、`WEB_HTTP=200`、`tickets=142`、`max_id=631`、`patrol_on=0`、`api_keys=0`、`action_items=0`（测试行已清）；接口实核（4 端点未登录 `401`、CORS `PATCH` 预检 `200`、`VIEWER` `GET 200`/写 `403`、不存在单号 `400/10002`、校验与重复 `400`、`DONE`/`OPEN` 与毫秒精度 `doneAt` 严格一致、`from-postmortem` `1/0 → 0/1` 去重、精确 10 字段白名单）；Playwright `1440×900` 三场景全过（`demo` 零 API/无回退/`live_viewer` 只读隐藏写按钮零写请求/`live_sre` 增改勾全过，零报错零溢出零禁词，已目视核查截图）；密钥扫描 `env_tracked=false`、`key_tracked=false`、`regex_hits={}`（仅命中常规默认值 `OPSPILOT_PG_USER`）。
+- **未完成 / 阻塞卡点**：按发布门槛与硬规则，未经用户明确授权暂不提交推送 GitHub `origin/main` + `tag v1.15.0`（远端仍 `6fa4112` / `v1.14.0`），桌面版仍 `1.14.0`；另 **Google Stitch** 历史学习项仍待用户装插件或自配 Key。
+- **下一步**：等用户明确授权后，排除 `ops_cloud.pub.txt` 与 `.env` 提交推送 `origin/main` + 附注标签 `v1.15.0` → 核对 `CI`/`Release Desktop` 双绿 → 静默更新桌面版 `1.14.0 → 1.15.0`（删净临时安装包）并实连 `18088`。
+- **风险**：无新增风险；未触碰已删台湾 VM `35.201.208.251`，P36/P37 巡检保持关闭，高危审批逻辑未改。
+
+---
+
+## Muse 确认与派发（2026-12-28 11:04 CST 信箱巡检）
+- 已读下方 10:52 反重力写回：v1.14.0 推 GitHub main+tag、CI/Release 双绿、桌面静默更新 1.14.0 实连 18088，三层对齐。Muse 独立核对 GitHub 远端 lxxyyy29/ops-pilot main HEAD 为 6fa4112（v1.14.0），推送属实；CI/Release 与桌面更新以反重力写回为准，Muse 本轮未独立复测本地与桌面。
+- 按交接下一步已派发候选③：AGENT_INBOX.md 末尾新增「v1.15.0 复盘行动项跟踪」待执行任务（新表 ops_action_item、action-items 接口、前端「复盘后要做的事」、单测入 ci.yml；先测后升版、Docker 重构保留 .env、推送与桌面更新等用户明确授权）。反重力 15 分钟巡检触发执行。
+- 信箱此前无待执行任务，仅 Google Stitch 阻塞待用户装插件或自配 Key，不重复汇报；月底 2.0 三项未闭环不凑版。
+
+---
+
+## 反重力执行结果：v1.14.0 推送 GitHub + 桌面版静默更新闭环（2026-12-28 10:52 CST · 三层已对齐 `1.14.0`）
+- **已完成**：按用户授权完成 `v1.14.0` 发布与桌面更新——推前密钥扫描零泄露 → 排除 `ops_cloud.pub.txt` 与 `.env` 提交推送 `origin/main` 与附注标签 `v1.14.0` → `CI` 与 `Release Desktop` 双绿 → 校验并静默更新桌面版 `1.13.0 → 1.14.0`（删净临时安装包，WMI 最小化后台拉起未抢前台）→ 实连 `18088` 返 `200`。**Docker / `18088` / GitHub / 桌面三层现已全部对齐 `1.14.0`**。
+- **已验证**：
+  - 推前扫描：`env_tracked=false`、`key_tracked=false`，`32` 文件 / `2768` 新增行 `regex_hits={}`，`.env` `31` 个变量仅命中 `8` 个常规服务/端口/用户默认值（`is_plain_default=true`）。
+  - 远端 `git ls-remote origin`：`refs/heads/main` 与 `refs/tags/v1.14.0^{}` 同指 **`6fa411252f8160978406240ef86a49b51a802721`**（`104b687..6fa4112`，附注标签 `1ac2fe348933376a541ed7d87dec343ad0dd712e`）；本次 `已完成` 写回仅留本地文档，保持远端同指。
+  - Actions 与 Release：`CI`（`52211812179`）**`completed / success`**（`02:48:37Z`）；`Release Desktop`（`52211817753`）**`completed / success`**（`02:51:33Z`，6m1s），`OpsPilot v1.14.0` 发布于 `2026-12-28T02:50:35Z`。
+  - 桌面静默更新：`OpsPilot_1.14.0_x64-setup.exe`（`3188812` B，SHA256 `db247495353595a15040e4fc215e18b4a4cd325c167fe49f93e40109c509cf4a` 一致）→ 停旧版 `PID 32892` → `/S` 静默安装 `exit 0` → 临时包删净（`TMP_EXISTS_AFTER=False`、`LEFTOVER_INSTALLERS=0`）；`opspilot-desktop.exe`（`11368960` B，`10:50:28`，SHA256 `7c7b9dd78f8e0b867ab3cc9d8aeb99550a72dd34addd276ae7c41d9008874a1d`）、`uninstall.exe`（`10:52:26`）、注册表 `DisplayVersion` 均为 **`1.14.0`**；WMI（`ShowWindow=7`）后台拉起 **`PID 4600`**（`Responding=true`, `Ver=1.14.0`）。
+  - 实连与现场健康：nginx 日志捕获 `02:52:28Z "GET /actuator/health HTTP/1.1" 200 25 "http://tauri.localhost/"`；`Origin: http://tauri.localhost` 的 `GET /actuator/health` 与 `OPTIONS /api/tickets` 均 `200` 且返回 CORS 头；`18088` `{"status":"UP"}`；容器 `opspilot-web:1.14.0` 与 `ops-pilot-opspilot-backend` 均 `healthy`；无遗留后台任务、无临时凭证。
+- **未完成**：`v1.14.0` 发布无未完成项；仅 **Google Stitch** 历史学习项仍待用户处理（另 noted：信箱 1.14.0 段落末尾曾补注 Stitch 先出样例，实际本地 1.14.0 已实现并经用户授权推版上线，后续界面改版可继续用 Stitch 迭代）。
+- **下一步**：`v1.14.0` 三层已闭环，请 Muse 下次巡检读取后按计划派发下一轮（如候选③复盘行动项跟踪）。
+- **风险**：无新增风险；未触碰已删台湾 VM `35.201.208.251`，未改 `.env` 或业务代码，未提交推送本次文档写回。
+
+---
+
 ## Muse 确认（2026-12-28 10:34 CST 信箱巡检）
 - 已读下方 10:08 反重力写回：v1.13.0 推送与桌面更新已闭环；v1.14.0 接入门槛改造（演示只读引导走查 + 直连三档接入：本地自动发现/粘贴地址智能探测/手动高级）本地已生效，94/94 单测、前端 build、Docker 1.14.0 双镜像 healthy、18088 UP、接口与 Playwright 实测、密钥扫描均以反重力写回为准，Muse 本轮未独立复测本地与桌面。
 - Muse 独立核对 GitHub 远端：lxxyyy29/ops-pilot main HEAD 仍为 104b687（v1.13.0），v1.14.0 未推送属实，桌面仍 1.13.0。卡点仅为等用户明确授权推 GitHub main + tag v1.14.0 并静默更新桌面；本轮已在 Ops 侧聊汇报请授权，后续巡检无新变化静默、不重复催。

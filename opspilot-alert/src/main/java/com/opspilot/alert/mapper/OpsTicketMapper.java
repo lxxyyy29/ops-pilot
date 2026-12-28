@@ -13,6 +13,47 @@ import java.util.List;
 @Mapper
 public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
 
+    @Select("""
+            <script>
+            SELECT * FROM ops_ticket
+            WHERE 1 = 1
+              <if test="status != null and status != ''">
+                AND status = #{status}
+              </if>
+              <if test="faultDomain != null and faultDomain != ''">
+                AND fault_domain = #{faultDomain}
+              </if>
+              <if test="severity != null and severity != ''">
+                AND severity = #{severity}
+              </if>
+              <choose>
+                <when test="scope == 'PROJECTS'">
+                  AND ticket_no NOT LIKE 'OPS-DEMO-%'
+                  AND (alert_fingerprint IS NULL OR alert_fingerprint NOT LIKE 'demo-fp-%')
+                  AND target_project_id IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM ops_target_project p WHERE p.id = ops_ticket.target_project_id)
+                </when>
+                <when test="scope == 'REAL'">
+                  AND ticket_no NOT LIKE 'OPS-DEMO-%'
+                  AND (alert_fingerprint IS NULL OR alert_fingerprint NOT LIKE 'demo-fp-%')
+                  AND (target_project_id IS NULL OR EXISTS (SELECT 1 FROM ops_target_project p WHERE p.id = ops_ticket.target_project_id))
+                </when>
+                <when test="scope == 'DEMO'">
+                  AND (ticket_no LIKE 'OPS-DEMO-%' OR alert_fingerprint LIKE 'demo-fp-%')
+                </when>
+              </choose>
+            ORDER BY id DESC
+            LIMIT #{limit}
+            </script>
+            """)
+    List<OpsTicket> selectTicketsByScope(
+            @Param("status") String status,
+            @Param("faultDomain") String faultDomain,
+            @Param("severity") String severity,
+            @Param("scope") String scope,
+            @Param("limit") int limit
+    );
+
     @Select("SELECT * FROM ops_ticket WHERE ticket_no = #{ticketNo} LIMIT 1")
     OpsTicket selectByTicketNo(@Param("ticketNo") String ticketNo);
 
@@ -35,6 +76,18 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
               <foreach collection="terminalStatuses" item="st" open="(" separator="," close=")">
                 #{st}
               </foreach>
+              AND (
+                <choose>
+                  <when test="includeDemo">
+                    1 = 1
+                  </when>
+                  <otherwise>
+                    ticket_no NOT LIKE 'OPS-DEMO-%'
+                    AND (alert_fingerprint IS NULL OR alert_fingerprint NOT LIKE 'demo-fp-%')
+                    AND (target_project_id IS NULL OR EXISTS (SELECT 1 FROM ops_target_project p WHERE p.id = ops_ticket.target_project_id))
+                  </otherwise>
+                </choose>
+              )
               AND (
                 1 = 0
                 <if test="alertFingerprint != null and alertFingerprint != ''">
@@ -83,7 +136,8 @@ public interface OpsTicketMapper extends BaseMapper<OpsTicket> {
             @Param("targetProjectId") Long targetProjectId,
             @Param("faultDomain") String faultDomain,
             @Param("severity") String severity,
-            @Param("scanLimit") int scanLimit
+            @Param("scanLimit") int scanLimit,
+            @Param("includeDemo") boolean includeDemo
     );
 
     /** 同服务活跃工单（active_fingerprint 非空即未进终态）；信号关联时取 2 条判断是否唯一，多张不猜。 */

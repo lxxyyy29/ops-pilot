@@ -100,6 +100,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/api/tickets/*/actions/*/decision",
                                 "/api/tickets/*/postmortem/push",
+                                "/api/tickets/*/action-items",
+                                "/api/tickets/*/action-items/from-postmortem",
                                 "/api/projects/discover",
                                 "/api/projects/probe-url",
                                 "/api/projects",
@@ -108,6 +110,7 @@ public class SecurityConfig {
                                 "/api/ingest/**",
                                 "/api/targets/ragent/diagnose"
                         ).hasAnyRole("ONCALL_SRE", "ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/action-items/**").hasAnyRole("ONCALL_SRE", "ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/projects/**").hasAnyRole("ONCALL_SRE", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/projects/**").hasRole("ADMIN")
 
@@ -130,7 +133,7 @@ public class SecurityConfig {
                 .filter(s -> !s.isEmpty() && !"*".equals(s))
                 .toList();
         config.setAllowedOrigins(origins);
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Last-Event-ID", "X-OpsPilot-Signature", "X-OpsPilot-Api-Key"));
         config.setExposedHeaders(List.of("X-Accel-Buffering"));
         config.setAllowCredentials(true);

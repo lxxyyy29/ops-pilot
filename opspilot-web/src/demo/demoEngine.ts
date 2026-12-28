@@ -158,6 +158,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     version: 3,
     createTime: nowIso(),
     traceId: 'fe74bc5df9ca4071',
+    isDemo: true,
   };
 
   const ticket2: OpsTicket = {
@@ -185,6 +186,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     version: 4,
     createTime: nowIso(),
     traceId: '246484c6fdf84ffe',
+    isDemo: true,
   };
 
   const ticket3: OpsTicket = {
@@ -212,6 +214,7 @@ export function createInitialDemoSnapshot(): DemoSnapshot {
     version: 3,
     createTime: nowIso(),
     traceId: '891ac3d7e4b20c11',
+    isDemo: true,
   };
 
   const events101: OpsTicketEvent[] = [

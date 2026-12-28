@@ -177,7 +177,7 @@ class SimilarTicketServiceTest {
         blank.setTicketNo("OPS-BLANK");
         when(cache.getByTicketNoSafe("OPS-BLANK")).thenReturn(blank);
         assertTrue(service.findSimilar("OPS-BLANK", 5).isEmpty());
-        verify(mapper, never()).selectSimilarCandidates(any(), any(), any(), any(), any(), any(), any(), anyInt());
+        verify(mapper, never()).selectSimilarCandidates(any(), any(), any(), any(), any(), any(), any(), anyInt(), anyBoolean());
 
         LocalDateTime now = LocalDateTime.of(2026, 12, 26, 2, 0, 0);
         OpsTicket target = ticket(1L, "OPS-1", "svc-a", "fp-1", 37L, "APP", "P0", "RESOLVED", "ok", now);
@@ -187,7 +187,7 @@ class SimilarTicketServiceTest {
                 eq("OPS-1"),
                 argThat(list -> list.contains("RESOLVED") && list.contains("FAILED") && list.contains("EXEC_FAILED")
                         && !list.contains("PENDING") && !list.contains("INVESTIGATING")),
-                eq("fp-1"), eq("svc-a"), eq(37L), eq("APP"), eq("P0"), anyInt()))
+                eq("fp-1"), eq("svc-a"), eq(37L), eq("APP"), eq("P0"), anyInt(), eq(false)))
                 .thenReturn(List.of(hit));
 
         List<SimilarTicketView> res = service.findSimilar("OPS-1", 50);

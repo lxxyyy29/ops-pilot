@@ -114,7 +114,7 @@ export function OnboardingWizardModal({
     try {
       const [sigs, tks] = await Promise.all([
         liveApi.listSignals({ limit: 5 }),
-        liveApi.listTickets(),
+        liveApi.listTickets('real', 30),
       ]);
       setCheckResult({ signals: sigs.length, tickets: tks.length });
     } catch (e) {

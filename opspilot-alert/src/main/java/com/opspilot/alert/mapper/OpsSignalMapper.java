@@ -5,6 +5,29 @@ import org.apache.ibatis.annotations.*;
 import java.time.LocalDateTime;
 import java.util.List;
 @Mapper public interface OpsSignalMapper extends BaseMapper<OpsSignal> {
+ @Select("""
+         <script>
+         SELECT s.* FROM ops_signal s
+         WHERE 1 = 1
+           <if test="!includeDemo">
+             AND (s.fingerprint IS NULL OR (s.fingerprint NOT LIKE 'demo-sig-%' AND s.fingerprint NOT LIKE 'demo-fp-%'))
+             AND (s.ticket_id IS NULL OR NOT EXISTS (SELECT 1 FROM ops_ticket t WHERE t.id = s.ticket_id AND t.ticket_no LIKE 'OPS-DEMO-%'))
+           </if>
+           <if test="unlinkedOnly">
+             AND s.ticket_id IS NULL
+           </if>
+           <if test="service != null and service != ''">
+             AND s.service_name = #{service}
+           </if>
+         ORDER BY s.id DESC
+         LIMIT #{limit}
+         </script>
+         """)
+ List<OpsSignal> selectRecentFiltered(
+         @Param("service") String service,
+         @Param("unlinkedOnly") boolean unlinkedOnly,
+         @Param("includeDemo") boolean includeDemo,
+         @Param("limit") int limit);
  @Select("SELECT * FROM ops_signal ORDER BY id DESC LIMIT #{limit}")
  List<OpsSignal> selectRecentAll(@Param("limit") int limit);
  @Select("SELECT * FROM ops_signal WHERE service_name=#{service} ORDER BY id DESC LIMIT #{limit}")
@@ -32,6 +55,7 @@ import java.util.List;
          @Param("limit") int limit);
  /** 历史回填候选：未关联的 ERROR/FATAL，且服务名可识别。 */
  @Select("SELECT * FROM ops_signal WHERE ticket_id IS NULL AND severity IN ('ERROR','FATAL') "
+       + "AND (fingerprint IS NULL OR (fingerprint NOT LIKE 'demo-sig-%' AND fingerprint NOT LIKE 'demo-fp-%')) "
        + "AND service_name IS NOT NULL AND service_name <> '' AND service_name <> 'unknown' ORDER BY id ASC LIMIT #{limit}")
  List<OpsSignal> selectUnlinkedError(@Param("limit") int limit);
  /** 仅当仍未关联时回填，重复执行/并发下不覆盖已有归属。返回影响行数。 */

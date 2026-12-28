@@ -114,15 +114,19 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
   );
 
   const refresh = useCallback(async () => {
+    setError(null);
+    setNotice(null);
     if (mode === 'demo') {
       setTypes(DEMO_TYPES);
       setChannels(DEMO_CHANNELS);
       setDeliveries([]);
       return;
     }
+    setTypes([]);
+    setChannels([]);
+    setDeliveries([]);
     if (!isAdmin) return;
     setLoading(true);
-    setError(null);
     try {
       const [tList, cList, dList] = await Promise.all([
         liveApi.listNotifyChannelTypes(),

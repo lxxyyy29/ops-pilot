@@ -1,4 +1,6 @@
 import type {
+  ActionItemStatus,
+  ActionItemView,
   ApiAuditRecord,
   ApiKeyView,
   BackfillResult,
@@ -8,6 +10,7 @@ import type {
   DiscoverDraftResponse,
   EvidenceBundle,
   FaultDomain,
+  FromPostmortemActionItemsResult,
   GovernanceStatus,
   HitlDecisionResult,
   LocalDiscoveryResponse,
@@ -30,6 +33,7 @@ import type {
   SimFaultDomain,
   SimulatorStatus,
   SourceSnippetEvidence,
+  TicketDataScope,
   TicketGroupingView,
   UniversalSignalRecord,
   UrlProbeResponse,
@@ -338,7 +342,10 @@ export const liveApi = {
     requestJson<Record<string, unknown>>(`/api/simulator/fault/${domain}/recover`, {
       method: 'POST',
     }),
-  listTickets: () => requestJson<OpsTicket[]>('/api/tickets?limit=30'),
+  listTickets: (scope: TicketDataScope = 'projects', limit = 30) =>
+    requestJson<OpsTicket[]>(
+      `/api/tickets?scope=${encodeURIComponent(scope)}&limit=${Math.max(1, Math.min(100, limit))}`,
+    ),
   getTicket: (ticketNo: string) =>
     requestJson<OpsTicket>(`/api/tickets/${encodeURIComponent(ticketNo)}`),
   getSimilarTickets: (ticketNo: string, limit = 5) =>
@@ -348,6 +355,37 @@ export const liveApi = {
   getTicketGrouping: (ticketNo: string) =>
     requestJson<TicketGroupingView>(
       `/api/tickets/${encodeURIComponent(ticketNo)}/grouping`,
+    ),
+  listActionItems: (ticketNo: string) =>
+    requestJson<ActionItemView[]>(
+      `/api/tickets/${encodeURIComponent(ticketNo)}/action-items`,
+    ),
+  createActionItem: (
+    ticketNo: string,
+    payload: { title: string; owner?: string | null; dueDate?: string | null },
+  ) =>
+    requestJson<ActionItemView>(
+      `/api/tickets/${encodeURIComponent(ticketNo)}/action-items`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  generateActionItemsFromPostmortem: (ticketNo: string) =>
+    requestJson<FromPostmortemActionItemsResult>(
+      `/api/tickets/${encodeURIComponent(ticketNo)}/action-items/from-postmortem`,
+      { method: 'POST' },
+    ),
+  updateActionItem: (
+    id: number,
+    payload: { status?: ActionItemStatus; owner?: string | null; dueDate?: string | null },
+  ) =>
+    requestJson<ActionItemView>(
+      `/api/action-items/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
     ),
   getTicketEvents: (ticketId: number, afterId = 0) =>
     requestJson<OpsTicketEvent[]>(`/api/tickets/${ticketId}/events?afterId=${afterId}`),

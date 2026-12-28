@@ -95,16 +95,13 @@ public class SignalIngestService {
     }
 
     public List<OpsSignal> recent(String service, boolean unlinkedOnly, int limit) {
+        return recent(service, unlinkedOnly, false, limit);
+    }
+
+    public List<OpsSignal> recent(String service, boolean unlinkedOnly, boolean includeDemo, int limit) {
         int clamped = Math.min(Math.max(limit, 1), 200);
-        boolean hasService = service != null && !service.isBlank();
-        if (unlinkedOnly) {
-            return hasService
-                    ? mapper.selectRecentUnlinkedByService(service.trim(), clamped)
-                    : mapper.selectRecentUnlinkedAll(clamped);
-        }
-        return hasService
-                ? mapper.selectRecentByService(service.trim(), clamped)
-                : mapper.selectRecentAll(clamped);
+        String trimmedService = service != null && !service.isBlank() ? service.trim() : null;
+        return mapper.selectRecentFiltered(trimmedService, unlinkedOnly, includeDemo, clamped);
     }
 
     public List<OpsSignal> byTicket(Long ticketId, int limit) {
