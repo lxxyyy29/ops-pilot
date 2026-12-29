@@ -45,6 +45,11 @@ def main():
     ap.add_argument("--strip-path", action="store_true")
     args = ap.parse_args()
 
+    jar_path = os.path.abspath(args.jar)
+    java_cmd = os.path.abspath(args.java) if (os.path.sep in args.java or "/" in args.java) else args.java
+    if not os.path.isfile(jar_path):
+        raise FileNotFoundError(f"Standalone jar not found: {jar_path}")
+
     tmp_dir = tempfile.mkdtemp(prefix="opspilot-standalone-smoke-")
     log_path = os.path.join(tmp_dir, "backend.log")
     base = f"http://127.0.0.1:{args.port}"
@@ -63,16 +68,20 @@ def main():
         with open(log_path, "w", encoding="utf-8") as lf:
             proc = subprocess.Popen(
                 [
-                    args.java, "-Xms64m", "-Xmx384m", "-XX:+UseSerialGC",
+                    java_cmd, "-Xms64m", "-Xmx384m", "-XX:+UseSerialGC",
                     "-Duser.timezone=Asia/Shanghai",
-                    "-jar", args.jar, "--spring.profiles.active=standalone",
+                    "-jar", jar_path, "--spring.profiles.active=standalone",
                 ],
                 cwd=tmp_dir, env=env, stdout=lf, stderr=subprocess.STDOUT,
             )
             up = False
             for _ in range(120):
                 if proc.poll() is not None:
-                    raise RuntimeError(f"JVM exited early with rc={proc.returncode}")
+                    tail = ""
+                    if os.path.exists(log_path):
+                        with open(log_path, "r", encoding="utf-8", errors="replace") as rf:
+                            tail = "\n".join(rf.read().splitlines()[-40:])
+                    raise RuntimeError(f"JVM exited early with rc={proc.returncode}\n{tail}")
                 try:
                     st, payload = req_json(base, "GET", "/actuator/health", timeout=1)
                     if st == 200 and payload.get("status") == "UP":
@@ -82,7 +91,11 @@ def main():
                     pass
                 time.sleep(0.5)
             if not up:
-                raise RuntimeError("Timed out waiting for /actuator/health UP")
+                tail = ""
+                if os.path.exists(log_path):
+                    with open(log_path, "r", encoding="utf-8", errors="replace") as rf:
+                        tail = "\n".join(rf.read().splitlines()[-40:])
+                raise RuntimeError(f"Timed out waiting for /actuator/health UP\n{tail}")
             boot_s = round(time.time() - t0, 2)
 
             # 1. 登录 ADMIN
