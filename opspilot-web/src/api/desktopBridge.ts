@@ -409,6 +409,15 @@ export interface StandaloneStatus {
   uninstallNote: string;
 }
 
+export interface StandaloneSession {
+  ok: boolean;
+  port: number;
+  baseUrl: string;
+  token: string;
+  username: string;
+  role: 'VIEWER' | 'ONCALL_SRE' | 'ADMIN';
+}
+
 export interface StandaloneStartResult {
   ok: boolean;
   alreadyRunning: boolean;
@@ -420,6 +429,9 @@ export interface StandaloneStartResult {
   baseUrl: string | null;
   dataDir: string;
   llmConfigured: boolean;
+  authToken?: string | null;
+  authUsername?: string | null;
+  authRole?: string | null;
 }
 
 export interface LlmSettingsView {
@@ -436,6 +448,16 @@ export async function getStandaloneStatus(): Promise<StandaloneStatus | null> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<StandaloneStatus>('get_standalone_status');
+  } catch {
+    return null;
+  }
+}
+
+export async function getStandaloneSession(): Promise<StandaloneSession | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<StandaloneSession>('get_standalone_session');
   } catch {
     return null;
   }

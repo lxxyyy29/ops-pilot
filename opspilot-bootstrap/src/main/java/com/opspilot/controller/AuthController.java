@@ -6,6 +6,8 @@ import com.opspilot.common.model.Result;
 import com.opspilot.security.JwtTokenService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 无状态 JWT 登录与当前身份查询接口。
@@ -27,8 +30,12 @@ import java.util.Map;
 @RequestMapping("/api/auth")
 public class AuthController {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
+    private static final Set<String> KNOWN_DEFAULT_PASSWORDS = Set.of("admin123", "sre123", "viewer123");
+
     private final JwtTokenService jwtTokenService;
     private final PasswordEncoder passwordEncoder;
+    private final boolean standaloneEnabled;
     private final Map<String, UserRecord> users = new LinkedHashMap<>();
 
     private record UserRecord(String username, String passwordHash, String role) {
@@ -42,16 +49,29 @@ public class AuthController {
             @Value("${opspilot.security.users.sre-username:oncall-sre}") String sreUser,
             @Value("${opspilot.security.users.sre-password:}") String srePass,
             @Value("${opspilot.security.users.viewer-username:viewer}") String viewerUser,
-            @Value("${opspilot.security.users.viewer-password:}") String viewerPass) {
+            @Value("${opspilot.security.users.viewer-password:}") String viewerPass,
+            @Value("${opspilot.standalone.enabled:false}") boolean standaloneEnabled) {
         this.jwtTokenService = jwtTokenService;
         this.passwordEncoder = passwordEncoder;
+        this.standaloneEnabled = standaloneEnabled;
         registerIfConfigured(adminUser, adminPass, "ADMIN");
         registerIfConfigured(sreUser, srePass, "ONCALL_SRE");
         registerIfConfigured(viewerUser, viewerPass, "VIEWER");
     }
 
+    static boolean isRejectedWeakDefault(boolean standaloneEnabled, String rawOrBcrypt) {
+        if (!standaloneEnabled || rawOrBcrypt == null) {
+            return false;
+        }
+        return KNOWN_DEFAULT_PASSWORDS.contains(rawOrBcrypt.trim());
+    }
+
     private void registerIfConfigured(String username, String rawOrBcrypt, String role) {
         if (username == null || username.isBlank() || rawOrBcrypt == null || rawOrBcrypt.isBlank()) {
+            return;
+        }
+        if (isRejectedWeakDefault(standaloneEnabled, rawOrBcrypt)) {
+            log.warn("单机版已拒绝注册使用公开默认弱口令的账号: role={}", role);
             return;
         }
         String hash = rawOrBcrypt.startsWith("$2") ? rawOrBcrypt : passwordEncoder.encode(rawOrBcrypt);

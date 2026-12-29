@@ -1,5 +1,5 @@
 //! 本机加密凭证存储（Windows DPAPI CurrentUser 范围）：
-//! - LLM API Key 与独立随机 JWT 密钥以 DPAPI 密文保存于 %LOCALAPPDATA%\OpsPilot\secrets.dat
+//! - LLM API Key、随机 JWT 密钥与单机版随机管理员口令以 DPAPI 密文保存于 %LOCALAPPDATA%\OpsPilot\secrets.dat
 //! - 明文绝不落盘、绝不写日志、绝不回传给前端；仅通过子进程环境变量注入本地 JVM 内存
 
 use serde::{Deserialize, Serialize};
@@ -11,12 +11,13 @@ pub const DEFAULT_LLM_MODEL: &str = "deepseek-chat";
 const SECRETS_FILE_NAME: &str = "secrets.dat";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct StoredSecrets {
     pub llm_api_key: Option<String>,
     pub llm_base_url: Option<String>,
     pub llm_model: Option<String>,
     pub jwt_secret: Option<String>,
+    pub local_admin_password: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -193,8 +194,9 @@ pub fn save_secrets(app_data_root: &Path, secrets: &StoredSecrets) -> Result<(),
     Ok(())
 }
 
-pub fn ensure_jwt_secret(app_data_root: &Path) -> Result<StoredSecrets, String> {
+pub fn ensure_local_secrets(app_data_root: &Path) -> Result<StoredSecrets, String> {
     let mut secrets = load_secrets(app_data_root).unwrap_or_default();
+    let mut changed = false;
     let needs_jwt = secrets
         .jwt_secret
         .as_deref()
@@ -202,6 +204,18 @@ pub fn ensure_jwt_secret(app_data_root: &Path) -> Result<StoredSecrets, String> 
         .unwrap_or(true);
     if needs_jwt {
         secrets.jwt_secret = Some(platform::random_hex(32)?);
+        changed = true;
+    }
+    let needs_admin_pass = secrets
+        .local_admin_password
+        .as_deref()
+        .map(|s| s.trim().len() < 32)
+        .unwrap_or(true);
+    if needs_admin_pass {
+        secrets.local_admin_password = Some(platform::random_hex(32)?);
+        changed = true;
+    }
+    if changed {
         save_secrets(app_data_root, &secrets)?;
     }
     Ok(secrets)
@@ -282,4 +296,17 @@ pub fn clear_api_key(app_data_root: &Path) -> Result<LlmSettingsView, String> {
     secrets.llm_api_key = None;
     save_secrets(app_data_root, &secrets)?;
     Ok(build_settings_view(app_data_root))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_secrets_json_without_local_admin_password_deserializes() {
+        let raw = r#"{"llmApiKey":"k-demo","llmBaseUrl":"https://api.example.com/v1","llmModel":"m","jwtSecret":"0123456789abcdef0123456789abcdef"}"#;
+        let parsed: StoredSecrets = serde_json::from_str(raw).expect("legacy json should parse");
+        assert_eq!(parsed.llm_api_key.as_deref(), Some("k-demo"));
+        assert!(parsed.local_admin_password.is_none());
+    }
 }

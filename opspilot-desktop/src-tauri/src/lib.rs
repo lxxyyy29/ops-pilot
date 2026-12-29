@@ -65,6 +65,7 @@ pub fn run() {
             local_backend::reset_local_backend_dir,
             local_backend::start_local_backend,
             standalone_jvm::get_standalone_status,
+            standalone_jvm::get_standalone_session,
             standalone_jvm::start_standalone_backend,
             standalone_jvm::stop_standalone_backend,
             standalone_jvm::restart_standalone_backend,

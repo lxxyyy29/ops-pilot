@@ -64,6 +64,17 @@ pub struct StandaloneStatus {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StandaloneSession {
+    pub ok: bool,
+    pub port: u16,
+    pub base_url: String,
+    pub token: String,
+    pub username: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StandaloneStartResult {
     pub ok: bool,
     pub already_running: bool,
@@ -75,6 +86,9 @@ pub struct StandaloneStartResult {
     pub base_url: Option<String>,
     pub data_dir: String,
     pub llm_configured: bool,
+    pub auth_token: Option<String>,
+    pub auth_username: Option<String>,
+    pub auth_role: Option<String>,
 }
 
 fn emit_progress(app: &AppHandle, stage: &str, message: &str) {
@@ -182,6 +196,116 @@ fn check_health_tcp(port: u16) -> bool {
     let mut resp = String::new();
     let _ = stream.take(2048).read_to_string(&mut resp);
     resp.starts_with("HTTP/1.1 200") && resp.contains("\"UP\"")
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let Some(rel_end) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Err("本地会话响应格式异常".to_string());
+        };
+        let size_line = std::str::from_utf8(&raw[pos..pos + rel_end])
+            .map_err(|_| "本地会话响应编码异常".to_string())?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| "本地会话响应长度异常".to_string())?;
+        pos += rel_end + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        if pos + chunk_len + 2 > raw.len() {
+            return Err("本地会话响应不完整".to_string());
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        pos += chunk_len + 2;
+    }
+    Ok(out)
+}
+
+fn parse_local_login_response(raw: &[u8], port: u16) -> Result<StandaloneSession, String> {
+    let Some(header_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err("本地会话接口未返回有效 HTTP 响应".to_string());
+    };
+    let head = std::str::from_utf8(&raw[..header_end])
+        .map_err(|_| "本地会话响应头编码异常".to_string())?;
+    let status_line = head.lines().next().unwrap_or("");
+    if !status_line.contains(" 200 ") && !status_line.ends_with(" 200") {
+        return Err("本地自动登录被拒绝".to_string());
+    }
+    let is_chunked = head
+        .lines()
+        .any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
+    let body_raw = &raw[header_end + 4..];
+    let body_bytes = if is_chunked {
+        decode_chunked_body(body_raw)?
+    } else {
+        body_raw.to_vec()
+    };
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&body_bytes).map_err(|_| "本地会话 JSON 解析失败".to_string())?;
+    if parsed.get("code").and_then(|v| v.as_i64()) != Some(0) {
+        return Err("本地自动登录未通过校验".to_string());
+    }
+    let data = parsed
+        .get("data")
+        .ok_or_else(|| "本地会话缺少返回数据".to_string())?;
+    let token = data
+        .get("token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "本地会话缺少令牌".to_string())?
+        .to_string();
+    let username = data
+        .get("username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("admin")
+        .to_string();
+    let role = data
+        .get("role")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ADMIN")
+        .to_string();
+    Ok(StandaloneSession {
+        ok: true,
+        port,
+        base_url: format!("http://127.0.0.1:{port}"),
+        token,
+        username,
+        role,
+    })
+}
+
+fn exchange_local_admin_session(port: u16, username: &str, password: &str) -> Result<StandaloneSession, String> {
+    if password.trim().is_empty() {
+        return Err("本地随机凭据未初始化".to_string());
+    }
+    let addr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|_| "本地服务端口无效".to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|_| "无法连接本地服务建立会话".to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let body = serde_json::json!({
+        "username": username,
+        "password": password,
+    })
+    .to_string();
+    let req = format!(
+        "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|_| "发送本地会话请求失败".to_string())?;
+    let mut resp = Vec::new();
+    stream
+        .take(64 * 1024)
+        .read_to_end(&mut resp)
+        .map_err(|_| "读取本地会话响应失败".to_string())?;
+    parse_local_login_response(&resp, port)
 }
 
 fn rotate_log_if_large(log_file: &Path) {
@@ -336,6 +460,9 @@ fn fail(kind: &str, stage: &str, message: &str, detail: Option<String>, data_dir
         base_url: None,
         data_dir,
         llm_configured: llm_ok,
+        auth_token: None,
+        auth_username: None,
+        auth_role: None,
     }
 }
 
@@ -356,18 +483,27 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
 
     if let Some(port) = cleanup_if_exited() {
         if check_health_tcp(port) {
-            return StandaloneStartResult {
-                ok: true,
-                already_running: true,
-                error_kind: None,
-                stage: "ready".to_string(),
-                message: "本地服务已在运行。".to_string(),
-                detail: None,
-                port: Some(port),
-                base_url: Some(format!("http://127.0.0.1:{port}")),
-                data_dir: data_dir_str,
-                llm_configured: llm_view.configured,
-            };
+            let session = dpapi_secrets::ensure_local_secrets(&root)
+                .ok()
+                .and_then(|s| s.local_admin_password)
+                .and_then(|pw| exchange_local_admin_session(port, "admin", &pw).ok());
+            if let Some(sess) = session {
+                return StandaloneStartResult {
+                    ok: true,
+                    already_running: true,
+                    error_kind: None,
+                    stage: "ready".to_string(),
+                    message: "本地服务已在运行。".to_string(),
+                    detail: None,
+                    port: Some(port),
+                    base_url: Some(format!("http://127.0.0.1:{port}")),
+                    data_dir: data_dir_str,
+                    llm_configured: llm_view.configured,
+                    auth_token: Some(sess.token),
+                    auth_username: Some(sess.username),
+                    auth_role: Some(sess.role),
+                };
+            }
         }
         stop_sidecar_jvm();
     }
@@ -389,11 +525,12 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
         return fail("START_FAILED", "checking_docker", "无法创建本机数据目录。",
             Some(format!("请检查目录权限：{data_dir_str}")), data_dir_str, llm_view.configured);
     }
-    let secrets = match dpapi_secrets::ensure_jwt_secret(&root) {
+    let secrets = match dpapi_secrets::ensure_local_secrets(&root) {
         Ok(s) => s,
         Err(err) => return fail("START_FAILED", "checking_docker", "初始化本地安全凭证失败。",
             Some(err), data_dir_str, llm_view.configured),
     };
+    let local_admin_password = secrets.local_admin_password.clone().unwrap_or_default();
     let Some(port) = pick_free_loopback_port(PORT_START, PORT_END) else {
         return fail("PORT_EXHAUSTED", "checking_docker", "本机没有可用的空闲端口。",
             Some("请关闭占用 18089~18109 的程序后重试。".to_string()), data_dir_str, llm_view.configured);
@@ -423,6 +560,10 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
     .env("OPSPILOT_SERVER_PORT", port.to_string())
     .env("OPSPILOT_DATA_DIR", &data_dir_str)
     .env("OPSPILOT_JWT_SECRET", secrets.jwt_secret.unwrap_or_default())
+    .env("OPSPILOT_ADMIN_USERNAME", "admin")
+    .env("OPSPILOT_ADMIN_PASSWORD", &local_admin_password)
+    .env("OPSPILOT_SRE_PASSWORD", "")
+    .env("OPSPILOT_VIEWER_PASSWORD", "")
     .env("OPSPILOT_LLM_BASE_URL", secrets.llm_base_url.unwrap_or_else(|| dpapi_secrets::DEFAULT_LLM_BASE_URL.to_string()))
     .env("OPSPILOT_LLM_MODEL", secrets.llm_model.unwrap_or_else(|| dpapi_secrets::DEFAULT_LLM_MODEL.to_string()))
     .env("OPSPILOT_LLM_API_KEY", secrets.llm_api_key.unwrap_or_default())
@@ -446,6 +587,20 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
     let deadline = Instant::now() + HEALTH_WAIT_TIMEOUT;
     while Instant::now() < deadline {
         if check_health_tcp(port) {
+            let sess = match exchange_local_admin_session(port, "admin", &local_admin_password) {
+                Ok(s) => s,
+                Err(err) => {
+                    stop_sidecar_jvm();
+                    return fail(
+                        "AUTH_FAILED",
+                        "waiting_health",
+                        "本地服务已启动，但自动建立本地会话失败。",
+                        Some(err),
+                        data_dir_str,
+                        llm_view.configured,
+                    );
+                }
+            };
             return StandaloneStartResult {
                 ok: true,
                 already_running: false,
@@ -457,6 +612,9 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
                 base_url: Some(format!("http://127.0.0.1:{port}")),
                 data_dir: data_dir_str,
                 llm_configured: llm_view.configured,
+                auth_token: Some(sess.token),
+                auth_username: Some(sess.username),
+                auth_role: Some(sess.role),
             };
         }
         let exited_early = jvm_slot()
@@ -481,6 +639,26 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
 #[tauri::command]
 pub fn get_standalone_status(app: AppHandle) -> StandaloneStatus {
     build_status(&app)
+}
+
+#[tauri::command]
+pub async fn get_standalone_session() -> Result<StandaloneSession, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(port) = cleanup_if_exited() else {
+            return Err("本地服务未运行".to_string());
+        };
+        if !check_health_tcp(port) {
+            return Err("本地服务尚未就绪".to_string());
+        }
+        let secrets = dpapi_secrets::load_secrets(&app_data_root())?;
+        let password = secrets
+            .local_admin_password
+            .filter(|s| s.trim().len() >= 32)
+            .ok_or_else(|| "本地随机凭据未初始化".to_string())?;
+        exchange_local_admin_session(port, "admin", &password)
+    })
+    .await
+    .map_err(|_| "建立本地会话任务中断".to_string())?
 }
 
 #[tauri::command]
@@ -577,5 +755,27 @@ mod tests {
         let line = got.expect("should return non-empty decoded line");
         assert!(line.contains("jar_broken"));
         assert!(!line.contains("secret123"));
+    }
+
+    #[test]
+    fn parse_local_login_response_supports_plain_and_chunked_json() {
+        let plain = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"code\":0,\"data\":{\"token\":\"tok-123\",\"username\":\"admin\",\"role\":\"ADMIN\"}}";
+        let s1 = parse_local_login_response(plain, 18089).expect("plain response");
+        assert_eq!(s1.token, "tok-123");
+        assert_eq!(s1.username, "admin");
+        assert_eq!(s1.role, "ADMIN");
+
+        let body = "{\"code\":0,\"data\":{\"token\":\"tok-chunk\",\"username\":\"admin\",\"role\":\"ADMIN\"}}";
+        let chunked = format!(
+            "HTTP/1.1 200 \r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            body.len(),
+            body
+        );
+        let s2 = parse_local_login_response(chunked.as_bytes(), 18090).expect("chunked response");
+        assert_eq!(s2.token, "tok-chunk");
+        assert_eq!(s2.base_url, "http://127.0.0.1:18090");
+
+        let denied = b"HTTP/1.1 403 Forbidden\r\n\r\n{\"code\":10003,\"message\":\"bad\"}";
+        assert!(parse_local_login_response(denied, 18089).is_err());
     }
 }

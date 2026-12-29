@@ -29,3 +29,11 @@ opspilot:
   security:
     cors:
       allowed-origins: ${OPSPILOT_CORS_ALLOWED_ORIGINS:http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:18088,http://tauri.localhost,tauri://localhost}
+    # 单机版默认清空所有公开弱口令，仅接受桌面端 via DPAPI 随机生成并经环境变量注入的凭据
+    users:
+      admin-username: ${OPSPILOT_ADMIN_USERNAME:admin}
+      admin-password: ${OPSPILOT_ADMIN_PASSWORD:}
+      sre-username: ${OPSPILOT_SRE_USERNAME:oncall-sre}
+      sre-password: ${OPSPILOT_SRE_PASSWORD:}
+      viewer-username: ${OPSPILOT_VIEWER_USERNAME:viewer}
+      viewer-password: ${OPSPILOT_VIEWER_PASSWORD:}

@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -58,7 +59,12 @@ def main():
         env["PATH"] = r"C:\Windows\System32;C:\Windows"
     env["OPSPILOT_SERVER_PORT"] = str(args.port)
     env["OPSPILOT_DATA_DIR"] = tmp_dir
-    env["OPSPILOT_JWT_SECRET"] = "standalone-smoke-jwt-secret-key-at-least-32-bytes"
+    env["OPSPILOT_JWT_SECRET"] = secrets.token_hex(32)
+    admin_pass = secrets.token_hex(32)
+    env["OPSPILOT_ADMIN_USERNAME"] = "admin"
+    env["OPSPILOT_ADMIN_PASSWORD"] = admin_pass
+    env["OPSPILOT_SRE_PASSWORD"] = ""
+    env["OPSPILOT_VIEWER_PASSWORD"] = ""
     env["OPSPILOT_LLM_API_KEY"] = ""
     env["OPSPILOT_WEBHOOK_SIGNATURE_ENABLED"] = "false"
 
@@ -98,9 +104,16 @@ def main():
                 raise RuntimeError(f"Timed out waiting for /actuator/health UP\n{tail}")
             boot_s = round(time.time() - t0, 2)
 
-            # 1. 登录 ADMIN
-            st, login = req_json(base, "POST", "/api/auth/login", {"username": "admin", "password": "admin123"})
-            assert st == 200 and login.get("code") == 0, f"login failed: {st} {login}"
+            # 1. 未认证拦截 + 公开弱口令全部失效 + 随机凭证登录 ADMIN
+            st_unauth, _ = req_json(base, "GET", "/api/tickets?scope=projects")
+            assert st_unauth == 401, f"expected 401 without token, got {st_unauth}"
+            for weak_u, weak_p in (("admin", "admin123"), ("oncall-sre", "sre123"), ("viewer", "viewer123")):
+                st_w, w_resp = req_json(base, "POST", "/api/auth/login", {"username": weak_u, "password": weak_p})
+                assert w_resp.get("code") != 0 and not (w_resp.get("data") or {}).get("token"), (
+                    f"weak default login unexpectedly succeeded for {weak_u}: {st_w}"
+                )
+            st, login = req_json(base, "POST", "/api/auth/login", {"username": "admin", "password": admin_pass})
+            assert st == 200 and login.get("code") == 0, f"login failed: {st} code={login.get('code')}"
             auth = {"Authorization": "Bearer " + login["data"]["token"]}
 
             # 2. 单机信息端点（确认不回显密钥）

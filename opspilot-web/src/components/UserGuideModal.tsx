@@ -185,9 +185,9 @@ export function UserGuideModal({
                   故障会自动出现在智能排障台左侧。状态「等你确认」时需要你点同意或驳回；其余时间 AI 自己排查。修好后可一键生成复盘报告。
                 </p>
                 <p className="m-0 mt-2 text-[12px] text-ink-3 leading-relaxed">
-                  账号权限：<code className="ops-mono-chip">viewer</code> 只看 ·{' '}
+                  单机桌面版打开即用、无需登录（数据存本机 <code className="ops-mono-chip">%LOCALAPPDATA%\OpsPilot\data</code>）。Docker / 团队版账号：<code className="ops-mono-chip">viewer</code> 只看 ·{' '}
                   <code className="ops-mono-chip">oncall-sre</code> 日常排查审批 ·{' '}
-                  <code className="ops-mono-chip">admin</code> 全部权限。初始密码在项目根目录 .env，上线前改掉。
+                  <code className="ops-mono-chip">admin</code> 全部权限（默认密码见项目根目录 .env.example，上线前必须改掉）。
                 </p>
               </div>
             </div>
@@ -223,7 +223,7 @@ export function UserGuideModal({
                   <div>
                     <dt className="font-semibold text-ink-1">直连后端连不上？</dt>
                     <dd className="m-0 mt-0.5 text-ink-3">
-                      桌面端默认连 :8080，本机演示栈在 http://127.0.0.1:18088。点右上角设置 →「演示栈 :18088」→ 保存并检测，再登录。
+                      免 Docker 单机版打开会自动启动本地服务并免登录进入；若要连 Docker 演示栈（http://127.0.0.1:18088），点右上角设置 →「演示栈 :18088」→ 保存并检测，再用 Docker 账号登录。
                     </dd>
                   </div>
                   <div>

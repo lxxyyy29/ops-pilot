@@ -27,6 +27,7 @@ import {
   checkForUpdates,
   clearPendingUpdate,
   getLocalBackendConfig,
+  getStandaloneSession,
   getStandaloneStatus,
   installUpdate,
   isDesktopApp,
@@ -49,6 +50,8 @@ import {
   getSavedApiBaseUrl,
   setApiBaseUrl,
   setAdoptedApiBaseUrl,
+  setAuthToken,
+  setStoredAuthUser,
   getStoredAuthUser,
   liveApi,
   setUnauthorizedHandler,
@@ -477,6 +480,11 @@ export default function App() {
   const [offlineRechecking, setOfflineRechecking] = useState(false);
   const [localBackendDir, setLocalBackendDir] = useState<string | null>(null);
   const [standaloneAvailable, setStandaloneAvailable] = useState(false);
+  const standaloneAvailableRef = useRef(false);
+  const autoReloginInFlightRef = useRef<Promise<boolean> | null>(null);
+  const lastAutoReloginAtRef = useRef(0);
+  const lastSavedBaseRef = useRef(getSavedApiBaseUrl());
+  standaloneAvailableRef.current = standaloneAvailable;
   const [startupChecked, setStartupChecked] = useState<boolean>(
     () => !isDesktopApp() || Boolean(getSavedApiBaseUrl()) || getSavedLastMode() === 'demo',
   );
@@ -701,15 +709,70 @@ export default function App() {
     }
   }, [liveTicketScope, pushNotification]);
 
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
+  const isStandaloneTarget = useCallback(
+    () => standaloneAvailableRef.current && !getSavedApiBaseUrl(),
+    [],
+  );
+
+  const applyStandaloneSession = useCallback(
+    (session: { token: string; username: string; role: string }) => {
+      const normalizedRole: AuthUser['role'] =
+        session.role === 'VIEWER' || session.role === 'ONCALL_SRE' || session.role === 'ADMIN'
+          ? session.role
+          : 'ADMIN';
+      const user: AuthUser = { username: session.username || 'admin', role: normalizedRole };
+      setAuthToken(session.token);
+      setStoredAuthUser(user);
+      setAuthUser(user);
+    },
+    [],
+  );
+
+  const tryAutoLoginStandalone = useCallback(async (): Promise<boolean> => {
+    if (!isStandaloneTarget()) return false;
+    if (autoReloginInFlightRef.current) return autoReloginInFlightRef.current;
+    const task = (async () => {
+      try {
+        const sess = await getStandaloneSession();
+        if (sess?.ok && sess.token) {
+          applyStandaloneSession(sess);
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        autoReloginInFlightRef.current = null;
+      }
+    })();
+    autoReloginInFlightRef.current = task;
+    return task;
+  }, [applyStandaloneSession, isStandaloneTarget]);
+
+  const handleAuthExpired = useCallback(
+    async (hintMsg: string) => {
+      if (isStandaloneTarget() && Date.now() - lastAutoReloginAtRef.current > 5000) {
+        lastAutoReloginAtRef.current = Date.now();
+        const ok = await tryAutoLoginStandalone();
+        if (ok) {
+          refreshLiveData().catch(() => {});
+          return;
+        }
+      }
       setAuthUser(null);
-      setLoginHint('登录态已过期或无权限，请重新登录');
+      setLoginHint(hintMsg);
       setLoginModalOpen(true);
       showToast('登录已过期，请重新登录');
+    },
+    [isStandaloneTarget, refreshLiveData, showToast, tryAutoLoginStandalone],
+  );
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      void handleAuthExpired('登录态已过期或无权限，请重新登录');
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [handleAuthExpired]);
 
   const openBackendOfflineScreen = useCallback(() => {
     healthPollSeqRef.current += 1;
@@ -729,12 +792,21 @@ export default function App() {
   }, []);
 
   const enterLiveAfterHealthUp = useCallback(
-    async (successToast?: string) => {
+    async (
+      successToast?: string,
+      prefetchedSession?: { token: string; username: string; role: string } | null,
+    ) => {
+      if (prefetchedSession?.token) {
+        applyStandaloneSession(prefetchedSession);
+      }
       if (!getAuthToken()) {
-        saveLastMode('live');
-        setLoginHint('后端已连通，请先登录后切换至直连模式');
-        setLoginModalOpen(true);
-        return;
+        const autoOk = await tryAutoLoginStandalone();
+        if (!autoOk) {
+          saveLastMode('live');
+          setLoginHint('后端已连通，请先登录后切换至直连模式');
+          setLoginModalOpen(true);
+          return;
+        }
       }
       try {
         const user = await liveApi.fetchMe();
@@ -745,13 +817,26 @@ export default function App() {
         if (successToast) showToast(successToast);
       } catch {
         clearAuthToken();
+        if (isStandaloneTarget() && !prefetchedSession && (await tryAutoLoginStandalone())) {
+          try {
+            const user = await liveApi.fetchMe();
+            setAuthUser(user);
+            saveLastMode('live');
+            clearStateForLiveSwitch();
+            await refreshLiveData('projects');
+            if (successToast) showToast(successToast);
+            return;
+          } catch {
+            clearAuthToken();
+          }
+        }
         setAuthUser(null);
         saveLastMode('live');
         setLoginHint('后端已连通，请登录后进入真实项目');
         setLoginModalOpen(true);
       }
     },
-    [clearStateForLiveSwitch, refreshLiveData, showToast],
+    [applyStandaloneSession, clearStateForLiveSwitch, isStandaloneTarget, refreshLiveData, showToast, tryAutoLoginStandalone],
   );
 
   const handleStartStandaloneFlow = useCallback(async () => {
@@ -787,10 +872,18 @@ export default function App() {
       if (healthPollSeqRef.current !== pollSeq) return;
       setBackendOfflineOpen(false);
       setStartupStage('idle');
+      const prefetchedSession = res.authToken
+        ? {
+            token: res.authToken,
+            username: res.authUsername || 'admin',
+            role: res.authRole || 'ADMIN',
+          }
+        : null;
       await enterLiveAfterHealthUp(
         res.llmConfigured
-          ? '本地服务已就绪'
-          : '本地服务已就绪（未填 AI Key，排查将自动用规则兜底，可在「设置」中填写）',
+          ? '本地服务已就绪，已自动进入工作台'
+          : '本地服务已就绪（免登录已进入；未填 AI Key，排查自动用规则兜底）',
+        prefetchedSession,
       );
     } catch (err) {
       if (healthPollSeqRef.current !== pollSeq) return;
@@ -810,9 +903,16 @@ export default function App() {
       return;
     }
     setAdoptedApiBaseUrl(res.baseUrl);
+    if (res.authToken) {
+      applyStandaloneSession({
+        token: res.authToken,
+        username: res.authUsername || 'admin',
+        role: res.authRole || 'ADMIN',
+      });
+    }
     setBackendOnline(true);
     showToast('本地服务已重启，新配置已生效');
-  }, [showToast]);
+  }, [applyStandaloneSession, showToast]);
 
   const handleSwitchToStandalone = useCallback(async () => {
     try {
@@ -821,6 +921,10 @@ export default function App() {
       // ignore
     }
     setSettingsOpen(false);
+    // 切换回单机时清掉原 Docker/云端令牌，避免拿旧令牌撞单机后端弹出登录框
+    clearAuthToken();
+    setAuthUser(null);
+    lastSavedBaseRef.current = '';
     setApiBaseUrl('');
     setAdoptedApiBaseUrl('');
     saveLastMode('live');
@@ -830,7 +934,7 @@ export default function App() {
       setBackendOnline(true);
       setBackendOfflineOpen(false);
       setStartupStage('idle');
-      await enterLiveAfterHealthUp('已切换到本机单机服务');
+      await enterLiveAfterHealthUp('已切换到本机单机服务（免登录）');
       return;
     }
     await handleStartStandaloneFlow();
@@ -857,10 +961,14 @@ export default function App() {
         const st = await getStandaloneStatus();
         if (!active) return;
         if (st?.available) {
+          standaloneAvailableRef.current = true;
           setStandaloneAvailable(true);
           if (!savedBase) {
             if (st.running && st.baseUrl) {
               setAdoptedApiBaseUrl(st.baseUrl);
+              if (!getAuthToken() && savedMode !== 'demo') {
+                await tryAutoLoginStandalone();
+              }
             } else if (savedMode !== 'demo') {
               setBackendOfflineOpen(true);
               setStartupChecked(true);
@@ -878,6 +986,9 @@ export default function App() {
       const ok = await checkBackendHealth();
       if (!active) return;
       setBackendOnline(ok);
+      if (ok && !getAuthToken() && isStandaloneTarget() && getSavedLastMode() !== 'demo') {
+        await tryAutoLoginStandalone();
+      }
       if (ok && getAuthToken()) {
         try {
           const user = await liveApi.fetchMe();
@@ -890,6 +1001,19 @@ export default function App() {
           });
         } catch {
           clearAuthToken();
+          if (isStandaloneTarget() && getSavedLastMode() !== 'demo' && (await tryAutoLoginStandalone())) {
+            try {
+              const user = await liveApi.fetchMe();
+              if (!active) return;
+              setAuthUser(user);
+              saveLastMode('live');
+              clearStateForLiveSwitch();
+              refreshLiveData('projects').catch(() => {});
+              return;
+            } catch {
+              clearAuthToken();
+            }
+          }
           if (active) setAuthUser(null);
         }
       } else if (!ok && shouldShowOfflineOnStartup(getSavedLastMode(), Boolean(getAuthToken()))) {
@@ -1077,9 +1201,7 @@ export default function App() {
             // 只清理本次订阅所使用的令牌，避免旧的失败订阅把新登录的令牌清掉
             if (getAuthToken() !== token) return;
             clearAuthToken();
-            setAuthUser(null);
-            setLoginHint('实时流认证失败或已过期，请重新登录');
-            setLoginModalOpen(true);
+            void handleAuthExpired('实时流认证失败或已过期，请重新登录');
           },
           onDone: () => {
             refreshLiveData().catch(() => {});
@@ -1140,6 +1262,18 @@ export default function App() {
 
   const handleChangeMode = async (nextMode: 'live' | 'demo') => {
     if (nextMode === 'live') {
+      if (isStandaloneTarget()) {
+        const st = await getStandaloneStatus();
+        if (!st?.running || !st.baseUrl) {
+          await handleStartStandaloneFlow();
+          return;
+        }
+        setAdoptedApiBaseUrl(st.baseUrl);
+        setBackendOnline(true);
+        setBackendOfflineOpen(false);
+        await enterLiveAfterHealthUp('已切换至本机单机服务（免登录）');
+        return;
+      }
       const ok = await checkBackendHealth();
       setBackendOnline(ok);
       if (!ok) {
@@ -3280,11 +3414,17 @@ export default function App() {
         onSaved={async (savedBase, online) => {
           setSettingsOpen(false);
           setBackendOnline(online);
+          const nextSaved = getSavedApiBaseUrl();
+          if (nextSaved !== lastSavedBaseRef.current) {
+            lastSavedBaseRef.current = nextSaved;
+            clearAuthToken();
+            setAuthUser(null);
+          }
           if (online) {
             setBackendOfflineOpen(false);
             setStartupStage('idle');
             showToast(savedBase ? `已切换后端地址：${savedBase}` : '已切换为同源反代模式');
-            if (getAuthToken()) {
+            if (getAuthToken() || isStandaloneTarget()) {
               await enterLiveAfterHealthUp();
             } else {
               saveLastMode('live');
@@ -3308,6 +3448,7 @@ export default function App() {
           }
         }}
         onSuccess={async (user) => {
+          lastSavedBaseRef.current = getSavedApiBaseUrl();
           setAuthUser(user);
           saveLastMode('live');
           setBackendOfflineOpen(false);

@@ -89,8 +89,8 @@ flowchart BT
 ## 五、快速启动与验收（双形态）
 
 ### 方式 A · 个人用户：免 Docker 桌面单机版（推荐开箱即用）
-1. 下载 Windows 安装包并安装（`OpsPilot_*_x64-setup.exe`），打开即用——**无需安装 Docker、Java、Git 或配置 `.env`**。
-2. 客户端内置裁剪后端与精简 JRE 17，首次启动自动拉起本地服务（进度屏展示阶段，随机空闲端口 `18089~18109`）。
+1. 下载 Windows 安装包并安装（`OpsPilot_*_x64-setup.exe`），**打开即用、免登录自动进入工作台**——无需安装 Docker、Java、Git 或配置 `.env`，也不用输入任何账号密码。
+2. 客户端内置裁剪后端与精简 JRE 17，首次启动自动拉起本地服务（仅绑 `127.0.0.1` 随机空闲端口 `18089~18109`）；桌面端自动生成随机本机凭据，经 Windows DPAPI 加密存于 `secrets.dat` 后注入后端内存并自动换取会话，公开默认弱口令（`admin123/sre123/viewer123`）在单机版已彻底禁用。
 3. **数据与备份**：数据与日志存放在 `%LOCALAPPDATA%\OpsPilot\{data,logs}`（卸载软件**不会**删除用户数据；备份只需复制 `data\opspilot.mv.db`）。
 4. **LLM Key 填法**：右上角「设置 → AI 模型设置（本地加密）」，Key 经 Windows DPAPI 加密存于 `%LOCALAPPDATA%\OpsPilot\secrets.dat`，仅注入后端进程内存；未填写时排查自动用规则兜底。
 5. **巡检口径**：桌面单机版**只在软件运行期间自动巡检**（关窗到托盘继续运行，退出软件即停止）；需要 7×24 小时无人值守巡检、PG16 pgvector RAG 或团队协作请用下方 Docker 版。
@@ -119,4 +119,4 @@ flowchart BT
    ```powershell
    docker compose up -d --build
    ```
-   浏览器访问 `http://127.0.0.1`，默认账号见 `.env.example`（`oncall-sre / sre123` 等，首次部署请改 `.env`）；直连后端需先登录，`viewer` 只读、`oncall-sre` 可审批、`admin` 可操作靶场。详细说明见 `README-PHASE1.md`，桌面端打包见 `opspilot-desktop/README.md`，云端部署/信号接入/端口口径（18088 演示栈 · 80 标准栈 · 8080 仅本机直跑）见 `docs/云端部署.md`。
+   浏览器访问 `http://127.0.0.1`（演示档 `http://127.0.0.1:18088`）。**Docker / 团队版保留 RBAC 登录**：默认本地体验账号定义于 `.env.example` / `application.yml`——`admin / admin123`（全部权限）、`oncall-sre / sre123`（诊断与人工审批）、`viewer / viewer123`（只读）——**上线或局域网/公网暴露前必须在 `.env` 修改全部默认密码与 `OPSPILOT_JWT_SECRET` / `OPSPILOT_WEBHOOK_SECRET`**。详细说明见 `README-PHASE1.md`，桌面端打包见 `opspilot-desktop/README.md`，云端部署/信号接入/端口口径（18088 演示栈 · 80 标准栈 · 8080 仅本机直跑）见 `docs/云端部署.md`。
