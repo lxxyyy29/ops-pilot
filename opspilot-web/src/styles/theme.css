@@ -4259,9 +4259,10 @@ dialog.ops-dialog::backdrop {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: min(68vh, 620px);
+  max-height: min(74vh, 720px);
   overflow-y: auto;
   padding-right: 2px;
+  padding-bottom: 16px;
   margin-top: 4px;
 }
 
