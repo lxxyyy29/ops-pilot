@@ -47,6 +47,7 @@ import {
   getApiBaseUrl,
   getAuthToken,
   getSavedApiBaseUrl,
+  setApiBaseUrl,
   setAdoptedApiBaseUrl,
   getStoredAuthUser,
   liveApi,
@@ -813,21 +814,63 @@ export default function App() {
     showToast('本地服务已重启，新配置已生效');
   }, [showToast]);
 
+  const handleSwitchToStandalone = useCallback(async () => {
+    try {
+      window.localStorage.setItem('opspilot.standalone.switch_hint_seen', '1');
+    } catch {
+      // ignore
+    }
+    setSettingsOpen(false);
+    setApiBaseUrl('');
+    setAdoptedApiBaseUrl('');
+    saveLastMode('live');
+    const st = await getStandaloneStatus();
+    if (st?.available && st.running && st.baseUrl) {
+      setAdoptedApiBaseUrl(st.baseUrl);
+      setBackendOnline(true);
+      setBackendOfflineOpen(false);
+      setStartupStage('idle');
+      await enterLiveAfterHealthUp('已切换到本机单机服务');
+      return;
+    }
+    await handleStartStandaloneFlow();
+  }, [enterLiveAfterHealthUp, handleStartStandaloneFlow]);
+
   useEffect(() => {
     let active = true;
+    let hintTimer: number | null = null;
+    const maybeShowLegacyHint = (msg: string) => {
+      try {
+        if (window.localStorage.getItem('opspilot.standalone.switch_hint_seen') === '1') return;
+        window.localStorage.setItem('opspilot.standalone.switch_hint_seen', '1');
+      } catch {
+        return;
+      }
+      hintTimer = window.setTimeout(() => {
+        if (active) showToast(msg);
+      }, 700);
+    };
     const init = async () => {
-      if (isDesktopApp() && !getSavedApiBaseUrl()) {
+      if (isDesktopApp()) {
+        const savedBase = getSavedApiBaseUrl();
+        const savedMode = getSavedLastMode();
         const st = await getStandaloneStatus();
         if (!active) return;
         if (st?.available) {
           setStandaloneAvailable(true);
-          if (st.running && st.baseUrl) {
-            setAdoptedApiBaseUrl(st.baseUrl);
-          } else if (getSavedLastMode() !== 'demo') {
-            setBackendOfflineOpen(true);
-            setStartupChecked(true);
-            await handleStartStandaloneFlow();
-            return;
+          if (!savedBase) {
+            if (st.running && st.baseUrl) {
+              setAdoptedApiBaseUrl(st.baseUrl);
+            } else if (savedMode !== 'demo') {
+              setBackendOfflineOpen(true);
+              setStartupChecked(true);
+              await handleStartStandaloneFlow();
+              return;
+            } else {
+              maybeShowLegacyHint('当前为演示模式，如需免 Docker 使用真实功能，可点右上角「设置」切到「本机单机服务」');
+            }
+          } else {
+            maybeShowLegacyHint('当前沿用原有后端地址，如需免 Docker 使用，可点右上角「设置」切到「本机单机服务」');
           }
         }
       }
@@ -856,6 +899,7 @@ export default function App() {
     void init();
     return () => {
       active = false;
+      if (hintTimer !== null) window.clearTimeout(hintTimer);
       healthPollSeqRef.current += 1;
       clearScheduledTimers();
     };
@@ -3232,6 +3276,7 @@ export default function App() {
         onOpenUpdateModal={handleOpenUpdateModal}
         isAdmin={authUser?.role === 'ADMIN'}
         onRestartStandalone={standaloneAvailable ? handleRestartStandalone : undefined}
+        onSwitchToStandalone={standaloneAvailable ? handleSwitchToStandalone : undefined}
         onSaved={async (savedBase, online) => {
           setSettingsOpen(false);
           setBackendOnline(online);

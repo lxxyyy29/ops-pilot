@@ -38,6 +38,7 @@ interface SettingsModalProps {
   onOpenUpdateModal?: (info: UpdateInfo) => void;
   isAdmin?: boolean;
   onRestartStandalone?: () => Promise<void>;
+  onSwitchToStandalone?: () => Promise<void>;
 }
 
 const QUICK_START_COMMAND = 'docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build';
@@ -52,9 +53,11 @@ export function SettingsModal({
   onOpenUpdateModal,
   isAdmin = false,
   onRestartStandalone,
+  onSwitchToStandalone,
 }: SettingsModalProps) {
   const [baseUrl, setBaseUrl] = useState('');
   const [testing, setTesting] = useState(false);
+  const [switchingStandalone, setSwitchingStandalone] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -132,6 +135,16 @@ export function SettingsModal({
     }
   };
 
+  const handleSwitchStandalone = async () => {
+    if (!onSwitchToStandalone) return;
+    setSwitchingStandalone(true);
+    try {
+      await onSwitchToStandalone();
+    } finally {
+      setSwitchingStandalone(false);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateInfo(null);
@@ -189,6 +202,7 @@ export function SettingsModal({
     >
       <div className="ops-settings-body scroller">
         <p className="text-[13px] leading-relaxed text-ink-3 m-0">
+          {onSwitchToStandalone ? '本机已内置单机服务，点下方「本机单机服务」即可免 Docker 一键切换。' : ''}
           端口口径：演示栈填 <code>http://127.0.0.1:18088</code>（桌面端未配置时自动探测 18088 → 8080 → 80）；
           <code>8080</code> 仅本机直跑后端（mvn spring-boot:run）时可用，Docker 部署不映射该端口；
           标准栈为 <code>http://127.0.0.1:80</code>；云端填 <code>https://你的域名</code>。留空=同源反代（浏览器打开 Web 版时用）。
@@ -210,7 +224,20 @@ export function SettingsModal({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:18088')}>演示栈 :18088（推荐）</Button>
+            {onSwitchToStandalone && (
+              <Button
+                size="small"
+                type="primary"
+                loading={switchingStandalone}
+                data-testid="switch-to-standalone-btn"
+                onClick={() => void handleSwitchStandalone()}
+              >
+                本机单机服务
+              </Button>
+            )}
+            <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:18088')}>
+              {onSwitchToStandalone ? '演示栈 :18088' : '演示栈 :18088（推荐）'}
+            </Button>
             <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:8080')}>本机直跑 :8080</Button>
             <Button size="small" onClick={() => setBaseUrl('http://127.0.0.1:80')}>标准栈 :80</Button>
             <Button size="small" onClick={() => setBaseUrl('')}>同源反代（留空）</Button>

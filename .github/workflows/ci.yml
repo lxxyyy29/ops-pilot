@@ -330,3 +330,7 @@ jobs:
       - name: Cargo check Tauri shell
         working-directory: opspilot-desktop/src-tauri
         run: cargo check --all-targets
+
+      - name: Cargo test Tauri lib unit tests
+        working-directory: opspilot-desktop/src-tauri
+        run: cargo test --lib

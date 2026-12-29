@@ -9,7 +9,7 @@ use crate::dpapi_secrets::{self, LlmSettingsView};
 use crate::windows_job;
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -103,24 +103,48 @@ pub fn app_data_root() -> PathBuf {
     PathBuf::from(".opspilot")
 }
 
-fn find_sidecar_paths(app: &AppHandle) -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let mut candidates = Vec::new();
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("sidecar"));
+/// 剥离 Windows `\\?\` 扩展路径前缀（兼容 `\\?\UNC\server\share` -> `\\server\share`）。
+/// Temurin 17 `java.exe -jar \\?\C:\...` 会直接打开文件失败并秒退。
+fn strip_verbatim_prefix_str(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.to_string()
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            candidates.push(parent.join("sidecar"));
-            candidates.push(parent.join("resources").join("sidecar"));
+}
+
+fn normalize_sidecar_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            return PathBuf::from(strip_verbatim_prefix_str(raw));
         }
     }
+    path.to_path_buf()
+}
+
+fn find_sidecar_paths(app: &AppHandle) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let mut candidates = Vec::new();
+    // 优先使用 exe 同级目录，避开 Tauri resource_dir 在 Windows 上附加的 \\?\ 前缀
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(normalize_sidecar_path(&parent.join("sidecar")));
+            candidates.push(normalize_sidecar_path(&parent.join("resources").join("sidecar")));
+        }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(normalize_sidecar_path(&res_dir.join("sidecar")));
+    }
     for dir in candidates {
-        let java_bin = if cfg!(windows) {
+        let dir = normalize_sidecar_path(&dir);
+        let java_bin = normalize_sidecar_path(&if cfg!(windows) {
             dir.join("jre").join("bin").join("java.exe")
         } else {
             dir.join("jre").join("bin").join("java")
-        };
-        let jar_path = dir.join("opspilot-standalone.jar");
+        });
+        let jar_path = normalize_sidecar_path(&dir.join("opspilot-standalone.jar"));
         if java_bin.is_file() && jar_path.is_file() {
             return Some((dir, java_bin, jar_path));
         }
@@ -171,14 +195,72 @@ fn rotate_log_if_large(log_file: &Path) {
     }
 }
 
+#[cfg(windows)]
+fn decode_windows_acp(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    const CP_ACP: u32 = 0;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            dw_flags: u32,
+            lp_multi_byte_str: *const u8,
+            cb_multi_byte: i32,
+            lp_wide_char_str: *mut u16,
+            cch_wide_char: i32,
+        ) -> i32;
+    }
+    let len = i32::try_from(bytes.len()).ok()?;
+    unsafe {
+        let needed = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        if needed <= 0 {
+            return None;
+        }
+        let mut wide = vec![0u16; needed as usize];
+        let written = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed);
+        if written <= 0 {
+            return None;
+        }
+        wide.truncate(written as usize);
+        Some(String::from_utf16_lossy(&wide))
+    }
+}
+
+fn decode_log_bytes(bytes: &[u8]) -> String {
+    if let Ok(utf8) = std::str::from_utf8(bytes) {
+        return utf8.to_string();
+    }
+    #[cfg(windows)]
+    {
+        if let Some(decoded) = decode_windows_acp(bytes) {
+            return decoded;
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 fn read_last_error_line(log_file: &Path) -> Option<String> {
-    let raw = fs::read_to_string(log_file).ok()?;
-    let last = raw
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(crate::local_backend::sanitize_output)?;
-    if last.is_empty() { None } else { Some(last) }
+    const TAIL_BYTES: u64 = 64 * 1024;
+    let mut file = fs::File::open(log_file).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len > TAIL_BYTES {
+        let _ = file.seek(SeekFrom::End(-(TAIL_BYTES as i64)));
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    for line_bytes in buf.rsplit(|&b| b == b'\n') {
+        let decoded = decode_log_bytes(line_bytes);
+        let trimmed = decoded.trim();
+        if !trimmed.is_empty() {
+            let safe = crate::local_backend::sanitize_output(trimmed);
+            if !safe.is_empty() {
+                return Some(safe);
+            }
+        }
+    }
+    None
 }
 
 fn cleanup_if_exited() -> Option<u16> {
@@ -331,6 +413,7 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
         "-Xms64m",
         "-Xmx384m",
         "-XX:+UseSerialGC",
+        "-Dfile.encoding=UTF-8",
         "-Duser.timezone=Asia/Shanghai",
         "-jar",
     ])
@@ -442,4 +525,57 @@ pub fn save_llm_settings(
 #[tauri::command]
 pub fn clear_llm_api_key() -> Result<LlmSettingsView, String> {
     dpapi_secrets::clear_api_key(&app_data_root())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_verbatim_prefix_handles_drive_unc_and_plain_paths() {
+        assert_eq!(
+            strip_verbatim_prefix_str(r"\\?\C:\Users\demo\OpsPilot\sidecar\opspilot-standalone.jar"),
+            r"C:\Users\demo\OpsPilot\sidecar\opspilot-standalone.jar"
+        );
+        assert_eq!(
+            strip_verbatim_prefix_str(r"\\?\UNC\fileserver\share\OpsPilot\sidecar"),
+            r"\\fileserver\share\OpsPilot\sidecar"
+        );
+        assert_eq!(
+            strip_verbatim_prefix_str(r"C:\Program Files\OpsPilot\sidecar"),
+            r"C:\Program Files\OpsPilot\sidecar"
+        );
+        assert_eq!(
+            strip_verbatim_prefix_str("/opt/opspilot/sidecar"),
+            "/opt/opspilot/sidecar"
+        );
+    }
+
+    #[test]
+    fn decode_log_bytes_handles_utf8_and_non_utf8() {
+        assert_eq!(decode_log_bytes("错误: 启动失败".as_bytes()), "错误: 启动失败");
+        let non_utf8 = [0xB4u8, 0xED, 0xCE, 0xF3, b':', b' ', b'b', b'a', b'd'];
+        let decoded = decode_log_bytes(&non_utf8);
+        assert!(!decoded.is_empty());
+        assert!(decoded.contains("bad"));
+    }
+
+    #[test]
+    fn read_last_error_line_reads_non_utf8_and_sanitizes() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("opspilot-log-test-{unique}.log"));
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"first line\n");
+        bytes.extend_from_slice(&[0xB4u8, 0xED, 0xCE, 0xF3, b':', b' ']);
+        bytes.extend_from_slice(b"token=secret123 jar_broken\r\n   \n");
+        fs::write(&path, &bytes).expect("write temp log");
+        let got = read_last_error_line(&path);
+        let _ = fs::remove_file(&path);
+        let line = got.expect("should return non-empty decoded line");
+        assert!(line.contains("jar_broken"));
+        assert!(!line.contains("secret123"));
+    }
 }
