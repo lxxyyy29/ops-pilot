@@ -38,7 +38,7 @@ jobs:
       - name: Run non-Spring unit tests
         run: >
           mvn -B -pl opspilot-bootstrap -am test
-          -Dtest=ExecutorIsolationTest,TargetProjectDiscoveryAndReducerTest,ProjectDeepProbeAndSandboxTest,ProjectOnboardingServiceTest,ProjectRemediationAdapterTest,JwtTokenServiceTest,WebhookSignatureVerifierTest,JacksonConfigTest,EvidenceControllerTest,AuthControllerStandaloneTest,SignalAdapterTest,SignalIngestServiceTest,ApiKeyServiceTest,NotifyChannelsAndCallbackTest,PostmortemServiceTest,TopologyAlertAggregatorTest,SimilarTicketServiceTest,TicketGroupingServiceTest,ActionItemServiceTest,DataIsolationRulesTest,MysqlToH2ImporterTest
+          -Dtest=ExecutorIsolationTest,TargetProjectDiscoveryAndReducerTest,ProjectDeepProbeAndSandboxTest,ProjectOnboardingServiceTest,ProjectRemediationAdapterTest,JwtTokenServiceTest,WebhookSignatureVerifierTest,JacksonConfigTest,EvidenceControllerTest,AuthControllerStandaloneTest,SignalAdapterTest,SignalIngestServiceTest,ApiKeyServiceTest,NotifyChannelsAndCallbackTest,PostmortemServiceTest,TopologyAlertAggregatorTest,SimilarTicketServiceTest,TicketGroupingServiceTest,ActionItemServiceTest,DataIsolationRulesTest,MysqlToH2ImporterTest,StandaloneBackupServiceTest
           -Dsurefire.failIfNoSpecifiedTests=false
 
   standalone-smoke:

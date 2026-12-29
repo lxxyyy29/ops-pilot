@@ -116,9 +116,22 @@ def main():
             assert st == 200 and login.get("code") == 0, f"login failed: {st} code={login.get('code')}"
             auth = {"Authorization": "Bearer " + login["data"]["token"]}
 
-            # 2. 单机信息端点（确认不回显密钥）
-            st, info = req_json(base, "GET", "/api/standalone/info", headers=auth)
-            assert st == 200 and info["data"]["standalone"] is True and info["data"]["llmConfigured"] is False, info
+            # 2. 单机信息端点（确认不回显密钥，且自动备份已生成至少 1 份）
+            info = None
+            backup_zips = []
+            backups_dir = os.path.join(tmp_dir, "backups")
+            for _ in range(10):
+                st, info = req_json(base, "GET", "/api/standalone/info", headers=auth)
+                assert st == 200 and info["data"]["standalone"] is True and info["data"]["llmConfigured"] is False, info
+                if os.path.isdir(backups_dir):
+                    backup_zips = [f for f in os.listdir(backups_dir) if f.startswith("opspilot-backup-") and f.endswith(".zip")]
+                if info["data"].get("backupCount", 0) >= 1 and backup_zips:
+                    break
+                time.sleep(0.5)
+            assert info and info["data"].get("backupCount", 0) >= 1, f"expected backupCount>=1, got {info}"
+            assert info["data"].get("lastBackupAt"), f"expected lastBackupAt, got {info}"
+            assert info["data"].get("lastBackupError") is None, f"unexpected lastBackupError: {info}"
+            assert backup_zips, f"expected backup zip in {backups_dir}, found {backup_zips}"
 
             # 3. 建项目
             st, prj = req_json(base, "POST", "/api/projects", {
@@ -214,6 +227,9 @@ def main():
                 "diagStatus": d_ticket["status"],
                 "diagMode": d_ticket["diagnosisMode"],
                 "quotaCodes": codes,
+                "backupCount": info["data"]["backupCount"],
+                "lastBackupAt": info["data"]["lastBackupAt"],
+                "backupZips": backup_zips,
             }, ensure_ascii=False))
     finally:
         if proc is not None and proc.poll() is None:

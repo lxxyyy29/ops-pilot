@@ -37,17 +37,21 @@ public class StandaloneAdminController {
     private final String llmBaseUrl;
     private final String llmModel;
 
+    private final StandaloneBackupService backupService;
+
     public StandaloneAdminController(
             @Value("${opspilot.standalone.data-dir}") String dataDir,
             @Value("${server.port:18089}") int serverPort,
             @Value("${opspilot.llm.api-key:}") String llmApiKey,
             @Value("${opspilot.llm.base-url:https://api.deepseek.com/v1}") String llmBaseUrl,
-            @Value("${opspilot.llm.model:deepseek-chat}") String llmModel) {
+            @Value("${opspilot.llm.model:deepseek-chat}") String llmModel,
+            StandaloneBackupService backupService) {
         this.dataDir = dataDir;
         this.serverPort = serverPort;
         this.llmApiKey = llmApiKey;
         this.llmBaseUrl = llmBaseUrl;
         this.llmModel = llmModel;
+        this.backupService = backupService;
     }
 
     @GetMapping("/info")
@@ -61,6 +65,10 @@ public class StandaloneAdminController {
         payload.put("llmBaseUrl", llmBaseUrl);
         payload.put("llmModel", llmModel);
         payload.put("stagedImportPending", Files.exists(dir.resolve(MysqlToH2Importer.STAGING_FLAG)));
+        StandaloneBackupService.BackupStatus backupStatus = backupService.getBackupStatus();
+        payload.put("lastBackupAt", backupStatus.lastBackupAt());
+        payload.put("backupCount", backupStatus.backupCount());
+        payload.put("lastBackupError", backupStatus.lastBackupError());
         payload.put("patrolNotice", "桌面单机版只在软件运行期间自动巡检；需要 7×24 小时无人值守巡检请使用 Docker 服务器版。");
         return Result.ok(payload);
     }
