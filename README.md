@@ -86,8 +86,17 @@ flowchart BT
 
 ---
 
-## 五、快速启动与验收
+## 五、快速启动与验收（双形态）
 
+### 方式 A · 个人用户：免 Docker 桌面单机版（推荐开箱即用）
+1. 下载 Windows 安装包并安装（`OpsPilot_*_x64-setup.exe`），打开即用——**无需安装 Docker、Java、Git 或配置 `.env`**。
+2. 客户端内置裁剪后端与精简 JRE 17，首次启动自动拉起本地服务（进度屏展示阶段，随机空闲端口 `18089~18109`）。
+3. **数据与备份**：数据与日志存放在 `%LOCALAPPDATA%\OpsPilot\{data,logs}`（卸载软件**不会**删除用户数据；备份只需复制 `data\opspilot.mv.db`）。
+4. **LLM Key 填法**：右上角「设置 → AI 模型设置（本地加密）」，Key 经 Windows DPAPI 加密存于 `%LOCALAPPDATA%\OpsPilot\secrets.dat`，仅注入后端进程内存；未填写时排查自动用规则兜底。
+5. **巡检口径**：桌面单机版**只在软件运行期间自动巡检**（关窗到托盘继续运行，退出软件即停止）；需要 7×24 小时无人值守巡检、PG16 pgvector RAG 或团队协作请用下方 Docker 版。
+6. **可选从 MySQL 导入**：管理员登录后在「设置 → 从已有 MySQL 导入（可选）」填写源库连接，源库只读不动，12 表行数与抽样 JSON 哈希核对通过后重启生效（失败自动回滚并保留原库备份）。
+
+### 方式 B · 服务器 / 团队：Docker Compose 版（7×24 巡检与全中间件）
 1. **配置环境变量**（`.env` 已在 `.gitignore` 中排除，严禁提交真实密钥）：
    ```powershell
    Copy-Item .env.example .env
@@ -106,7 +115,7 @@ flowchart BT
    cd opspilot-web; npm install; npm run dev
    ```
    *(前端内置 Live / 互动演示双模切换，无需启动后端亦可预览完整排障流、项目接入、故障锁定结论卡与 HITL 审批闭环)*
-5. **全栈容器一键启动（可选，含前端多阶段构建 + Nginx 网关）**：
+5. **全栈容器一键启动（含前端多阶段构建 + Nginx 网关）**：
    ```powershell
    docker compose up -d --build
    ```

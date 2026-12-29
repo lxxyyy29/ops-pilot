@@ -643,7 +643,12 @@ export function AgentTimelineStage({
               <span>{statusInfo.text}</span>
             </span>
             {ticket.diagnosisMode === 'RULE_DEGRADED' && (
-              <span className="ops-badge ops-badge-warn">备用规则自动诊断 (RULE_DEGRADED)</span>
+              <span
+                className="ops-badge ops-badge-warn"
+                title="未配置 AI Key 或模型暂不可用时自动用规则兜底；桌面端可在右上角「设置 → AI 模型设置」填入 Key"
+              >
+                备用规则兜底 · 可在设置填 AI Key
+              </span>
             )}
           </div>
 

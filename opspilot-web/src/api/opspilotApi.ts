@@ -95,6 +95,10 @@ export function getSavedApiBaseUrl(): string {
 // 未手动配置时自动探测命中的地址（仅内存，不落盘；下次启动重新探测，换部署形态不用改设置）
 let adoptedApiBaseUrl = '';
 
+export function setAdoptedApiBaseUrl(baseUrl: string): void {
+  adoptedApiBaseUrl = baseUrl.trim().replace(/\/+$/, '');
+}
+
 export function getApiBaseUrl(): string {
   const saved = getSavedApiBaseUrl();
   if (saved) return saved;

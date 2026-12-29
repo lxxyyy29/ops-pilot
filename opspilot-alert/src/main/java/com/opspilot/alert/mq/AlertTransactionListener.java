@@ -14,6 +14,7 @@ import org.apache.rocketmq.spring.core.RocketMQLocalTransactionState;
 import org.apache.rocketmq.spring.support.RocketMQHeaders;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.messaging.Message;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * - checkLocalTransaction：Broker 未收到二次确认时按 ticketNo 回查 MySQL ops_ticket
  */
 @Component
+@ConditionalOnProperty(name = "opspilot.mq.consumers.enabled", havingValue = "true", matchIfMissing = true)
 @RocketMQTransactionListener
 public class AlertTransactionListener implements RocketMQLocalTransactionListener {
 

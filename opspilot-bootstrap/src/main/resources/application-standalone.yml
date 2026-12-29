@@ -1,0 +1,31 @@
+server:
+  port: ${OPSPILOT_SERVER_PORT:18089}
+  address: 127.0.0.1
+
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+      - org.redisson.spring.starter.RedissonAutoConfigurationV2
+      - org.apache.rocketmq.spring.autoconfigure.RocketMQAutoConfiguration
+
+opspilot:
+  standalone:
+    enabled: true
+    data-dir: ${OPSPILOT_DATA_DIR:${user.home}/.opspilot/standalone-data}
+  schema:
+    auto-init: false
+  mq:
+    consumers:
+      enabled: false
+  patrol:
+    enabled: ${OPSPILOT_PATROL_ENABLED:false}
+  demo:
+    enabled: false
+  simulator:
+    enabled: false
+  security:
+    cors:
+      allowed-origins: ${OPSPILOT_CORS_ALLOWED_ORIGINS:http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:18088,http://tauri.localhost,tauri://localhost}

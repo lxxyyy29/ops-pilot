@@ -27,14 +27,17 @@ import {
   checkForUpdates,
   clearPendingUpdate,
   getLocalBackendConfig,
+  getStandaloneStatus,
   installUpdate,
   isDesktopApp,
   listenLocalBackendProgress,
   openExternalUrl,
   pickLocalBackendDir,
   requestNotificationPermission,
+  restartStandaloneBackend,
   sendSystemNotification,
   startLocalBackend,
+  startStandaloneBackend,
   type UpdateInfo,
   type UpdateProgress,
 } from './api/desktopBridge';
@@ -43,6 +46,8 @@ import {
   clearAuthToken,
   getApiBaseUrl,
   getAuthToken,
+  getSavedApiBaseUrl,
+  setAdoptedApiBaseUrl,
   getStoredAuthUser,
   liveApi,
   setUnauthorizedHandler,
@@ -470,6 +475,10 @@ export default function App() {
   const [startupErrorDetail, setStartupErrorDetail] = useState<string | null>(null);
   const [offlineRechecking, setOfflineRechecking] = useState(false);
   const [localBackendDir, setLocalBackendDir] = useState<string | null>(null);
+  const [standaloneAvailable, setStandaloneAvailable] = useState(false);
+  const [startupChecked, setStartupChecked] = useState<boolean>(
+    () => !isDesktopApp() || Boolean(getSavedApiBaseUrl()) || getSavedLastMode() === 'demo',
+  );
   const healthPollSeqRef = useRef(0);
 
   // 系统通知开关（默认开启，持久化到 localStorage）
@@ -744,9 +753,86 @@ export default function App() {
     [clearStateForLiveSwitch, refreshLiveData, showToast],
   );
 
+  const handleStartStandaloneFlow = useCallback(async () => {
+    const pollSeq = ++healthPollSeqRef.current;
+    setStartupErrorKind(null);
+    setStartupErrorMsg(null);
+    setStartupErrorDetail(null);
+    setStartupStage('locating');
+    setStartupStatusMsg('正在检查自带运行组件…');
+    setBackendOfflineOpen(true);
+
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listenLocalBackendProgress((evt) => {
+        if (healthPollSeqRef.current !== pollSeq) return;
+        setStartupStage(evt.stage);
+        setStartupStatusMsg(evt.message || STAGE_MESSAGES[evt.stage]);
+      });
+      const res = await startStandaloneBackend();
+      if (healthPollSeqRef.current !== pollSeq) return;
+      if (!res.ok || !res.baseUrl) {
+        setStartupStage('failed');
+        setStartupErrorKind(res.errorKind ?? 'START_FAILED');
+        setStartupErrorMsg(res.message);
+        setStartupErrorDetail(res.detail);
+        return;
+      }
+      setAdoptedApiBaseUrl(res.baseUrl);
+      setBackendOnline(true);
+      setStartupStage('ready');
+      setStartupStatusMsg('本地服务已就绪，正在进入工作台…');
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+      if (healthPollSeqRef.current !== pollSeq) return;
+      setBackendOfflineOpen(false);
+      setStartupStage('idle');
+      await enterLiveAfterHealthUp(
+        res.llmConfigured
+          ? '本地服务已就绪'
+          : '本地服务已就绪（未填 AI Key，排查将自动用规则兜底，可在「设置」中填写）',
+      );
+    } catch (err) {
+      if (healthPollSeqRef.current !== pollSeq) return;
+      setStartupStage('failed');
+      setStartupErrorKind('START_FAILED');
+      setStartupErrorMsg(err instanceof Error ? err.message : '启动本地服务失败');
+      setStartupErrorDetail('请重试启动，或在「设置」中查看日志文件路径。');
+    } finally {
+      unlisten?.();
+    }
+  }, [enterLiveAfterHealthUp]);
+
+  const handleRestartStandalone = useCallback(async () => {
+    const res = await restartStandaloneBackend();
+    if (!res.ok || !res.baseUrl) {
+      showToast(res.message || '重启本地服务失败');
+      return;
+    }
+    setAdoptedApiBaseUrl(res.baseUrl);
+    setBackendOnline(true);
+    showToast('本地服务已重启，新配置已生效');
+  }, [showToast]);
+
   useEffect(() => {
     let active = true;
-    checkBackendHealth().then(async (ok) => {
+    const init = async () => {
+      if (isDesktopApp() && !getSavedApiBaseUrl()) {
+        const st = await getStandaloneStatus();
+        if (!active) return;
+        if (st?.available) {
+          setStandaloneAvailable(true);
+          if (st.running && st.baseUrl) {
+            setAdoptedApiBaseUrl(st.baseUrl);
+          } else if (getSavedLastMode() !== 'demo') {
+            setBackendOfflineOpen(true);
+            setStartupChecked(true);
+            await handleStartStandaloneFlow();
+            return;
+          }
+        }
+      }
+      setStartupChecked(true);
+      const ok = await checkBackendHealth();
       if (!active) return;
       setBackendOnline(ok);
       if (ok && getAuthToken()) {
@@ -766,13 +852,14 @@ export default function App() {
       } else if (!ok && shouldShowOfflineOnStartup(getSavedLastMode(), Boolean(getAuthToken()))) {
         openBackendOfflineScreen();
       }
-    });
+    };
+    void init();
     return () => {
       active = false;
       healthPollSeqRef.current += 1;
       clearScheduledTimers();
     };
-  }, [clearScheduledTimers, clearStateForLiveSwitch, openBackendOfflineScreen, refreshLiveData, showToast]);
+  }, [clearScheduledTimers, clearStateForLiveSwitch, handleStartStandaloneFlow, openBackendOfflineScreen, refreshLiveData, showToast]);
 
   // 桌面端启动时自动检查 GitHub Releases 更新清单；离线或未发清单时静默忽略
   useEffect(() => {
@@ -3121,7 +3208,7 @@ export default function App() {
       />
 
       <OnboardingWizardModal
-        open={onboardingOpen && !updateModalOpen && !backendOfflineOpen}
+        open={startupChecked && onboardingOpen && !updateModalOpen && !backendOfflineOpen}
         mode={mode}
         authUser={authUser}
         onClose={() => setOnboardingOpen(false)}
@@ -3143,6 +3230,8 @@ export default function App() {
         onToggleNotify={handleToggleNotify}
         onShowToast={showToast}
         onOpenUpdateModal={handleOpenUpdateModal}
+        isAdmin={authUser?.role === 'ADMIN'}
+        onRestartStandalone={standaloneAvailable ? handleRestartStandalone : undefined}
         onSaved={async (savedBase, online) => {
           setSettingsOpen(false);
           setBackendOnline(online);
@@ -3211,9 +3300,14 @@ export default function App() {
           errorDetail={startupErrorDetail}
           rechecking={offlineRechecking}
           isDesktop={isDesktopApp()}
+          isStandalone={standaloneAvailable}
           projectDirPath={localBackendDir}
           onStartBackend={() => {
-            void handleStartLocalBackend();
+            if (standaloneAvailable) {
+              void handleStartStandaloneFlow();
+            } else {
+              void handleStartLocalBackend();
+            }
           }}
           onPickProjectDir={() => {
             void handlePickLocalProjectDir();

@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -19,6 +20,7 @@ import javax.sql.DataSource;
  * 控制面 / 数据面(靶场) / 探针面 / 知识面(PG) 四连接池物理隔离配置
  */
 @Configuration
+@Profile("!standalone")
 public class DataSourceConfig {
 
     // ==================== 1. 控制面主库 (MySQL: opspilot) ====================

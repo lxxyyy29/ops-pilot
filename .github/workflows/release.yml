@@ -34,6 +34,17 @@ jobs:
         working-directory: opspilot-desktop
         run: npm ci --no-audit --no-fund
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build trimmed standalone sidecar (jar + jlink JRE 17)
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build-standalone-sidecar.ps1
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -94,9 +105,9 @@ jobs:
             下载并运行 `OpsPilot_*_x64-setup.exe`（NSIS 安装包）或 `.msi` 即可安装。
             已安装带自动更新版本的桌面端会在启动时检查 `latest.json` 并弹窗提醒，支持签名校验后软件内下载安装重启。
 
-            - 首次打开可在「演示模式」直接体验完整排障流，无需启动后端。
-            - 直连后端：点击右上角「登录」或「后端连接设置」，填入 `http://127.0.0.1:18088` 或云端 HTTPS 地址；默认账号见仓库 `.env.example`，部署前请务必修改。
-            - 后端与中间件可用 Docker 一键启动：`docker compose up -d --build`。
+            - **个人用户（免 Docker）**：安装后直接打开，内置精简运行环境与本地库，无需安装 Docker、Java 或配置 `.env`；数据存放在 `%LOCALAPPDATA%\OpsPilot`（卸载不会删除）。桌面版仅在软件运行期间自动巡检。
+            - **服务器 / 团队（7×24 巡检）**：使用 Docker Compose 部署（`docker compose up -d --build`），在右上角「设置」中填入后端地址即可直连。
+            - 首次使用或无后端时也可随时切换到「演示模式」体验完整排障流；默认账号与安全提示见仓库 `.env.example`。
 
             系统要求：Windows 10/11 x64；WebView2（Windows 11 自带，Windows 10 安装时自动处理）。
           releaseDraft: false

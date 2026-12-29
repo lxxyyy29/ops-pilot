@@ -15,10 +15,15 @@ export type BackendStartupStage =
 export type BackendErrorKind =
   | 'DIR_MISSING'
   | 'DOCKER_NOT_READY'
+  | 'SIDECAR_MISSING'
+  | 'PORT_EXHAUSTED'
+  | 'JVM_EXITED'
   | 'START_FAILED'
   | 'WEB_UNSUPPORTED'
   | 'TIMEOUT'
   | 'BUSY';
+
+export type BackendLaunchMode = 'standalone' | 'docker';
 
 export interface BackendDirStatus {
   path: string;
@@ -44,6 +49,16 @@ export interface StartBackendResult {
   dockerStarted: boolean;
   usesDemoCompose: boolean;
 }
+
+export const STANDALONE_STARTUP_STEPS: Array<{
+  key: 'locating' | 'checking_docker' | 'starting_stack' | 'waiting_health';
+  label: string;
+}> = [
+  { key: 'locating', label: '检查自带组件' },
+  { key: 'checking_docker', label: '准备数据目录' },
+  { key: 'starting_stack', label: '启动本地服务' },
+  { key: 'waiting_health', label: '等待服务就绪' },
+];
 
 export const STARTUP_STEPS: Array<{
   key: 'locating' | 'checking_docker' | 'starting_stack' | 'waiting_health';
@@ -117,6 +132,33 @@ export function buildFailureGuidance(
 ): FailureGuidance {
   const safeMsg = (message ?? '').trim();
   const safeDetail = (detail ?? '').trim();
+  if (kind === 'SIDECAR_MISSING') {
+    return {
+      title: '缺少内置运行组件',
+      summary: safeMsg || '安装包里没有找到本地服务运行组件。',
+      hint: safeDetail || '请重新下载完整安装包，或点击「修改连接地址」连接 Docker/云端服务器。',
+      primaryAction: 'open_settings',
+      primaryLabel: '修改连接地址',
+    };
+  }
+  if (kind === 'PORT_EXHAUSTED') {
+    return {
+      title: '本地端口被占满',
+      summary: safeMsg || '没能找到可用的本机空闲端口（18089~18109）。',
+      hint: safeDetail || '请关闭占用这些端口的程序后点「重试启动」。',
+      primaryAction: 'retry',
+      primaryLabel: '重试启动',
+    };
+  }
+  if (kind === 'JVM_EXITED') {
+    return {
+      title: '本地服务启动后意外退出',
+      summary: safeMsg || '内置服务没能完成启动。',
+      hint: safeDetail || '可点「重试启动」，或在「设置」中查看日志文件路径。',
+      primaryAction: 'retry',
+      primaryLabel: '重试启动',
+    };
+  }
   if (kind === 'DIR_MISSING') {
     return {
       title: '找不到 OpsPilot 项目目录',

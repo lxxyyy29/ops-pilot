@@ -13,6 +13,7 @@ import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +30,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 3. Redisson 分布式互斥锁 RLock + Double-Check（防热点工单过期瞬间击穿 DB）
  */
 @Service
+@Profile("!standalone")
 public class TicketQueryCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(TicketQueryCacheService.class);

@@ -2,6 +2,7 @@ package com.opspilot.alert.dedup;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,7 @@ import java.util.UUID;
  * - 瞬时建单互斥锁 opspilot:alert:lock:{fp} 设 10s 短 TTL，将 99% 并发风暴挡在 MySQL 之外
  */
 @Component
+@Profile("!standalone")
 public class AlertStormAggregator {
 
     private static final Logger log = LoggerFactory.getLogger(AlertStormAggregator.class);

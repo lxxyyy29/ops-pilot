@@ -395,3 +395,103 @@ export async function listenLocalBackendProgress(
     unlisten();
   };
 }
+
+export interface StandaloneStatus {
+  available: boolean;
+  running: boolean;
+  port: number | null;
+  baseUrl: string | null;
+  dataDir: string;
+  logFile: string;
+  secretsPath: string;
+  sidecarDir: string | null;
+  llmConfigured: boolean;
+  uninstallNote: string;
+}
+
+export interface StandaloneStartResult {
+  ok: boolean;
+  alreadyRunning: boolean;
+  errorKind: StartBackendResult['errorKind'];
+  stage: string;
+  message: string;
+  detail: string | null;
+  port: number | null;
+  baseUrl: string | null;
+  dataDir: string;
+  llmConfigured: boolean;
+}
+
+export interface LlmSettingsView {
+  supported: boolean;
+  configured: boolean;
+  baseUrl: string;
+  model: string;
+  keyHint: string;
+  secretsPath: string;
+}
+
+export async function getStandaloneStatus(): Promise<StandaloneStatus | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<StandaloneStatus>('get_standalone_status');
+  } catch {
+    return null;
+  }
+}
+
+export async function startStandaloneBackend(): Promise<StandaloneStartResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      alreadyRunning: false,
+      errorKind: 'WEB_UNSUPPORTED',
+      stage: 'locating',
+      message: '网页版无法直接启动本机服务。',
+      detail: '请下载安装桌面客户端，或使用 Docker 版服务。',
+      port: null,
+      baseUrl: null,
+      dataDir: '',
+      llmConfigured: false,
+    };
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<StandaloneStartResult>('start_standalone_backend');
+}
+
+export async function restartStandaloneBackend(): Promise<StandaloneStartResult> {
+  if (!isTauriRuntime()) {
+    return startStandaloneBackend();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<StandaloneStartResult>('restart_standalone_backend');
+}
+
+export async function getLlmSettings(): Promise<LlmSettingsView | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<LlmSettingsView>('get_llm_settings');
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLlmSettings(params: {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+}): Promise<LlmSettingsView> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LlmSettingsView>('save_llm_settings', {
+    apiKey: params.apiKey ?? null,
+    baseUrl: params.baseUrl ?? null,
+    model: params.model ?? null,
+  });
+}
+
+export async function clearLlmApiKey(): Promise<LlmSettingsView> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LlmSettingsView>('clear_llm_api_key');
+}

@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  STANDALONE_STARTUP_STEPS,
   STARTUP_STEPS,
   buildFailureGuidance,
   getStageProgressPercent,
@@ -25,6 +26,7 @@ export interface BackendOfflineScreenProps {
   errorDetail: string | null;
   rechecking: boolean;
   isDesktop: boolean;
+  isStandalone?: boolean;
   projectDirPath: string | null;
   onStartBackend: () => void;
   onPickProjectDir: () => void;
@@ -41,6 +43,7 @@ export function BackendOfflineScreen({
   errorDetail,
   rechecking,
   isDesktop,
+  isStandalone = false,
   projectDirPath,
   onStartBackend,
   onPickProjectDir,
@@ -48,6 +51,7 @@ export function BackendOfflineScreen({
   onEnterDemo,
   onOpenSettings,
 }: BackendOfflineScreenProps) {
+  const steps = isStandalone ? STANDALONE_STARTUP_STEPS : STARTUP_STEPS;
   const starting =
     stage === 'locating' ||
     stage === 'checking_docker' ||
@@ -94,12 +98,28 @@ export function BackendOfflineScreen({
         </div>
 
         <h1 id="ops-offline-title" className="ops-offline-title">
-          后端还没启动
+          {isStandalone
+            ? starting
+              ? '正在启动本地服务'
+              : ready
+                ? '本地服务已就绪'
+                : '本地服务还没启动'
+            : '后端还没启动'}
         </h1>
         <p id="ops-offline-desc" className="ops-offline-desc">
-          本地服务没在运行，可能是 Docker 停了。
-          <br />
-          点下面按钮就能启动，不用自己开终端。
+          {isStandalone ? (
+            <>
+              不用装 Docker、不用配环境，数据只存在你电脑上。
+              <br />
+              卸载软件不会删除你的项目与工单数据。
+            </>
+          ) : (
+            <>
+              本地服务没在运行，可能是 Docker 停了。
+              <br />
+              点下面按钮就能启动，不用自己开终端。
+            </>
+          )}
         </p>
 
         {(starting || ready) && (
@@ -125,7 +145,7 @@ export function BackendOfflineScreen({
               value={progressPct ?? undefined}
             />
             <ol className="ops-offline-steps" aria-label="启动阶段">
-              {STARTUP_STEPS.map((step, idx) => {
+              {steps.map((step, idx) => {
                 const done = stepIndex > idx || ready;
                 const current = stepIndex === idx && starting;
                 return (
@@ -204,7 +224,17 @@ export function BackendOfflineScreen({
               ) : (
                 <Play size={15} aria-hidden="true" />
               )}
-              <span>{starting ? '正在启动后端…' : ready ? '已就绪' : '一键启动后端'}</span>
+              <span>
+                {starting
+                  ? isStandalone
+                    ? '正在启动本地服务…'
+                    : '正在启动后端…'
+                  : ready
+                    ? '已就绪'
+                    : isStandalone
+                      ? '启动本地服务'
+                      : '一键启动后端'}
+              </span>
             </button>
           )}
 
@@ -245,7 +275,7 @@ export function BackendOfflineScreen({
           </div>
 
           <div className="ops-offline-foot">
-            {isDesktop && (
+            {isDesktop && !isStandalone && (
               <button
                 type="button"
                 className="ops-offline-link"

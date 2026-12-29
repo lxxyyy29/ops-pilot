@@ -88,10 +88,18 @@ public class SimulatorController {
         data.put("simulator", faultSimulator.snapshotStatus());
         data.put("dbPool", targetProbePort.getHikariPoolMetrics());
         data.put("appThreadPool", targetProbePort.getJvmThreadPoolMetrics());
-        data.put("activeSlowSqlCount", targetProbePort.queryActiveSlowSql(1).size());
-        data.put("redisBigKeyCount", targetProbePort.scanBigKeys(FaultSimulator.SIM_REDIS_PREFIX, 10).size());
-        data.put("mqLag", targetProbePort.getMqConsumerLag(
-                FaultSimulator.SIM_MQ_TOPIC, FaultSimulator.SIM_MQ_CONSUMER_GROUP));
+        if (simulatorEnabled) {
+            data.put("activeSlowSqlCount", targetProbePort.queryActiveSlowSql(1).size());
+            data.put("redisBigKeyCount", targetProbePort.scanBigKeys(FaultSimulator.SIM_REDIS_PREFIX, 10).size());
+            data.put("mqLag", targetProbePort.getMqConsumerLag(
+                    FaultSimulator.SIM_MQ_TOPIC, FaultSimulator.SIM_MQ_CONSUMER_GROUP));
+        } else {
+            // 免 Docker 单机版或靶场关闭时，不执行 MySQL SHOW FULL PROCESSLIST 与 Redis SCAN
+            data.put("activeSlowSqlCount", 0);
+            data.put("redisBigKeyCount", 0);
+            data.put("mqLag", new TargetProbePort.MqConsumerLagInfo(
+                    FaultSimulator.SIM_MQ_TOPIC, FaultSimulator.SIM_MQ_CONSUMER_GROUP, false, 0L, 0L, 0L, 0));
+        }
         return Result.ok(data);
     }
 

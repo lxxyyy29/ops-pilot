@@ -1,4 +1,7 @@
+mod dpapi_secrets;
 mod local_backend;
+mod standalone_jvm;
+mod windows_job;
 
 use tauri::{
     menu::{Menu, MenuItem},
@@ -61,6 +64,13 @@ pub fn run() {
             local_backend::pick_local_backend_dir,
             local_backend::reset_local_backend_dir,
             local_backend::start_local_backend,
+            standalone_jvm::get_standalone_status,
+            standalone_jvm::start_standalone_backend,
+            standalone_jvm::stop_standalone_backend,
+            standalone_jvm::restart_standalone_backend,
+            standalone_jvm::get_llm_settings,
+            standalone_jvm::save_llm_settings,
+            standalone_jvm::clear_llm_api_key,
         ])
         .setup(|app| {
             // 注册全局快捷键；被其它软件占用时静默忽略，不影响启动
@@ -79,6 +89,7 @@ pub fn run() {
                         show_main_window(app);
                     }
                     "quit" => {
+                        standalone_jvm::stop_sidecar_jvm();
                         app.exit(0);
                     }
                     _ => {}
@@ -109,6 +120,11 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("OpsPilot 桌面客户端启动失败");
+        .build(tauri::generate_context!())
+        .expect("OpsPilot 桌面客户端启动失败")
+        .run(|_app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+                standalone_jvm::stop_sidecar_jvm();
+            }
+        });
 }

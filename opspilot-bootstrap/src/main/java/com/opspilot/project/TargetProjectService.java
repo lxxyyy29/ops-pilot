@@ -865,7 +865,7 @@ public class TargetProjectService {
 
     private void addColumnIfMissing(String table, String column, String alterSql) {
         Integer count = opspilotJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA IN (DATABASE(), SCHEMA()) AND TABLE_NAME = ? AND COLUMN_NAME = ?",
                 Integer.class, table, column);
         if (count == null || count == 0) {
             opspilotJdbcTemplate.execute(alterSql);

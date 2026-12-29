@@ -26,6 +26,7 @@ import {
   type UpdateInfo,
 } from '../api/desktopBridge';
 import { getApiBaseUrl, probeBackendHealth, setApiBaseUrl } from '../api/opspilotApi';
+import { StandaloneSettingsSection } from './StandaloneSettingsSection';
 
 interface SettingsModalProps {
   open: boolean;
@@ -35,6 +36,8 @@ interface SettingsModalProps {
   onToggleNotify?: (enabled: boolean) => void | Promise<void>;
   onShowToast?: (msg: string) => void;
   onOpenUpdateModal?: (info: UpdateInfo) => void;
+  isAdmin?: boolean;
+  onRestartStandalone?: () => Promise<void>;
 }
 
 const QUICK_START_COMMAND = 'docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build';
@@ -47,6 +50,8 @@ export function SettingsModal({
   onToggleNotify,
   onShowToast,
   onOpenUpdateModal,
+  isAdmin = false,
+  onRestartStandalone,
 }: SettingsModalProps) {
   const [baseUrl, setBaseUrl] = useState('');
   const [testing, setTesting] = useState(false);
@@ -249,6 +254,15 @@ export function SettingsModal({
             />
           </div>
         </div>
+
+        <div className="ops-settings-divider" aria-hidden="true" />
+
+        <StandaloneSettingsSection
+          apiBaseUrl={baseUrl || getApiBaseUrl()}
+          isAdmin={isAdmin}
+          onShowToast={onShowToast}
+          onRestartStandalone={onRestartStandalone}
+        />
 
         <div className="ops-settings-divider" aria-hidden="true" />
 

@@ -62,6 +62,12 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- P0 免 Docker 单机版验证：嵌入式 H2 数据库（仅 standalone profile 启用） -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -72,4 +78,79 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- 免 Docker 单机版裁剪打包：去除 RocketMQ/gRPC/zstd/Netty/Lettuce/Reactor/RxJava/PG 等无用运行时依赖 -->
+        <profile>
+            <id>standalone</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.springframework.boot</groupId>
+                        <artifactId>spring-boot-maven-plugin</artifactId>
+                        <configuration>
+                            <classifier>standalone</classifier>
+                            <excludeGroupIds>
+                                io.grpc,com.github.luben,org.lz4,io.netty,io.reactivex.rxjava3,io.lettuce,io.projectreactor,com.google.protobuf,com.google.api.grpc,com.google.guava,com.alibaba.fastjson2,org.postgresql,com.esotericsoftware,org.objenesis,org.jboss.marshalling,org.jodd,javax.cache,io.perfmark,io.opencensus,org.reactivestreams,org.xerial.snappy,net.bytebuddy,org.javassist,org.reflections,io.github.aliyunmq
+                            </excludeGroupIds>
+                            <excludes>
+                                <exclude>
+                                    <groupId>com.alibaba</groupId>
+                                    <artifactId>fastjson</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-client-java</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-client</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-remoting</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-common</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-proto</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-logback-classic</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-acl</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-srvutil</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.rocketmq</groupId>
+                                    <artifactId>rocketmq-spring-boot-starter</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.redisson</groupId>
+                                    <artifactId>redisson-spring-data-33</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.redisson</groupId>
+                                    <artifactId>redisson-spring-boot-starter</artifactId>
+                                </exclude>
+                                <exclude>
+                                    <groupId>org.apache.commons</groupId>
+                                    <artifactId>commons-pool2</artifactId>
+                                </exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
