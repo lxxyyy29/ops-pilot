@@ -6,5 +6,6 @@ import java.time.LocalDateTime;
 public class OpsApiKey {
  @TableId(type=IdType.AUTO) private Long id;
  private String keyName; private String keyHash; private String keyPrefix;
- private String role; private Integer enabled; private LocalDateTime lastUsedAt; private LocalDateTime createTime;
+ private String role; private Integer enabled; private Integer dailyQuota;
+ private LocalDateTime lastUsedAt; private LocalDateTime createTime;
 }

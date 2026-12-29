@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Popconfirm, Select, Switch, Table } from 'antd';
+import { Alert, Button, Input, InputNumber, Popconfirm, Select, Switch, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   Check,
@@ -99,6 +99,8 @@ const DEMO_KEYS: ApiKeyView[] = [
     totalCalls: 48,
     errorCalls: 0,
     avgCostMs: 14,
+    dailyQuota: 100,
+    todayCalls: 18,
   },
   {
     id: 2,
@@ -111,6 +113,8 @@ const DEMO_KEYS: ApiKeyView[] = [
     totalCalls: 312,
     errorCalls: 3,
     avgCostMs: 9,
+    dailyQuota: 0,
+    todayCalls: 64,
   },
 ];
 
@@ -522,6 +526,10 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState<'VIEWER' | 'ONCALL_SRE' | 'ADMIN'>('VIEWER');
+  const [newQuota, setNewQuota] = useState<number>(0);
+  const [editingQuotaId, setEditingQuotaId] = useState<number | null>(null);
+  const [editingQuotaValue, setEditingQuotaValue] = useState<number>(0);
+  const [savingQuota, setSavingQuota] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createdKey, setCreatedKey] = useState<CreatedApiKeyView | null>(null);
   const { copiedKey, copy } = useCopyState();
@@ -532,6 +540,7 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
   const loadData = useCallback(async () => {
     setError(null);
     setCreatedKey(null);
+    setEditingQuotaId(null);
     if (mode === 'demo') {
       setKeys(DEMO_KEYS);
       setAudits(DEMO_AUDIT);
@@ -565,6 +574,7 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
       setError('请先输入凭证名称（例如：claude-mcp-readonly）');
       return;
     }
+    const normalizedQuota = Number.isFinite(newQuota) && newQuota > 0 ? Math.floor(newQuota) : 0;
     setCreating(true);
     setError(null);
     try {
@@ -576,6 +586,7 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
           keyPrefix: fakePlain.slice(0, 12),
           role: newRole,
           enabled: true,
+          dailyQuota: normalizedQuota,
           plainKey: fakePlain,
           createTime: new Date().toISOString(),
         };
@@ -592,20 +603,46 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
             totalCalls: 0,
             errorCalls: 0,
             avgCostMs: 0,
+            dailyQuota: normalizedQuota,
+            todayCalls: 0,
           },
           ...prev,
         ]);
         setNewName('');
+        setNewQuota(0);
         return;
       }
-      const created = await liveApi.createApiKey(trimmed, newRole);
+      const created = await liveApi.createApiKey(trimmed, newRole, normalizedQuota);
       setCreatedKey(created);
       setNewName('');
+      setNewQuota(0);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleSaveQuota = async (id: number) => {
+    const normalizedQuota = Number.isFinite(editingQuotaValue) && editingQuotaValue > 0
+      ? Math.floor(editingQuotaValue)
+      : 0;
+    setSavingQuota(true);
+    setError(null);
+    try {
+      if (mode === 'demo') {
+        setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, dailyQuota: normalizedQuota } : k)));
+        setEditingQuotaId(null);
+        return;
+      }
+      await liveApi.updateApiKeyQuota(id, normalizedQuota);
+      setEditingQuotaId(null);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingQuota(false);
     }
   };
 
@@ -674,16 +711,73 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
       title: '权限范围 (Role)',
       dataIndex: 'role',
       key: 'role',
-      width: 185,
+      width: 175,
       render: (val: string) => {
         const meta = ROLE_LABEL[val] ?? { label: val, badgeClass: 'ops-badge-neutral' };
         return <span className={`ops-badge ${meta.badgeClass}`}>{meta.label}</span>;
       },
     },
     {
-      title: '调用统计 (Calls / Err / Avg)',
+      title: '今日用量 / 每日上限',
+      key: 'quota',
+      width: 220,
+      render: (_, row) => {
+        const quota = row.dailyQuota > 0 ? row.dailyQuota : 0;
+        const exhausted = quota > 0 && row.todayCalls >= quota;
+        if (editingQuotaId === row.id) {
+          return (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <InputNumber
+                size="small"
+                min={0}
+                precision={0}
+                value={editingQuotaValue}
+                onChange={(v) => setEditingQuotaValue(typeof v === 'number' && v >= 0 ? Math.floor(v) : 0)}
+                onPressEnter={() => void handleSaveQuota(row.id)}
+                style={{ width: 84 }}
+                aria-label={`${row.keyName} 每日上限`}
+              />
+              <Button
+                size="small"
+                type="primary"
+                loading={savingQuota}
+                onClick={() => void handleSaveQuota(row.id)}
+              >
+                保存
+              </Button>
+              <Button size="small" type="text" onClick={() => setEditingQuotaId(null)}>
+                取消
+              </Button>
+            </div>
+          );
+        }
+        return (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className={`ops-mono text-xs ${exhausted ? 'text-flame font-semibold' : 'text-ink-2'}`}>
+              今日 {row.todayCalls} 次 / {quota > 0 ? `上限 ${quota}` : '不限'}
+            </span>
+            {exhausted && <span className="ops-badge ops-badge-danger">已用完</span>}
+            {isAdmin && (
+              <Button
+                size="small"
+                type="link"
+                className="!px-0 !h-auto !text-[11px]"
+                onClick={() => {
+                  setEditingQuotaId(row.id);
+                  setEditingQuotaValue(quota);
+                }}
+              >
+                改上限
+              </Button>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: '累计调用',
       key: 'stats',
-      width: 180,
+      width: 165,
       render: (_, row) => (
         <span className="ops-mono text-xs text-ink-2">
           {row.totalCalls} 次 ·{' '}
@@ -759,8 +853,13 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
       render: (code: number | null) => (
         <span
           className={`ops-badge ${
-            code != null && code >= 400 ? 'ops-badge-danger' : 'ops-badge-ok'
+            code === 429
+              ? 'ops-badge-warn'
+              : code != null && code >= 400
+                ? 'ops-badge-danger'
+                : 'ops-badge-ok'
           }`}
+          title={code === 429 ? '今日调用配额已用完，本次未计入今日用量' : undefined}
         >
           {code ?? '—'}
         </span>
@@ -835,13 +934,26 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
                 size="small"
                 value={newRole}
                 onChange={setNewRole}
-                style={{ width: 240 }}
+                style={{ width: 250 }}
                 options={[
                   { value: 'VIEWER', label: '只读查证据 (VIEWER · 推荐 AI)' },
                   { value: 'ONCALL_SRE', label: '上报通用信号 (ONCALL_SRE)' },
                   { value: 'ADMIN', label: '管理员 (ADMIN · 谨慎)' },
                 ]}
               />
+              <label className="inline-flex items-center gap-1.5 text-xs text-ink-3">
+                <span>每日上限</span>
+                <InputNumber
+                  size="small"
+                  min={0}
+                  precision={0}
+                  value={newQuota}
+                  onChange={(v) => setNewQuota(typeof v === 'number' && v >= 0 ? Math.floor(v) : 0)}
+                  style={{ width: 100 }}
+                  aria-label="每日调用上限（0 表示不限）"
+                />
+                <span className="text-[11px]">（0=不限）</span>
+              </label>
               <Button
                 type="primary"
                 size="small"
@@ -885,6 +997,7 @@ export function ApiKeyAuditPanel({ mode, authUser }: ApiKeyAuditPanelProps) {
               loading={loading}
               columns={keyColumns}
               dataSource={keys}
+              scroll={{ x: 'max-content' }}
               pagination={false}
               locale={{
                 emptyText: (

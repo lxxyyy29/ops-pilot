@@ -34,7 +34,9 @@ public class ApiKeyAdminController {
         this.apiKeyService = apiKeyService;
     }
 
-    public record CreateApiKeyRequest(String keyName, String role) {}
+    public record CreateApiKeyRequest(String keyName, String role, Integer dailyQuota) {}
+
+    public record UpdateQuotaRequest(Integer dailyQuota) {}
 
     @GetMapping
     public Result<List<ApiKeyView>> list() {
@@ -43,7 +45,15 @@ public class ApiKeyAdminController {
 
     @PostMapping
     public Result<CreatedApiKeyView> create(@RequestBody CreateApiKeyRequest req) {
-        return Result.ok(apiKeyService.createKey(req.keyName(), req.role()));
+        return Result.ok(apiKeyService.createKey(req.keyName(), req.role(), req.dailyQuota()));
+    }
+
+    @PutMapping("/{id}/quota")
+    public Result<Map<String, Object>> updateQuota(
+            @PathVariable Long id,
+            @RequestBody UpdateQuotaRequest req) {
+        int dailyQuota = apiKeyService.updateDailyQuota(id, req == null ? null : req.dailyQuota());
+        return Result.ok(Map.of("id", id, "dailyQuota", dailyQuota));
     }
 
     @PutMapping("/{id}/enabled")

@@ -26,11 +26,15 @@ import {
   REPO_URL,
   checkForUpdates,
   clearPendingUpdate,
+  getLocalBackendConfig,
   installUpdate,
   isDesktopApp,
+  listenLocalBackendProgress,
   openExternalUrl,
+  pickLocalBackendDir,
   requestNotificationPermission,
   sendSystemNotification,
+  startLocalBackend,
   type UpdateInfo,
   type UpdateProgress,
 } from './api/desktopBridge';
@@ -45,6 +49,7 @@ import {
   type AuthUser,
 } from './api/opspilotApi';
 import { subscribeTicketSse } from './api/sseClient';
+import { BackendOfflineScreen } from './components/BackendOfflineScreen';
 import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette';
 import { LoginModal } from './components/LoginModal';
 import { OnboardingWizardModal, shouldAutoOpenOnboarding } from './components/OnboardingWizardModal';
@@ -60,6 +65,12 @@ import { TicketQueuePanel } from './components/TicketQueuePanel';
 import { TopBar } from './components/TopBar';
 import { createInitialDemoSnapshot } from './demo/demoEngine';
 import { exportTicketReport } from './utils/report';
+import {
+  STAGE_MESSAGES,
+  shouldShowOfflineOnStartup,
+  type BackendErrorKind,
+  type BackendStartupStage,
+} from './utils/localBackend';
 import type {
   CacheStats,
   DiscoverDraftResponse,
@@ -407,6 +418,24 @@ const TERMINAL_TICKET_STATUSES = new Set([
   'MANUAL_REQUIRED',
 ]);
 
+const LAST_MODE_STORAGE_KEY = 'opspilot.lastMode';
+
+function getSavedLastMode(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_MODE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastMode(next: 'live' | 'demo'): void {
+  try {
+    window.localStorage.setItem(LAST_MODE_STORAGE_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function App() {
   const initialDemo = useRef(createInitialDemoSnapshot()).current;
 
@@ -431,6 +460,17 @@ export default function App() {
   const [updateError, setUpdateError] = useState<string | null>(null);
   // 仅记在内存：点「稍后再说」本次运行不再弹窗，下次启动重新提醒
   const dismissedUpdateVersionRef = useRef<string | null>(null);
+
+  // 后端没起一键启动屏状态（仅直连启动/切换时探测失败触发；演示模式永不显示）
+  const [backendOfflineOpen, setBackendOfflineOpen] = useState(false);
+  const [startupStage, setStartupStage] = useState<BackendStartupStage>('idle');
+  const [startupStatusMsg, setStartupStatusMsg] = useState('');
+  const [startupErrorKind, setStartupErrorKind] = useState<BackendErrorKind | null>(null);
+  const [startupErrorMsg, setStartupErrorMsg] = useState<string | null>(null);
+  const [startupErrorDetail, setStartupErrorDetail] = useState<string | null>(null);
+  const [offlineRechecking, setOfflineRechecking] = useState(false);
+  const [localBackendDir, setLocalBackendDir] = useState<string | null>(null);
+  const healthPollSeqRef = useRef(0);
 
   // 系统通知开关（默认开启，持久化到 localStorage）
   const [notifyOn, setNotifyOn] = useState<boolean>(() => {
@@ -661,6 +701,49 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, []);
 
+  const openBackendOfflineScreen = useCallback(() => {
+    healthPollSeqRef.current += 1;
+    setStartupStage('idle');
+    setStartupStatusMsg('');
+    setStartupErrorKind(null);
+    setStartupErrorMsg(null);
+    setStartupErrorDetail(null);
+    setBackendOfflineOpen(true);
+    if (isDesktopApp()) {
+      getLocalBackendConfig()
+        .then((cfg) => {
+          if (cfg?.path) setLocalBackendDir(cfg.path);
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const enterLiveAfterHealthUp = useCallback(
+    async (successToast?: string) => {
+      if (!getAuthToken()) {
+        saveLastMode('live');
+        setLoginHint('后端已连通，请先登录后切换至直连模式');
+        setLoginModalOpen(true);
+        return;
+      }
+      try {
+        const user = await liveApi.fetchMe();
+        setAuthUser(user);
+        saveLastMode('live');
+        clearStateForLiveSwitch();
+        await refreshLiveData('projects');
+        if (successToast) showToast(successToast);
+      } catch {
+        clearAuthToken();
+        setAuthUser(null);
+        saveLastMode('live');
+        setLoginHint('后端已连通，请登录后进入真实项目');
+        setLoginModalOpen(true);
+      }
+    },
+    [clearStateForLiveSwitch, refreshLiveData, showToast],
+  );
+
   useEffect(() => {
     let active = true;
     checkBackendHealth().then(async (ok) => {
@@ -671,6 +754,7 @@ export default function App() {
           const user = await liveApi.fetchMe();
           if (!active) return;
           setAuthUser(user);
+          saveLastMode('live');
           clearStateForLiveSwitch();
           refreshLiveData('projects').catch((err) => {
             showToast(`拉取真实后端数据失败：${err instanceof Error ? err.message : String(err)}`);
@@ -679,13 +763,16 @@ export default function App() {
           clearAuthToken();
           if (active) setAuthUser(null);
         }
+      } else if (!ok && shouldShowOfflineOnStartup(getSavedLastMode(), Boolean(getAuthToken()))) {
+        openBackendOfflineScreen();
       }
     });
     return () => {
       active = false;
+      healthPollSeqRef.current += 1;
       clearScheduledTimers();
     };
-  }, [clearScheduledTimers, clearStateForLiveSwitch, refreshLiveData, showToast]);
+  }, [clearScheduledTimers, clearStateForLiveSwitch, openBackendOfflineScreen, refreshLiveData, showToast]);
 
   // 桌面端启动时自动检查 GitHub Releases 更新清单；离线或未发清单时静默忽略
   useEffect(() => {
@@ -713,7 +800,7 @@ export default function App() {
 
   // 演示模式下低频探测本地后端是否上线，首次检测到上线时提示可切换直连
   useEffect(() => {
-    if (mode === 'live') return;
+    if (mode === 'live' || backendOfflineOpen) return;
     let active = true;
     const probe = async () => {
       if (document.hidden) return;
@@ -732,7 +819,7 @@ export default function App() {
       active = false;
       window.clearInterval(id);
     };
-  }, [mode, showToast]);
+  }, [mode, backendOfflineOpen, showToast]);
 
   // 深链同步：视图变化写回 hash，hash 变化切视图（接入页 #/projects）
   useEffect(() => {
@@ -925,18 +1012,18 @@ export default function App() {
       const ok = await checkBackendHealth();
       setBackendOnline(ok);
       if (!ok) {
-        // 连不上必须给可见反馈 + 可操作入口：打开连接设置让用户改地址，而不是只弹一条易错过的提示后装死
-        showToast(
-          `连不上后端（${getApiBaseUrl() || '同源反代'}）：演示栈填 http://127.0.0.1:18088，本机直跑填 http://127.0.0.1:8080，云端填 https://你的域名`,
-        );
-        setSettingsOpen(true);
+        // 直连探测不通时停在已批准的「后端还没启动」样例屏，不白屏、不刷报错、不误打演示数据
+        openBackendOfflineScreen();
         return;
       }
+      setBackendOfflineOpen(false);
       if (!getAuthToken()) {
+        saveLastMode('live');
         setLoginHint('后端已连通，请先登录后切换至直连模式');
         setLoginModalOpen(true);
         return;
       }
+      saveLastMode('live');
       clearStateForLiveSwitch();
       try {
         await refreshLiveData('projects');
@@ -945,10 +1032,153 @@ export default function App() {
         showToast(`拉取真实后端数据失败：${err instanceof Error ? err.message : String(err)}`);
       }
     } else {
+      healthPollSeqRef.current += 1;
+      saveLastMode('demo');
+      setBackendOfflineOpen(false);
+      setStartupStage('idle');
       resetToDemoState();
       showToast('已切换至演示模式（仅模拟样本，无需启动后端）');
     }
   };
+
+  const handleEnterDemoFromOffline = useCallback(() => {
+    healthPollSeqRef.current += 1;
+    saveLastMode('demo');
+    setBackendOfflineOpen(false);
+    setStartupStage('idle');
+    setStartupStatusMsg('');
+    setStartupErrorKind(null);
+    setStartupErrorMsg(null);
+    setStartupErrorDetail(null);
+    resetToDemoState();
+    showToast('已进入演示模式（仅模拟样本，不会调用真实后端）');
+  }, [resetToDemoState, showToast]);
+
+  const handleOfflineRecheck = useCallback(async () => {
+    setOfflineRechecking(true);
+    try {
+      const ok = await checkBackendHealth();
+      setBackendOnline(ok);
+      if (ok) {
+        setStartupStage('ready');
+        setStartupStatusMsg(STAGE_MESSAGES.ready);
+        setStartupErrorKind(null);
+        setStartupErrorMsg(null);
+        setStartupErrorDetail(null);
+        setBackendOfflineOpen(false);
+        setStartupStage('idle');
+        await enterLiveAfterHealthUp('后端已连通，已进入直连模式');
+      } else {
+        setStartupStage('idle');
+        setStartupErrorKind(null);
+        setStartupErrorMsg(null);
+        setStartupErrorDetail(null);
+        setStartupStatusMsg('刚才检测时仍未启动，可点「一键启动后端」或先看演示。');
+      }
+    } finally {
+      setOfflineRechecking(false);
+    }
+  }, [enterLiveAfterHealthUp]);
+
+  const handlePickLocalProjectDir = useCallback(async () => {
+    if (!isDesktopApp()) {
+      setStartupStage('failed');
+      setStartupErrorKind('WEB_UNSUPPORTED');
+      setStartupErrorMsg('网页版无法打开本地目录选择框。');
+      setStartupErrorDetail(null);
+      return;
+    }
+    try {
+      const next = await pickLocalBackendDir();
+      if (!next) return;
+      setLocalBackendDir(next.path);
+      if (next.valid) {
+        setStartupStage('idle');
+        setStartupErrorKind(null);
+        setStartupErrorMsg(null);
+        setStartupErrorDetail(null);
+        setStartupStatusMsg('已记住项目目录，点「一键启动后端」即可启动。');
+      } else {
+        setStartupStage('failed');
+        setStartupErrorKind('DIR_MISSING');
+        setStartupErrorMsg(next.reason || '这个文件夹不是有效的 OpsPilot 项目目录。');
+        setStartupErrorDetail('请重新选择包含 docker-compose.yml 的 OpsPilot 项目根目录。');
+      }
+    } catch (err) {
+      setStartupStage('failed');
+      setStartupErrorKind('DIR_MISSING');
+      setStartupErrorMsg(err instanceof Error ? err.message : '选择文件夹失败。');
+      setStartupErrorDetail(null);
+    }
+  }, []);
+
+  const handleStartLocalBackend = useCallback(async () => {
+    const pollSeq = ++healthPollSeqRef.current;
+    if (!isDesktopApp()) {
+      setStartupStage('failed');
+      setStartupErrorKind('WEB_UNSUPPORTED');
+      setStartupErrorMsg('当前为网页版，无法直接启动本机 Docker。');
+      setStartupErrorDetail(null);
+      return;
+    }
+    setStartupErrorKind(null);
+    setStartupErrorMsg(null);
+    setStartupErrorDetail(null);
+    setStartupStage('locating');
+    setStartupStatusMsg(STAGE_MESSAGES.locating);
+
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listenLocalBackendProgress((evt) => {
+        if (healthPollSeqRef.current !== pollSeq) return;
+        setStartupStage(evt.stage);
+        setStartupStatusMsg(evt.message || STAGE_MESSAGES[evt.stage]);
+      });
+      const res = await startLocalBackend();
+      if (healthPollSeqRef.current !== pollSeq) return;
+      if (res.projectDir) setLocalBackendDir(res.projectDir);
+      if (!res.ok) {
+        setStartupStage('failed');
+        setStartupErrorKind(res.errorKind ?? 'START_FAILED');
+        setStartupErrorMsg(res.message);
+        setStartupErrorDetail(res.detail);
+        return;
+      }
+
+      setStartupStage('waiting_health');
+      setStartupStatusMsg(STAGE_MESSAGES.waiting_health);
+      const deadline = Date.now() + 90_000;
+      while (Date.now() < deadline) {
+        if (healthPollSeqRef.current !== pollSeq) return;
+        const ok = await checkBackendHealth();
+        if (healthPollSeqRef.current !== pollSeq) return;
+        if (ok) {
+          setBackendOnline(true);
+          setStartupStage('ready');
+          setStartupStatusMsg(STAGE_MESSAGES.ready);
+          await new Promise((resolve) => window.setTimeout(resolve, 420));
+          if (healthPollSeqRef.current !== pollSeq) return;
+          setBackendOfflineOpen(false);
+          setStartupStage('idle');
+          await enterLiveAfterHealthUp('后端已启动，已进入直连工作台');
+          return;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      }
+      setStartupStage('failed');
+      setStartupErrorKind('TIMEOUT');
+      setStartupErrorMsg('服务已开始启动，但等待后端就绪超时。');
+      setStartupErrorDetail('首次启动或电脑较忙时可能更久，可稍等片刻点「重新检测」。');
+    } catch (err) {
+      if (healthPollSeqRef.current !== pollSeq) return;
+      setStartupStage('failed');
+      setStartupErrorKind('START_FAILED');
+      setStartupErrorMsg(err instanceof Error ? err.message : '启动过程中遇到异常。');
+      setStartupErrorDetail(null);
+    } finally {
+      unlisten?.();
+    }
+  }, [enterLiveAfterHealthUp]);
 
   const requireRole = (
     allowed: Array<'VIEWER' | 'ONCALL_SRE' | 'ADMIN'>,
@@ -2202,6 +2432,7 @@ export default function App() {
 
   const handleLogout = () => {
     liveApi.logout();
+    saveLastMode('demo');
     setAuthUser(null);
     resetToDemoState();
     showToast('已退出登录并切回演示模式');
@@ -2890,7 +3121,7 @@ export default function App() {
       />
 
       <OnboardingWizardModal
-        open={onboardingOpen && !updateModalOpen}
+        open={onboardingOpen && !updateModalOpen && !backendOfflineOpen}
         mode={mode}
         authUser={authUser}
         onClose={() => setOnboardingOpen(false)}
@@ -2916,9 +3147,15 @@ export default function App() {
           setSettingsOpen(false);
           setBackendOnline(online);
           if (online) {
+            setBackendOfflineOpen(false);
+            setStartupStage('idle');
             showToast(savedBase ? `已切换后端地址：${savedBase}` : '已切换为同源反代模式');
             if (getAuthToken()) {
-              await refreshLiveData().catch(() => {});
+              await enterLiveAfterHealthUp();
+            } else {
+              saveLastMode('live');
+              setLoginHint('后端已连通，请登录后切换至直连模式');
+              setLoginModalOpen(true);
             }
           } else {
             showToast('地址已保存，但当前无法连通，保持演示模式');
@@ -2938,6 +3175,8 @@ export default function App() {
         }}
         onSuccess={async (user) => {
           setAuthUser(user);
+          saveLastMode('live');
+          setBackendOfflineOpen(false);
           setLoginModalOpen(false);
           setLoginHint(null);
           setBackendOnline(true);
@@ -2962,6 +3201,30 @@ export default function App() {
           void handleInstallPendingUpdate();
         }}
       />
+
+      {backendOfflineOpen && (
+        <BackendOfflineScreen
+          stage={startupStage}
+          statusMessage={startupStatusMsg}
+          errorKind={startupErrorKind}
+          errorMessage={startupErrorMsg}
+          errorDetail={startupErrorDetail}
+          rechecking={offlineRechecking}
+          isDesktop={isDesktopApp()}
+          projectDirPath={localBackendDir}
+          onStartBackend={() => {
+            void handleStartLocalBackend();
+          }}
+          onPickProjectDir={() => {
+            void handlePickLocalProjectDir();
+          }}
+          onRecheck={() => {
+            void handleOfflineRecheck();
+          }}
+          onEnterDemo={handleEnterDemoFromOffline}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
 
       <CommandPalette
         open={paletteOpen}

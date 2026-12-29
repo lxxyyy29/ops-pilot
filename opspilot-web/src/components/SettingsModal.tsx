@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  FolderOpen,
   Github,
   Globe,
   Info,
@@ -15,9 +16,13 @@ import {
   APP_VERSION,
   REPO_URL,
   checkForUpdates,
+  getLocalBackendConfig,
   installUpdate,
   isDesktopApp,
   openExternalUrl,
+  pickLocalBackendDir,
+  resetLocalBackendDir,
+  type BackendDirStatus,
   type UpdateInfo,
 } from '../api/desktopBridge';
 import { getApiBaseUrl, probeBackendHealth, setApiBaseUrl } from '../api/opspilotApi';
@@ -52,6 +57,8 @@ export function SettingsModal({
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState(false);
+  const [projectDirStatus, setProjectDirStatus] = useState<BackendDirStatus | null>(null);
+  const [pickingDir, setPickingDir] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -60,8 +67,37 @@ export function SettingsModal({
       setUpdateInfo(null);
       setUpdateError(null);
       setCopiedCommand(false);
+      if (isDesktopApp()) {
+        getLocalBackendConfig()
+          .then((cfg) => setProjectDirStatus(cfg))
+          .catch(() => setProjectDirStatus(null));
+      }
     }
   }, [open]);
+
+  const handlePickProjectDir = async () => {
+    setPickingDir(true);
+    try {
+      const next = await pickLocalBackendDir();
+      if (!next) return;
+      setProjectDirStatus(next);
+      onShowToast?.(next.valid ? '已更新并记住 OpsPilot 项目目录' : next.reason || '该目录不是有效的 OpsPilot 项目');
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : '选择文件夹失败');
+    } finally {
+      setPickingDir(false);
+    }
+  };
+
+  const handleResetProjectDir = async () => {
+    try {
+      const next = await resetLocalBackendDir();
+      setProjectDirStatus(next);
+      onShowToast?.('已恢复默认项目目录');
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : '恢复默认目录失败');
+    }
+  };
 
   const handleTest = async () => {
     setTesting(true);
@@ -317,6 +353,42 @@ export function SettingsModal({
           <p className="ops-settings-desc m-0">
             在仓库根目录执行上面演示栈命令可避开 80 端口冲突并预置演示数据（地址填 <code>http://127.0.0.1:18088</code>）；标准生产部署用 <code>docker compose up -d --build</code>。
           </p>
+
+          {isDesktopApp() && (
+            <div className="ops-settings-snippet">
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] text-ink-2 font-medium">一键启动项目目录</div>
+                <div className="ops-mono text-[11px] text-ink-3 truncate" title={projectDirStatus?.path || ''}>
+                  {projectDirStatus ? projectDirStatus.path : '未检测'}
+                </div>
+                {projectDirStatus && !projectDirStatus.valid && (
+                  <div className="text-[11px] text-flame mt-0.5">{projectDirStatus.reason || '未找到 docker-compose.yml'}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  size="small"
+                  icon={<FolderOpen size={13} aria-hidden="true" />}
+                  loading={pickingDir}
+                  onClick={() => {
+                    void handlePickProjectDir();
+                  }}
+                >
+                  选择文件夹
+                </Button>
+                {projectDirStatus?.configured && (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      void handleResetProjectDir();
+                    }}
+                  >
+                    恢复默认
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="ops-settings-divider" aria-hidden="true" />

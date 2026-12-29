@@ -1,3 +1,5 @@
+mod local_backend;
+
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -54,6 +56,12 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
+        .invoke_handler(tauri::generate_handler![
+            local_backend::get_local_backend_config,
+            local_backend::pick_local_backend_dir,
+            local_backend::reset_local_backend_dir,
+            local_backend::start_local_backend,
+        ])
         .setup(|app| {
             // 注册全局快捷键；被其它软件占用时静默忽略，不影响启动
             let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO);

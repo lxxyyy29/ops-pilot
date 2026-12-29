@@ -1,4 +1,9 @@
 import { isTauriRuntime } from './opspilotApi';
+import type {
+  BackendDirStatus,
+  BackendProgressEvent,
+  StartBackendResult,
+} from '../utils/localBackend';
 import {
   formatDownloadPercent,
   isNewerVersion,
@@ -7,6 +12,7 @@ import {
 } from '../utils/releaseNotes';
 
 export { isNewerVersion, parseSemver, summarizeReleaseNotes };
+export type { BackendDirStatus, BackendProgressEvent, StartBackendResult };
 
 /** 与 package.json / tauri.conf.json 保持同一版本号（vite define 注入） */
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
@@ -336,4 +342,56 @@ export async function installUpdate(
 
 export async function clearPendingUpdate(): Promise<void> {
   await releaseActiveTauriUpdate();
+}
+
+export async function getLocalBackendConfig(): Promise<BackendDirStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<BackendDirStatus>('get_local_backend_config');
+}
+
+export async function pickLocalBackendDir(): Promise<BackendDirStatus | null> {
+  if (!isTauriRuntime()) {
+    throw new Error('网页版不支持打开本地目录选择框');
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<BackendDirStatus | null>('pick_local_backend_dir');
+}
+
+export async function resetLocalBackendDir(): Promise<BackendDirStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<BackendDirStatus>('reset_local_backend_dir');
+}
+
+export async function startLocalBackend(): Promise<StartBackendResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      errorKind: 'WEB_UNSUPPORTED',
+      stage: 'checking_docker',
+      message: '当前为网页版，无法直接启动本机 Docker。',
+      detail: '请打开 OpsPilot 桌面客户端点击「一键启动后端」，或在本地启动后再点「重新检测」。',
+      projectDir: null,
+      dockerStarted: false,
+      usesDemoCompose: false,
+    };
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<StartBackendResult>('start_local_backend');
+}
+
+export async function listenLocalBackendProgress(
+  onProgress: (event: BackendProgressEvent) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  const unlisten = await listen<BackendProgressEvent>('local-backend://progress', (evt) => {
+    if (evt.payload?.stage) {
+      onProgress(evt.payload);
+    }
+  });
+  return () => {
+    unlisten();
+  };
 }

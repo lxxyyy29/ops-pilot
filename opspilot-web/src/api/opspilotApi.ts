@@ -506,10 +506,15 @@ export const liveApi = {
   backfillSignals: (limit = 100) =>
     requestJson<BackfillResult>(`/api/ingest/backfill?limit=${limit}`, { method: 'POST' }),
   listApiKeys: () => requestJson<ApiKeyView[]>('/api/admin/api-keys'),
-  createApiKey: (keyName: string, role: string) =>
+  createApiKey: (keyName: string, role: string, dailyQuota = 0) =>
     requestJson<CreatedApiKeyView>('/api/admin/api-keys', {
       method: 'POST',
-      body: JSON.stringify({ keyName, role }),
+      body: JSON.stringify({ keyName, role, dailyQuota }),
+    }),
+  updateApiKeyQuota: (id: number, dailyQuota: number) =>
+    requestJson<{ id: number; dailyQuota: number }>(`/api/admin/api-keys/${id}/quota`, {
+      method: 'PUT',
+      body: JSON.stringify({ dailyQuota }),
     }),
   setApiKeyEnabled: (id: number, enabled: boolean) =>
     requestJson<{ id: number; enabled: boolean }>(

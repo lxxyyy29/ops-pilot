@@ -53,11 +53,23 @@ public class SignalSchemaInitializer implements ApplicationRunner {
                       key_prefix VARCHAR(16) NOT NULL,
                       role VARCHAR(32) NOT NULL DEFAULT 'VIEWER',
                       enabled TINYINT(1) NOT NULL DEFAULT 1,
+                      daily_quota INT NOT NULL DEFAULT 0 COMMENT '每日调用上限，0或空表示不限',
                       last_used_at DATETIME(3) NULL,
                       create_time DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
                       UNIQUE KEY uk_api_key_hash (key_hash)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                     """);
+            Integer hasDailyQuota = jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'ops_api_key'
+                      AND COLUMN_NAME = 'daily_quota'
+                    """, Integer.class);
+            if (hasDailyQuota == null || hasDailyQuota == 0) {
+                jdbc.execute("ALTER TABLE ops_api_key ADD COLUMN daily_quota INT NOT NULL DEFAULT 0 COMMENT '每日调用上限，0或空表示不限' AFTER enabled");
+                log.info("已幂等补充 ops_api_key.daily_quota 列");
+            }
             jdbc.execute("""
                     CREATE TABLE IF NOT EXISTS ops_api_audit (
                       id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,

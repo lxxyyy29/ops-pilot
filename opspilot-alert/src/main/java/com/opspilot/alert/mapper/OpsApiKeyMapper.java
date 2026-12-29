@@ -23,4 +23,7 @@ public interface OpsApiKeyMapper extends BaseMapper<OpsApiKey> {
 
     @Update("UPDATE ops_api_key SET enabled=#{enabled} WHERE id=#{id}")
     int updateEnabled(@Param("id") Long id, @Param("enabled") int enabled);
+
+    @Update("UPDATE ops_api_key SET daily_quota=#{dailyQuota} WHERE id=#{id}")
+    int updateDailyQuota(@Param("id") Long id, @Param("dailyQuota") int dailyQuota);
 }

@@ -46,7 +46,9 @@ public class ApiKeyService {
             LocalDateTime createTime,
             long totalCalls,
             long errorCalls,
-            long avgCostMs
+            long avgCostMs,
+            int dailyQuota,
+            long todayCalls
     ) {}
 
     public record CreatedApiKeyView(
@@ -55,11 +57,31 @@ public class ApiKeyService {
             String keyPrefix,
             String role,
             boolean enabled,
+            int dailyQuota,
             String plainKey,
             LocalDateTime createTime
     ) {}
 
+    /** 纯判定：配额 <= 0 或空永不限；今日调用数达到或超过上限即超限。 */
+    public static boolean isQuotaExceeded(Integer dailyQuota, long todayCalls) {
+        return dailyQuota != null && dailyQuota > 0 && todayCalls >= dailyQuota;
+    }
+
+    public static int normalizeDailyQuota(Integer dailyQuota) {
+        if (dailyQuota == null) {
+            return 0;
+        }
+        if (dailyQuota < 0) {
+            throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "每日调用上限不能为负数");
+        }
+        return dailyQuota;
+    }
+
     public CreatedApiKeyView createKey(String keyName, String role) {
+        return createKey(keyName, role, 0);
+    }
+
+    public CreatedApiKeyView createKey(String keyName, String role, Integer dailyQuota) {
         String name = keyName == null ? "" : keyName.trim();
         if (name.isEmpty() || name.length() > 64) {
             throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "凭证名称长度须为 1–64 个字符");
@@ -73,6 +95,7 @@ public class ApiKeyService {
                     ErrorCode.INVALID_ALERT_PAYLOAD,
                     "不支持的角色: " + role + "，可选: VIEWER / ONCALL_SRE / ADMIN");
         }
+        int normalizedQuota = normalizeDailyQuota(dailyQuota);
 
         String plainKey = generatePlainKey();
         String prefix = plainKey.length() > 12 ? plainKey.substring(0, 12) : plainKey;
@@ -82,6 +105,7 @@ public class ApiKeyService {
         entity.setKeyPrefix(prefix);
         entity.setRole(normalizedRole);
         entity.setEnabled(1);
+        entity.setDailyQuota(normalizedQuota);
         keyMapper.insert(entity);
 
         return new CreatedApiKeyView(
@@ -90,6 +114,7 @@ public class ApiKeyService {
                 entity.getKeyPrefix(),
                 entity.getRole(),
                 true,
+                normalizedQuota,
                 plainKey,
                 entity.getCreateTime());
     }
@@ -108,11 +133,13 @@ public class ApiKeyService {
                 long total = toPrimitiveLong(getIgnoreCase(s, "totalCalls"));
                 long errors = toPrimitiveLong(getIgnoreCase(s, "errorCalls"));
                 long avg = toPrimitiveLong(getIgnoreCase(s, "avgCostMs"));
-                usageMap.put(keyId, new long[]{total, errors, avg});
+                long today = toPrimitiveLong(getIgnoreCase(s, "todayCalls"));
+                usageMap.put(keyId, new long[]{total, errors, avg, today});
             }
         }
         return rows.stream().map(k -> {
-            long[] u = usageMap.getOrDefault(k.getId(), new long[]{0L, 0L, 0L});
+            long[] u = usageMap.getOrDefault(k.getId(), new long[]{0L, 0L, 0L, 0L});
+            int quota = k.getDailyQuota() == null || k.getDailyQuota() <= 0 ? 0 : k.getDailyQuota();
             return new ApiKeyView(
                     k.getId(),
                     k.getKeyName(),
@@ -123,8 +150,18 @@ public class ApiKeyService {
                     k.getCreateTime(),
                     u[0],
                     u[1],
-                    u[2]);
+                    u[2],
+                    quota,
+                    u[3]);
         }).toList();
+    }
+
+    public int updateDailyQuota(Long id, Integer dailyQuota) {
+        int normalized = normalizeDailyQuota(dailyQuota);
+        if (id == null || keyMapper.updateDailyQuota(id, normalized) == 0) {
+            throw new BizException(ErrorCode.INVALID_ALERT_PAYLOAD, "API Key 不存在: " + id);
+        }
+        return normalized;
     }
 
     public void setEnabled(Long id, boolean enabled) {

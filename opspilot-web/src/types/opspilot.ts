@@ -647,6 +647,8 @@ export interface ApiKeyView {
   totalCalls: number;
   errorCalls: number;
   avgCostMs: number;
+  dailyQuota: number;
+  todayCalls: number;
 }
 
 export interface CreatedApiKeyView {
@@ -655,6 +657,7 @@ export interface CreatedApiKeyView {
   keyPrefix: string;
   role: string;
   enabled: boolean;
+  dailyQuota: number;
   plainKey: string;
   createTime: string | null;
 }
