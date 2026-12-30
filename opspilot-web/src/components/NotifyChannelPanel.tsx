@@ -11,48 +11,52 @@ import type {
 import { DashboardEmptyState } from './UiStates';
 
 const ALL_EVENTS = [
-  { value: 'TICKET_CREATED', label: '建单告警 (TICKET_CREATED)' },
-  { value: 'RCA_READY', label: '诊断结论出炉' },
-  { value: 'PENDING_APPROVAL', label: '待人工审批 (PENDING_APPROVAL)' },
-  { value: 'EXECUTION_RESULT', label: '处置与复查结果 (EXECUTION_RESULT)' },
-  { value: 'MANUAL_REQUIRED', label: '需人工接管 (MANUAL_REQUIRED)' },
+  { value: 'TICKET_CREATED', label: '发现新故障建单' },
+  { value: 'RCA_READY', label: '排查结论出炉' },
+  { value: 'PENDING_APPROVAL', label: '高危操作等你确认' },
+  { value: 'EXECUTION_RESULT', label: '修复与复查结果' },
+  { value: 'MANUAL_REQUIRED', label: '需要人工处理' },
 ];
+
+const EVENT_LABELS: Record<string, string> = Object.fromEntries(
+  ALL_EVENTS.map((e) => [e.value, e.label]),
+);
 
 const DEMO_TYPES: NotifyChannelTypeInfo[] = [
   {
     type: 'feishu',
-    displayName: '飞书 (Feishu / Lark)',
+    displayName: '飞书',
     supportsInteractiveApproval: true,
     supportsWebhookSecret: true,
-    capabilityHint: '仅填 Webhook 可收卡片通知；再填回调验签密钥 + 审批人 open_id 白名单即可在飞书卡片内审批。',
+    capabilityHint: '只填群机器人地址就能收卡片提醒；高级选项填校验密钥和审批人名单后可在飞书内直接审批。',
   },
   {
     type: 'dingtalk',
-    displayName: '钉钉 (DingTalk)',
+    displayName: '钉钉',
     supportsInteractiveApproval: false,
     supportsWebhookSecret: true,
-    capabilityHint: '支持加签 ActionCard 通知与跳转控制台链接；自定义群机器人暂不支持卡片内直接回调审批。',
+    capabilityHint: '支持加签提醒卡片并跳转控制台查看；自定义群机器人暂不支持群内直接审批。',
   },
   {
     type: 'wecom',
-    displayName: '企业微信 (WeCom)',
+    displayName: '企业微信',
     supportsInteractiveApproval: false,
     supportsWebhookSecret: false,
-    capabilityHint: '只需填群机器人 Webhook 即可收 Markdown 通知并跳转控制台审批。',
+    capabilityHint: '只需填群机器人地址即可收到故障提醒并点击跳转查看。',
   },
   {
     type: 'slack',
-    displayName: 'Slack (Block Kit)',
+    displayName: 'Slack',
     supportsInteractiveApproval: true,
     supportsWebhookSecret: false,
-    capabilityHint: '填 Incoming Webhook 可收 Block Kit 通知；配 Signing Secret 与 user_id 白名单可开启卡片审批。',
+    capabilityHint: '填通知地址即可收提醒；如需卡片内审批，请展开高级设置填写密钥和审批人名单。',
   },
   {
     type: 'webhook',
-    displayName: '通用 Webhook (Custom)',
+    displayName: '自定义通知地址',
     supportsInteractiveApproval: true,
     supportsWebhookSecret: true,
-    capabilityHint: '推送标准签名 JSON；配回调密钥与审批人白名单后支持 HMAC-SHA256 审批回调。',
+    capabilityHint: '向你的接口发送签名 JSON 通知；配回调密钥和审批人名单后可接收审批结果。',
   },
 ];
 
@@ -308,7 +312,7 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
   const deliveryColumns: ColumnsType<NotifyDeliveryRecord> = [
     { title: '时间', dataIndex: 'createTime', width: 170, render: (v: string) => <span className="font-mono text-[11px]">{v?.replace('T', ' ').slice(0, 19)}</span> },
     { title: '渠道', key: 'ch', render: (_, r) => <span className="text-xs">{r.channelName ?? `#${r.channelId}`} ({r.channelType})</span> },
-    { title: '事件', dataIndex: 'eventType', width: 150, render: (v: string) => <span className="font-mono text-[11px]">{v}</span> },
+    { title: '事件', dataIndex: 'eventType', width: 150, render: (v: string) => <span className="text-xs">{EVENT_LABELS[v] ?? v}</span> },
     {
       title: '结果',
       key: 'st',
@@ -327,8 +331,8 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
     return (
       <section className="ops-panel p-6">
         <DashboardEmptyState
-          title="仅管理员可配置通知渠道 (ADMIN Only)"
-          description="通知渠道包含 Webhook 地址与回调验签密钥。请使用管理员账号登录后自由选择飞书 / 钉钉 / 企业微信 / Slack / 通用 Webhook。"
+          title="仅管理员可配置通知渠道"
+          description="通知渠道包含群机器人地址与安全密钥。请使用管理员账号登录后配置飞书 / 钉钉 / 企业微信 / Slack 等通知渠道。"
         />
       </section>
     );
@@ -341,7 +345,7 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
           <div className="flex items-center gap-2">
             <Bell size={16} className="text-[var(--ops-volt)]" />
             <h3 className="text-sm font-semibold text-slate-100 m-0">
-              自由选择通知渠道 (Pluggable IM Notifications)
+              通知渠道（飞书 / 钉钉 / 企业微信等）
             </h3>
           </div>
           <Button size="small" icon={<RefreshCw size={12} />} loading={loading} onClick={() => void refresh()}>
@@ -350,7 +354,7 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
         </div>
 
         <p className="text-xs text-slate-400 m-0">
-          支持同时启用多个渠道（飞书、钉钉、企业微信、Slack、通用 Webhook），单渠道故障独立重试，不阻塞排障主链。所有密钥在数据库使用 AES-256-GCM 加密存储，列表仅展示脱敏尾号。
+          支持同时启用多个通知渠道，单个渠道失败会自动重试，不影响排查流程。所有密钥均加密保存，列表只显示脱敏尾号。
         </p>
 
         {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
@@ -358,7 +362,7 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-slate-400">渠道类型 (Channel Type)</label>
+            <label className="text-[11px] text-slate-400">通知软件</label>
             <Select
               value={channelType}
               onChange={(v) => {
@@ -367,12 +371,12 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
               }}
               options={(types.length ? types : DEMO_TYPES).map((t) => ({
                 value: t.type,
-                label: `${t.displayName}${t.supportsInteractiveApproval ? ' · 支持卡片审批' : ' · 仅通知'}`,
+                label: `${t.displayName}${t.supportsInteractiveApproval ? ' · 支持群内审批' : ' · 仅通知'}`,
               }))}
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-slate-400">渠道名称 (Name)</label>
+            <label className="text-[11px] text-slate-400">群聊 / 渠道名称</label>
             <Input
               placeholder="如：核心交易值班群"
               value={channelName}
@@ -380,15 +384,15 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-slate-400">绑定项目标识（留空=全部项目）</label>
+            <label className="text-[11px] text-slate-400">只通知哪个项目（留空=全部项目）</label>
             <Input
-              placeholder="可选 projectKey，如 my-api"
+              placeholder="留空通知所有项目，或填项目代号如 my-api"
               value={projectKey}
               onChange={(e) => setProjectKey(e.target.value)}
             />
           </div>
           <div className="flex flex-col gap-1 md:col-span-2">
-            <label className="text-[11px] text-slate-400">Webhook 推送地址</label>
+            <label className="text-[11px] text-slate-400">群机器人通知地址</label>
             <Input
               placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
               value={webhookUrl}
@@ -397,9 +401,9 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
           </div>
           {selectedTypeMeta?.supportsWebhookSecret && (
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-slate-400">出站加签密钥（可选）</label>
+              <label className="text-[11px] text-slate-400">安全签名密钥（可选）</label>
               <Input.Password
-                placeholder="加密存储，留空则不加签"
+                placeholder="加密保存，留空则不加签"
                 value={webhookSecret}
                 onChange={(e) => setWebhookSecret(e.target.value)}
               />
@@ -415,28 +419,31 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
         )}
 
         {selectedTypeMeta?.supportsInteractiveApproval && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded border border-white/10 bg-black/20">
-            <div className="flex items-center gap-2">
-              <Switch size="small" checked={interactiveEnabled} onChange={setInteractiveEnabled} />
-              <span className="text-xs text-slate-200">开启卡片内审批</span>
+          <details className="ops-disclosure">
+            <summary>高级：开启群卡片内直接审批（需公网回调地址，可选）</summary>
+            <div className="ops-disclosure-body grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="flex items-center gap-2">
+                <Switch size="small" checked={interactiveEnabled} onChange={setInteractiveEnabled} />
+                <span className="text-xs text-slate-200">开启卡片内审批</span>
+              </div>
+              <Input.Password
+                disabled={!interactiveEnabled}
+                placeholder="回调校验密钥（可选）"
+                value={callbackSecret}
+                onChange={(e) => setCallbackSecret(e.target.value)}
+              />
+              <Input
+                disabled={!interactiveEnabled}
+                placeholder="允许审批的人 ID（逗号分隔，留空不允许群内审批）"
+                value={approverAllowlist}
+                onChange={(e) => setApproverAllowlist(e.target.value)}
+              />
             </div>
-            <Input.Password
-              disabled={!interactiveEnabled}
-              placeholder="回调验签密钥 (Token / Signing Secret)"
-              value={callbackSecret}
-              onChange={(e) => setCallbackSecret(e.target.value)}
-            />
-            <Input
-              disabled={!interactiveEnabled}
-              placeholder="审批人白名单 ID（逗号分隔；空则全部拒绝）"
-              value={approverAllowlist}
-              onChange={(e) => setApproverAllowlist(e.target.value)}
-            />
-          </div>
+          </details>
         )}
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-[11px] text-slate-400">订阅事件 (Subscribed Events)</label>
+          <label className="text-[11px] text-slate-400">哪些情况发送通知</label>
           <Checkbox.Group
             value={subscribedEvents}
             onChange={(vals) => setSubscribedEvents(vals.map(String))}

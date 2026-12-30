@@ -617,6 +617,17 @@ public class TargetProjectService {
             } else if (faultFlag) {
                 parts.add("fault=true");
             }
+            for (String key : List.of("error", "message", "detail", "reason")) {
+                com.fasterxml.jackson.databind.JsonNode n = root.get(key);
+                if (n != null && n.isTextual() && !n.asText().isBlank()) {
+                    String txt = n.asText().trim();
+                    if (txt.length() > 120) {
+                        txt = txt.substring(0, 120) + "...";
+                    }
+                    parts.add(txt);
+                    break;
+                }
+            }
             if (parts.isEmpty()) {
                 return null;
             }

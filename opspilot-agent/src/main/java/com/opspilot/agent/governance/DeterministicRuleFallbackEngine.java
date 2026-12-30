@@ -13,6 +13,7 @@ import com.opspilot.common.spi.ProjectProbePort;
 import com.opspilot.common.spi.ProjectProbePort.ContainerRuntimeInfo;
 import com.opspilot.common.spi.ProjectProbePort.ProjectTopologyEvidence;
 import com.opspilot.common.spi.ProjectProbePort.RootExceptionEvidence;
+import com.opspilot.common.spi.ProjectProbePort.RuntimeMetricsEvidence;
 import com.opspilot.common.spi.ProjectProbePort.SourceSnippetEvidence;
 import com.opspilot.common.spi.TargetProbePort;
 import com.opspilot.common.spi.TargetProbePort.AppErrorLog;
@@ -130,7 +131,25 @@ public class DeterministicRuleFallbackEngine {
                 "extractProjectRootExceptions", toJson(Map.of("projectId", projectId, "maxBlocks", 6)), exceptions);
         publishToolResult(ticket.getId(), "extractProjectRootExceptions", evEx.evidenceId(), exceptions);
 
-        // 4. 若定位到具体业务代码文件，按需截取脱敏后的 ±25 行源码窗口
+        // 4. 可选：探查健康/运行态指标（避免规则兜底忽略 HTTP 503 / 语义断言 / 指标证据）
+        RuntimeMetricsEvidence metrics = null;
+        String metricsEvId = null;
+        try {
+            RuntimeMetricsEvidence probed = projectProbePort.probeProjectRuntimeMetrics(projectId);
+            if (probed != null && (probed.actuatorReachable()
+                    || probed.metricsReachable()
+                    || (probed.actuatorStatus() != null && !"NOT_CONFIGURED".equalsIgnoreCase(probed.actuatorStatus())))) {
+                metrics = probed;
+                EvidenceLedger.EvidenceEntry evMetrics = ledger.record(
+                        "probeProjectRuntimeMetrics", toJson(Map.of("projectId", projectId)), metrics);
+                metricsEvId = evMetrics.evidenceId();
+                publishToolResult(ticket.getId(), "probeProjectRuntimeMetrics", metricsEvId, metrics);
+            }
+        } catch (Exception ex) {
+            log.info("降级读取运行态指标跳过（不影响主结论）: projectId={}, err={}", projectId, ex.getMessage());
+        }
+
+        // 5. 若定位到具体业务代码文件，按需截取脱敏后的 ±25 行源码窗口
         SourceSnippetEvidence snippet = null;
         String snippetEvId = null;
         RootExceptionEvidence topWithFile = exceptions.stream()
@@ -159,8 +178,8 @@ public class DeterministicRuleFallbackEngine {
         }
 
         String effectiveReason = triggerReason != null && !triggerReason.isBlank()
-                ? triggerReason
-                : "LLM 熔断或未配置密钥";
+                ? RcaVerdictSynthesizer.humanizeTriggerReason(triggerReason)
+                : "未填 AI Key（去设置填，可选）";
 
         DeterministicProjectDiagnosis diag = verdictSynthesizer.buildDeterministicProjectVerdict(
                 ticket.getServiceName(),
@@ -168,6 +187,7 @@ public class DeterministicRuleFallbackEngine {
                 containers, evContainer.evidenceId(),
                 exceptions, evEx.evidenceId(),
                 snippet, snippetEvId,
+                metrics, metricsEvId,
                 effectiveReason
         );
 
@@ -224,7 +244,7 @@ public class DeterministicRuleFallbackEngine {
 
         StringBuilder report = new StringBuilder();
         report.append("【规则引擎降级初判报告（RULE_DEGRADED）】\n");
-        report.append("- 降级触发原因：").append(triggerReason != null ? triggerReason : "LLM 熔断器开启").append("\n");
+        report.append("- 降级触发原因：").append(RcaVerdictSynthesizer.humanizeTriggerReason(triggerReason)).append("\n");
         report.append("- 目标服务与故障域：").append(ticket.getServiceName()).append(" / ").append(effectiveDomain.name()).append("\n");
 
         switch (effectiveDomain) {

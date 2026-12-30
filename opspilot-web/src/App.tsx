@@ -524,6 +524,11 @@ export default function App() {
   const [projectDeepStatus, setProjectDeepStatus] = useState<ProjectDeepStatus | null>(null);
   const [latestProjectDiagnosis, setLatestProjectDiagnosis] = useState<ProjectDiagnoseResult | null>(null);
   const [autoOpenProjectCreateSeq, setAutoOpenProjectCreateSeq] = useState(0);
+  const [autoOpenProjectRequest, setAutoOpenProjectRequest] = useState<{
+    seq: number;
+    tab?: 'probe' | 'discover';
+    initialUrl?: string;
+  } | null>(null);
   const [replaying, setReplaying] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [lastScanSummary, setLastScanSummary] = useState<string | null>(null);
@@ -3411,6 +3416,7 @@ export default function App() {
               onReadSourceSnippet={handleReadProjectSource}
               onDiagnoseProject={handleDiagnoseProject}
               autoOpenCreateSignal={autoOpenProjectCreateSeq}
+              autoOpenRequest={autoOpenProjectRequest}
               onOpenTicket={(tid) => {
                 setSelectedTicketId(tid);
                 setActiveView('command');
@@ -3432,6 +3438,7 @@ export default function App() {
       <OnboardingWizardModal
         open={startupChecked && onboardingOpen && !updateModalOpen && !backendOfflineOpen}
         mode={mode}
+        isStandalone={standaloneAvailable}
         authUser={authUser}
         onClose={() => setOnboardingOpen(false)}
         onOpenGuide={() => setGuideOpen(true)}
@@ -3439,9 +3446,17 @@ export default function App() {
         onSwitchMode={(nextMode) => handleChangeMode(nextMode)}
         onShowToast={showToast}
         onRunDemo={() => void handleRunScenario('db-hitl', true)}
-        onOpenProjectOnboarding={() => {
+        onOpenProjectOnboarding={(opts) => {
           setActiveView('projects');
-          setAutoOpenProjectCreateSeq((s) => s + 1);
+          setAutoOpenProjectCreateSeq((s) => {
+            const next = s + 1;
+            setAutoOpenProjectRequest({
+              seq: next,
+              tab: opts?.tab ?? 'probe',
+              initialUrl: opts?.initialUrl,
+            });
+            return next;
+          });
         }}
       />
 

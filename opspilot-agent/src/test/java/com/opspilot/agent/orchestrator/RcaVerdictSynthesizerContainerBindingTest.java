@@ -195,4 +195,73 @@ class RcaVerdictSynthesizerContainerBindingTest {
         assertThat(verdict.codeOrConfigLocation().language()).isEqualTo("PHP");
         assertThat(verdict.codeOrConfigLocation().line()).isEqualTo(31);
     }
+
+    @Test
+    void shouldIncludeHttp503AndEv3DatabaseTimeoutWithoutInternalNamesInReport() {
+        ProjectTopologyEvidence topology = new ProjectTopologyEvidence(
+                2L, "demo-api", "演示服务", "DEGRADED", 0, 1,
+                List.of("primary"),
+                List.of("主服务 (:19123)"),
+                List.of(),
+                "2026-12-30T13:00:00Z",
+                Map.of(),
+                List.of(),
+                Map.of("primary", "服务在线但健康检查返回 HTTP 503（status=DOWN, database timeout after 5000ms）")
+        );
+        List<ProjectProbePort.RootExceptionEvidence> exceptions = List.of(
+                new ProjectProbePort.RootExceptionEvidence(
+                        "远端日志", "REMOTE_HTTP_TAIL", "PYTHON",
+                        "Http503Error", "503 database timeout after 5000ms",
+                        null, null, null, List.of(), "503 database timeout after 5000ms"
+                )
+        );
+
+        RcaVerdictSynthesizer.DeterministicProjectDiagnosis diag = synthesizer.buildDeterministicProjectVerdict(
+                "演示服务", topology, "EV-1", List.of(), "EV-2", exceptions, "EV-3", null, null,
+                "OPSPILOT_LLM_API_KEY 未配置，无法调用大模型");
+
+        assertThat(diag.verdict().primaryRootCause().summary())
+                .contains("503")
+                .contains("database timeout after 5000ms")
+                .contains("[EV-3]")
+                .doesNotContain("不可达（");
+        assertThat(diag.verdict().lockLevel()).isNotEqualTo(RcaVerdict.LEVEL_INFRA_CONTAINER);
+
+        String report = diag.summaryText();
+        assertThat(report).contains("未填 AI Key（去设置填，可选）");
+        for (String forbidden : List.of(
+                "OPSPILOT_LLM_API_KEY", "RULE_DEGRADED", "INFRA_CONTAINER",
+                "MEDIUM", "HIGH", "LOW", "CODE_LINE", "RESOURCE",
+                "EXTERNAL_DEP", "INCONCLUSIVE", "MANUAL_CHECK")) {
+            assertThat(report).doesNotContain(forbidden);
+        }
+    }
+
+    @Test
+    void shouldIncludeEv3TimeoutEvenWithoutRootProbeDetail() {
+        ProjectTopologyEvidence topology = new ProjectTopologyEvidence(
+                3L, "demo-api-2", "演示服务2", "DEGRADED", 0, 1,
+                List.of("primary"),
+                List.of("主服务 (:19124)"),
+                List.of(),
+                "2026-12-30T13:00:00Z",
+                Map.of()
+        );
+        List<ProjectProbePort.RootExceptionEvidence> exceptions = List.of(
+                new ProjectProbePort.RootExceptionEvidence(
+                        "远端日志", "REMOTE_HTTP_TAIL", "PYTHON",
+                        "DatabaseTimeoutError", "503 database timeout after 5000ms",
+                        null, null, null, List.of(), "503 database timeout after 5000ms"
+                )
+        );
+
+        RcaVerdictSynthesizer.DeterministicProjectDiagnosis diag = synthesizer.buildDeterministicProjectVerdict(
+                "演示服务2", topology, "EV-1", List.of(), "EV-2", exceptions, "EV-3", null, null,
+                "未填 AI Key（去设置填，可选）");
+
+        assertThat(diag.verdict().primaryRootCause().summary())
+                .contains("503 database timeout after 5000ms")
+                .contains("[EV-3]")
+                .doesNotContain("不可达");
+    }
 }

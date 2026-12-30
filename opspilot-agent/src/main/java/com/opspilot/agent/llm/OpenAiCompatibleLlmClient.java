@@ -48,7 +48,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     public LlmResponse chat(List<Map<String, Object>> messages, List<ToolDefinition> tools) {
         if (properties.getApiKey() == null || properties.getApiKey().isBlank()) {
             throw new BizException(ErrorCode.LLM_CALL_FAILED,
-                    "OPSPILOT_LLM_API_KEY 未配置，无法调用大模型");
+                    "未填 AI Key（去设置填，可选）");
         }
 
         Map<String, Object> bodyMap = new LinkedHashMap<>();

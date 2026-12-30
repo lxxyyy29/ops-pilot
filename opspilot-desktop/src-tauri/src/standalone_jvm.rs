@@ -960,6 +960,14 @@ pub fn set_notify_enabled(enabled: bool) {
     NOTIFY_ENABLED.store(enabled, Ordering::SeqCst);
 }
 
+pub fn is_notify_enabled() -> bool {
+    NOTIFY_ENABLED.load(Ordering::SeqCst)
+}
+
+pub fn log_desktop_event(message: &str) {
+    append_notify_log(&app_data_root(), message);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

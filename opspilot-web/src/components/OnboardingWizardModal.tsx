@@ -1,5 +1,5 @@
-import { Alert, Button, Modal, Steps } from 'antd';
-import { Check, CheckCircle2, Compass, Copy, ExternalLink, RefreshCw, Terminal } from 'lucide-react';
+import { Alert, Button, Input, Modal, Steps } from 'antd';
+import { Check, CheckCircle2, Compass, Copy, ExternalLink, Globe, Radar, RefreshCw, Terminal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { getApiBaseUrl, liveApi, type AuthUser } from '../api/opspilotApi';
 
@@ -62,6 +62,7 @@ export function markOnboardingDone(): void {
 interface OnboardingWizardModalProps {
   open: boolean;
   mode: 'live' | 'demo';
+  isStandalone?: boolean;
   authUser: AuthUser | null;
   onClose: () => void;
   onOpenGuide?: () => void;
@@ -69,12 +70,13 @@ interface OnboardingWizardModalProps {
   onSwitchMode: (mode: 'live' | 'demo') => void;
   onShowToast: (msg: string) => void;
   onRunDemo?: () => void;
-  onOpenProjectOnboarding?: () => void;
+  onOpenProjectOnboarding?: (opts?: { tab?: 'probe' | 'discover'; initialUrl?: string }) => void;
 }
 
 export function OnboardingWizardModal({
   open,
   mode,
+  isStandalone = false,
   authUser,
   onClose,
   onOpenGuide,
@@ -86,9 +88,11 @@ export function OnboardingWizardModal({
 }: OnboardingWizardModalProps) {
   const [step, setStep] = useState(0);
   const [selectedSource, setSelectedSource] = useState('jsonlog');
+  const [quickUrl, setQuickUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<{ signals: number; tickets: number; err?: string } | null>(null);
+  const directStandaloneStep0 = isStandalone && mode === 'live' && Boolean(onOpenProjectOnboarding) && step === 0;
 
   const baseUrl = useMemo(() => getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:18088'), [open]);
   const currentFmt = useMemo(
@@ -182,19 +186,116 @@ export function OnboardingWizardModal({
       }
     >
       <div className="flex flex-col gap-4 pt-1">
-        <Steps
-          size="small"
-          current={step}
-          onChange={setStep}
-          items={[
-            { title: '选择方式' },
-            { title: '选择接入格式' },
-            { title: '复制发送命令' },
-            { title: '确认第一条结果' },
-          ]}
-        />
+        {!directStandaloneStep0 && (
+          <Steps
+            size="small"
+            current={step}
+            onChange={setStep}
+            items={[
+              { title: '选择方式' },
+              { title: '开始接入' },
+              { title: '复制发送命令' },
+              { title: '确认第一条结果' },
+            ]}
+          />
+        )}
 
-        {step === 0 && (
+        {step === 0 && directStandaloneStep0 && (
+          <div className="flex flex-col gap-3" data-testid="standalone-direct-onboarding">
+            <p className="text-xs text-slate-300 m-0 leading-relaxed">
+              贴上你的服务网址，或从本机端口里选一个，一键开启自动盯梢；出问题会自动建单并弹系统通知。
+            </p>
+            <div className="rounded-[12px] border border-[var(--ops-volt)]/45 bg-white/[0.04] p-3.5 flex flex-col gap-2.5">
+              <label className="text-xs font-semibold text-slate-100" htmlFor="onboarding-quick-url">
+                方式 1：贴网址自动识别
+              </label>
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <Input
+                  id="onboarding-quick-url"
+                  data-testid="onboarding-quick-url"
+                  className="ops-mono"
+                  placeholder="例如：http://127.0.0.1:8080"
+                  value={quickUrl}
+                  onChange={(e) => setQuickUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      markOnboardingDone();
+                      onClose();
+                      onOpenProjectOnboarding?.({ tab: 'probe', initialUrl: quickUrl.trim() || undefined });
+                    }
+                  }}
+                />
+                <Button
+                  type="primary"
+                  icon={<Globe size={13} />}
+                  data-testid="onboarding-quick-start-btn"
+                  onClick={() => {
+                    markOnboardingDone();
+                    onClose();
+                    onOpenProjectOnboarding?.({ tab: 'probe', initialUrl: quickUrl.trim() || undefined });
+                  }}
+                >
+                  开始盯
+                </Button>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                <Button
+                  size="small"
+                  icon={<Radar size={13} />}
+                  data-testid="onboarding-pick-local-btn"
+                  onClick={() => {
+                    markOnboardingDone();
+                    onClose();
+                    onOpenProjectOnboarding?.({ tab: 'discover' });
+                  }}
+                >
+                  方式 2：选本机端口
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    onSwitchMode('demo');
+                    onJumpToView('command');
+                    finish();
+                    onRunDemo?.();
+                  }}
+                >
+                  先看演示（30 秒）
+                </Button>
+              </div>
+            </div>
+            <details className="ops-disclosure" data-testid="onboarding-advanced-protocols">
+              <summary>高级：手动推送日志/指标信号（5 种格式，可选）</summary>
+              <div className="ops-disclosure-body flex flex-col gap-2">
+                <p className="text-[11px] text-slate-400 m-0">
+                  不方便暴露健康接口时，也可让服务把下列格式主动推送给 OpsPilot。
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {FORMAT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.source}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSource(opt.source);
+                        setStep(2);
+                      }}
+                      className="text-left p-2.5 rounded border border-white/10 bg-white/[0.02] hover:border-white/25 transition-colors"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-100">{opt.label}</span>
+                        <span className="text-[10px] font-mono text-slate-400">{opt.source}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 m-0 mt-1">{opt.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </details>
+          </div>
+        )}
+
+        {step === 0 && !directStandaloneStep0 && (
           <div className="flex flex-col gap-3">
             <p className="text-xs text-slate-400 m-0">
               OpsPilot 帮你盯服务故障：出问题自动建单，AI 查现场证据定位原因，危险修复停下来等你确认。你想先怎么开始？
@@ -255,14 +356,16 @@ export function OnboardingWizardModal({
               <Alert
                 type="success"
                 showIcon
-                message="更省事：不用手动抄命令，直接去项目接入页自动发现或粘贴地址探测"
+                message="更省事：不用手动抄命令，直接贴网址或选本机端口即可一键开始盯"
                 action={
                   <Button
                     size="small"
                     type="primary"
+                    data-testid="wizard-go-auto-btn"
                     onClick={() => {
+                      markOnboardingDone();
                       onClose();
-                      onOpenProjectOnboarding();
+                      onOpenProjectOnboarding({ tab: 'probe' });
                     }}
                   >
                     去自动接入
@@ -270,32 +373,37 @@ export function OnboardingWizardModal({
                 }
               />
             )}
-            <p className="text-xs text-slate-400 m-0">
-              不用改你的程序：把下面任意一种信号推过来，故障就会自动建单，AI 拿着现场证据帮你排查。
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {FORMAT_OPTIONS.map((opt) => {
-                const active = opt.source === selectedSource;
-                return (
-                  <button
-                    key={opt.source}
-                    type="button"
-                    onClick={() => setSelectedSource(opt.source)}
-                    className={`text-left p-3 rounded border transition-colors ${
-                      active
-                        ? 'border-[var(--ops-volt)] bg-white/[0.06]'
-                        : 'border-white/10 bg-white/[0.02] hover:border-white/25'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-100">{opt.label}</span>
-                      <span className="text-[10px] font-mono text-slate-400">{opt.source}</span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 m-0 mt-1">{opt.desc}</p>
-                  </button>
-                );
-              })}
-            </div>
+            <details className="ops-disclosure" open={mode === 'demo'}>
+              <summary>高级：手动推送日志/指标信号（5 种格式，可选）</summary>
+              <div className="ops-disclosure-body flex flex-col gap-2">
+                <p className="text-xs text-slate-400 m-0">
+                  不用改你的程序：把下面任意一种信号推过来，故障就会自动建单，AI 拿着现场证据帮你排查。
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {FORMAT_OPTIONS.map((opt) => {
+                    const active = opt.source === selectedSource;
+                    return (
+                      <button
+                        key={opt.source}
+                        type="button"
+                        onClick={() => setSelectedSource(opt.source)}
+                        className={`text-left p-3 rounded border transition-colors ${
+                          active
+                            ? 'border-[var(--ops-volt)] bg-white/[0.06]'
+                            : 'border-white/10 bg-white/[0.02] hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-slate-100">{opt.label}</span>
+                          <span className="text-[10px] font-mono text-slate-400">{opt.source}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 m-0 mt-1">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </details>
           </div>
         )}
 

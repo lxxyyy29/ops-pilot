@@ -99,26 +99,26 @@ const TOOL_DESC: Record<string, string> = {
 };
 
 const LOCK_LEVEL_META: Record<string, { label: string; badgeClass: string }> = {
-  INFRA_CONTAINER: { label: '底层服务 / 容器停了 (INFRA_CONTAINER)', badgeClass: 'ops-badge-danger' },
-  CONFIG: { label: '配置文件有误 (CONFIG)', badgeClass: 'ops-badge-warn' },
-  CODE_LINE: { label: '具体某行代码报错 (CODE_LINE)', badgeClass: 'ops-badge-volt' },
-  RESOURCE: { label: '内存 / 连接数不够 (RESOURCE)', badgeClass: 'ops-badge-warn' },
-  EXTERNAL_DEP: { label: '外部服务连不上 (EXTERNAL_DEP)', badgeClass: 'ops-badge-danger' },
-  INCONCLUSIVE: { label: '暂未发现明显硬故障 (INCONCLUSIVE)', badgeClass: 'ops-badge-neutral' },
+  INFRA_CONTAINER: { label: '底层服务或容器停了', badgeClass: 'ops-badge-danger' },
+  CONFIG: { label: '配置有问题', badgeClass: 'ops-badge-warn' },
+  CODE_LINE: { label: '代码报错', badgeClass: 'ops-badge-volt' },
+  RESOURCE: { label: '资源或依赖响应异常', badgeClass: 'ops-badge-warn' },
+  EXTERNAL_DEP: { label: '外部服务连不上', badgeClass: 'ops-badge-danger' },
+  INCONCLUSIVE: { label: '暂未发现明显硬故障', badgeClass: 'ops-badge-neutral' },
 };
 
 const CONFIDENCE_META: Record<string, { label: string; badgeClass: string }> = {
-  HIGH: { label: '非常确定 (HIGH)', badgeClass: 'ops-badge-ok' },
-  MEDIUM: { label: '大概率是它 (MEDIUM)', badgeClass: 'ops-badge-warn' },
-  LOW: { label: '待进一步确认 (LOW)', badgeClass: 'ops-badge-neutral' },
+  HIGH: { label: '比较确定', badgeClass: 'ops-badge-ok' },
+  MEDIUM: { label: '较可能', badgeClass: 'ops-badge-warn' },
+  LOW: { label: '待进一步确认', badgeClass: 'ops-badge-neutral' },
 };
 
 const ACTION_TYPE_LABEL: Record<string, string> = {
   HITL_CONTAINER_START: '建议启动容器（需你确认）',
   HITL_REMOTE_WEBHOOK: '建议触发服务器恢复接口（需你确认）',
-  CODE_FIX: '需要修改代码 (CODE_FIX · 严禁自动改盘)',
-  CONFIG_FIX: '需要修改配置 (CONFIG_FIX · 严禁自动改盘)',
-  MANUAL_CHECK: '建议人工核查 (MANUAL_CHECK)',
+  CODE_FIX: '需要修改代码（只读定位，不会自动改盘）',
+  CONFIG_FIX: '需要修改配置（只读定位，不会自动改盘）',
+  MANUAL_CHECK: '建议人工核查',
 };
 
 function parseVerdictSafe(raw: string | null | undefined): RcaVerdict | null {
@@ -212,7 +212,7 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const desc = TOOL_DESC[toolName] ?? `检查项目数据（${toolName}）`;
       return {
         category: '查现场',
-        title: `${desc} · ${toolName}`,
+        title: desc,
         nodeClass: 'node-tool',
         body: '只读检查采集运行状态，不修改任何线上数据。',
       };
@@ -223,10 +223,10 @@ function describeEvent(ev: OpsTicketEvent, payload: Record<string, unknown>): {
       const desc = TOOL_DESC[toolName] ?? toolName;
       return {
         category: '现场依据',
-        title: `查到线索：${desc} (证据台账入账)`,
+        title: `查到线索：${desc}`,
         nodeClass: 'node-evidence',
         evidenceId: evId || undefined,
-        body: `已把真实查到的数据记为「${evId || '现场依据'}」（EvidenceLedger），后续结论须以此为准，防止幻觉推断。`,
+        body: `已把真实查到的数据记为「${evId || '现场依据'}」，后续结论须以此为准，防止编造。`,
       };
     }
     case 'rca_report':
@@ -598,7 +598,11 @@ export function AgentTimelineStage({
       <section className="ops-panel justify-center" aria-label="工单排障详情空状态">
         <DashboardEmptyState
           title="尚未选择故障工单"
-          description="请在左侧队列选择一条故障记录，或点击右上角「模拟一次故障」观看 AI 自动取证与排障过程。"
+          description={
+            mode === 'demo'
+              ? '请在左侧队列选择一条演示工单，或点击右上角「模拟一次故障」观看 AI 自动取证与排障过程。'
+              : '请在左侧队列选择一条故障工单查看排查详情；如果还没有工单，可以先到「项目接入与通知」确认已开启自动盯梢。'
+          }
         />
       </section>
     );
@@ -710,11 +714,11 @@ export function AgentTimelineStage({
             className="ops-btn-ghost shrink-0"
             disabled={events.length < 2 || replaying}
             onClick={onSimulateDisconnectReplay}
-            aria-label="测试断网续传 (SSE)"
-            title="测试网络断开重连后，是否会自动补齐漏掉的排查消息（SSE Last-Event-ID 断线续传）"
+            aria-label="测试断网续传"
+            title="测试网络断开重连后，是否会自动补齐漏掉的排查消息"
           >
             <WifiOff size={13} aria-hidden="true" />
-            <span>{replaying ? '正在补发...' : '测试断网续传 (SSE)'}</span>
+            <span>{replaying ? '正在补发...' : '测试断网续传'}</span>
           </button>
         </div>
       </div>
@@ -1089,7 +1093,7 @@ export function AgentTimelineStage({
             ) : (
               <DashboardEmptyState
                 title="暂无排查时间线事件"
-                description="工单尚未产生排查事件流，点击右上角刷新或等待实时 SSE 推送。"
+                description="工单尚未产生排查记录，点击右上角刷新或等待实时推送。"
               />
             )
           ) : (
@@ -1215,7 +1219,7 @@ export function AgentTimelineStage({
             {evidenceList.length === 0 ? (
               <DashboardEmptyState
                 title="暂无已登记的现场证据"
-                description="等待只读检查返回数据后，将自动登记至 EvidenceLedger 台账。"
+                description="等待只读检查返回数据后，将自动登记到这里。"
               />
             ) : (
               evidenceList.map((entry) => (
@@ -1234,7 +1238,6 @@ export function AgentTimelineStage({
                       </h3>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="ops-mono text-[11px] text-ink-3">{entry.toolName}</span>
                       <span className="ops-mono-chip">只读检查</span>
                     </div>
                   </div>

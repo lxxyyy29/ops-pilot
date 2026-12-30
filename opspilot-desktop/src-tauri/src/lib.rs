@@ -1,14 +1,28 @@
+mod desktop_prefs;
 mod dpapi_secrets;
 mod local_backend;
 mod standalone_jvm;
 mod windows_job;
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+
+static QUIT_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+static LAST_TRAY_HINT_SECS: AtomicU64 = AtomicU64::new(0);
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    standalone_jvm::log_desktop_event("event=quit_settings confirmed=true");
+    standalone_jvm::stop_sidecar_jvm();
+    app.exit(0);
+}
 
 /// 切换主窗口显示 / 隐藏（托盘点击、全局快捷键共用）
 fn show_main_window(app: &AppHandle) {
@@ -73,6 +87,9 @@ pub fn run() {
             standalone_jvm::save_llm_settings,
             standalone_jvm::clear_llm_api_key,
             standalone_jvm::set_notify_enabled,
+            desktop_prefs::get_autostart_enabled,
+            desktop_prefs::set_autostart_enabled,
+            quit_app,
         ])
         .setup(|app| {
             // 注册全局快捷键；被其它软件占用时静默忽略，不影响启动
@@ -91,8 +108,23 @@ pub fn run() {
                         show_main_window(app);
                     }
                     "quit" => {
-                        standalone_jvm::stop_sidecar_jvm();
-                        app.exit(0);
+                        if QUIT_DIALOG_OPEN
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                        {
+                            let app_handle = app.clone();
+                            std::thread::spawn(move || {
+                                let confirmed = desktop_prefs::confirm_quit_dialog();
+                                QUIT_DIALOG_OPEN.store(false, Ordering::SeqCst);
+                                if confirmed {
+                                    standalone_jvm::log_desktop_event("event=quit_prompt result=yes");
+                                    standalone_jvm::stop_sidecar_jvm();
+                                    app_handle.exit(0);
+                                } else {
+                                    standalone_jvm::log_desktop_event("event=quit_prompt result=no");
+                                }
+                            });
+                        }
                     }
                     _ => {}
                 })
@@ -117,9 +149,32 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // 关闭窗口时最小化至系统托盘，保持后台告警连接
+                // 关闭窗口时最小化至系统托盘，保持后台告警连接并气泡提醒仍在盯梢
                 let _ = window.hide();
                 api.prevent_close();
+                let now_secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let prev = LAST_TRAY_HINT_SECS.load(Ordering::SeqCst);
+                if now_secs.saturating_sub(prev) >= 10 {
+                    LAST_TRAY_HINT_SECS.store(now_secs, Ordering::SeqCst);
+                    if standalone_jvm::is_notify_enabled() {
+                        let res = window
+                            .app_handle()
+                            .notification()
+                            .builder()
+                            .title("OpsPilot 仍在后台盯梢")
+                            .body("窗口已收起到右下角托盘，服务异常会继续提醒你。右键托盘「退出」将停止监控。")
+                            .show();
+                        match res {
+                            Ok(()) => standalone_jvm::log_desktop_event("event=tray_hide notify=ok"),
+                            Err(err) => standalone_jvm::log_desktop_event(&format!("event=tray_hide notify=err({err})")),
+                        }
+                    } else {
+                        standalone_jvm::log_desktop_event("event=tray_hide notify=muted");
+                    }
+                }
             }
         })
         .build(tauri::generate_context!())

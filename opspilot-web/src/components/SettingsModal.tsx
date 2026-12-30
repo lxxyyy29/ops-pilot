@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Modal, Switch } from 'antd';
+import { Alert, Button, Input, Modal, Popconfirm, Switch } from 'antd';
 import {
   BellRing,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   Github,
   Globe,
   Info,
+  Power,
   RefreshCw,
   Server,
 } from 'lucide-react';
@@ -16,13 +17,16 @@ import {
   APP_VERSION,
   REPO_URL,
   checkForUpdates,
+  getAutostartEnabled,
   getLocalBackendConfig,
   getStandaloneStatus,
   installUpdate,
   isDesktopApp,
   openExternalUrl,
   pickLocalBackendDir,
+  quitDesktopApp,
   resetLocalBackendDir,
+  setAutostartEnabled,
   type BackendDirStatus,
   type StandaloneStatus,
   type UpdateInfo,
@@ -76,6 +80,8 @@ export function SettingsModal({
   const [projectDirStatus, setProjectDirStatus] = useState<BackendDirStatus | null>(null);
   const [standaloneStatus, setStandaloneStatus] = useState<StandaloneStatus | null>(null);
   const [pickingDir, setPickingDir] = useState(false);
+  const [autostartOn, setAutostartOn] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
 
   const hideDockerOnlySections = Boolean(
     isDesktopApp() && standaloneStatus?.available && isStandaloneLoopbackUrl(baseUrl || getApiBaseUrl()),
@@ -95,6 +101,9 @@ export function SettingsModal({
         getLocalBackendConfig()
           .then((cfg) => setProjectDirStatus(cfg))
           .catch(() => setProjectDirStatus(null));
+        getAutostartEnabled()
+          .then((enabled) => setAutostartOn(Boolean(enabled)))
+          .catch(() => setAutostartOn(false));
       }
     }
   }, [open]);
@@ -120,6 +129,19 @@ export function SettingsModal({
       onShowToast?.('已恢复默认项目目录');
     } catch (err) {
       onShowToast?.(err instanceof Error ? err.message : '恢复默认目录失败');
+    }
+  };
+
+  const handleToggleAutostart = async (checked: boolean) => {
+    setAutostartBusy(true);
+    try {
+      const next = await setAutostartEnabled(checked);
+      setAutostartOn(Boolean(next));
+      onShowToast?.(next ? '已开启开机自启' : '已关闭开机自启');
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : '修改开机自启失败');
+    } finally {
+      setAutostartBusy(false);
     }
   };
 
@@ -302,6 +324,29 @@ export function SettingsModal({
               }}
             />
           </div>
+          {isDesktopApp() && (
+            <div className="flex items-start justify-between gap-3 pt-3 mt-3 border-t border-line-1" data-testid="autostart-row">
+              <div className="min-w-0">
+                <div className="ops-settings-title">
+                  <Power size={14} className="text-volt shrink-0" aria-hidden="true" />
+                  <span>开机自动启动</span>
+                </div>
+                <p className="ops-settings-desc">
+                  默认关闭。开启后登录系统会自动打开 OpsPilot 并继续在后台盯梢服务。
+                </p>
+              </div>
+              <Switch
+                size="small"
+                checked={autostartOn}
+                loading={autostartBusy}
+                aria-label="开机自动启动开关"
+                data-testid="autostart-switch"
+                onChange={(checked) => {
+                  void handleToggleAutostart(checked);
+                }}
+              />
+            </div>
+          )}
         </div>
 
         <div className="ops-settings-divider" aria-hidden="true" />
@@ -348,6 +393,20 @@ export function SettingsModal({
               >
                 检查更新
               </Button>
+              {isDesktopApp() && (
+                <Popconfirm
+                  title="彻底退出 OpsPilot？"
+                  description="彻底退出后将停止监控你的服务，期间故障不会再收到提醒。若只是想收起窗口，请关闭设置直接点窗口 ×。"
+                  okText="彻底退出"
+                  cancelText="留在后台"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => void quitDesktopApp()}
+                >
+                  <Button size="small" danger data-testid="settings-quit-app-btn">
+                    彻底退出
+                  </Button>
+                </Popconfirm>
+              )}
             </div>
           </div>
 

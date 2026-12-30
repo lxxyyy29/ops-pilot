@@ -271,14 +271,21 @@ public class ProjectOnboardingService {
             pathsToProbe.putIfAbsent(full, spec);
         }
 
-        // 兜底路由检测：若服务对不存在的随机路径也返回 200 + 相同纯文本（如 "ok"），不要误判为真实监控接口
-        // 同时复用该 404/错误响应参与框架指纹判定，零额外请求
+        // 兜底路由检测：同时探测随机不存在路径与首页 /，防止 catch-all 200 / SPA 误判为真实监控接口
         String canaryPath = "/__opspilot_probe_404_check__";
         String canaryUrl = baseUrl + canaryPath;
+        String rootUrl = baseUrl + "/";
         securityValidator.validateRemoteHttpUrl(canaryUrl, "探测地址");
-        RawHttpResult canaryRaw = doHttpGet(canaryUrl, 1000);
+        securityValidator.validateRemoteHttpUrl(rootUrl, "探测地址");
+        CompletableFuture<RawHttpResult> canaryFuture = CompletableFuture.supplyAsync(() -> doHttpGet(canaryUrl, 1000), executor);
+        CompletableFuture<RawHttpResult> rootFuture = CompletableFuture.supplyAsync(() -> doHttpGet(rootUrl, 1500), executor);
+        RawHttpResult canaryRaw = canaryFuture.join();
+        RawHttpResult rootRaw = rootFuture.join();
         String canaryBody = (canaryRaw.statusCode() >= 200 && canaryRaw.statusCode() < 300 && canaryRaw.body() != null)
                 ? canaryRaw.body().strip()
+                : null;
+        String rootBody = (rootRaw.statusCode() >= 200 && rootRaw.statusCode() < 300 && rootRaw.body() != null)
+                ? rootRaw.body().strip()
                 : null;
 
         // SSRF 校验每一个派生探测地址
@@ -289,7 +296,12 @@ public class ProjectOnboardingService {
         }
 
         List<CompletableFuture<ProbeEvaluation>> futures = validatedEntries.stream()
-                .map(entry -> CompletableFuture.supplyAsync(() -> evaluateProbePath(entry.getKey(), entry.getValue(), canaryBody), executor))
+                .map(entry -> CompletableFuture.supplyAsync(() -> {
+                    if (entry.getKey().equals(rootUrl) && "ROOT".equals(entry.getValue().kind())) {
+                        return evaluateRawProbePath(entry.getKey(), entry.getValue(), rootRaw, canaryBody, null);
+                    }
+                    return evaluateProbePath(entry.getKey(), entry.getValue(), canaryBody, rootBody);
+                }, executor))
                 .toList();
 
         List<ProbeEvaluation> evals = futures.stream().map(CompletableFuture::join).toList();
@@ -413,8 +425,12 @@ public class ProjectOnboardingService {
     private record ProbeEvaluation(UrlProbePathResult result, SignalSample sample) {
     }
 
-    private ProbeEvaluation evaluateProbePath(String url, ProbePathSpec spec, String canaryBody) {
+    private ProbeEvaluation evaluateProbePath(String url, ProbePathSpec spec, String canaryBody, String rootBody) {
         RawHttpResult raw = doHttpGet(url, 2000);
+        return evaluateRawProbePath(url, spec, raw, canaryBody, rootBody);
+    }
+
+    private ProbeEvaluation evaluateRawProbePath(String url, ProbePathSpec spec, RawHttpResult raw, String canaryBody, String rootBody) {
         if (raw.error() != null || raw.statusCode() <= 0) {
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, 0, false, false, false, false, raw.latencyMs(),
@@ -428,6 +444,7 @@ public class ProjectOnboardingService {
         String body = raw.body() == null ? "" : raw.body();
         String trimmed = body.strip();
         boolean matchesCanary = canaryBody != null && !canaryBody.isEmpty() && canaryBody.equals(trimmed);
+        boolean matchesRoot = rootBody != null && !rootBody.isEmpty() && rootBody.equals(trimmed);
         SignalSample sample = new SignalSample(spec.kind(), spec.path(), code, raw.contentType(), raw.headers(), body);
 
         if (authRequired) {
@@ -465,11 +482,10 @@ public class ProjectOnboardingService {
         }
 
         if ("HEALTH".equals(spec.kind())) {
-            boolean isJson = trimmed.startsWith("{");
-            if (matchesCanary && !isJson) {
+            if (matchesCanary) {
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
-                                "HTTP " + code + "（返回与不存在路径相同的兜底文本，不是独立健康接口）"),
+                                "HTTP " + code + "（返回与不存在路径相同的兜底内容，不是独立健康接口）"),
                         sample);
             }
             String healthStatus = detectHealthStatus(body, code, spec.path());
@@ -481,7 +497,7 @@ public class ProjectOnboardingService {
             }
             return new ProbeEvaluation(
                     new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
-                            "HTTP " + code + "（未识别到健康状态字段）"),
+                            "HTTP " + code + "（未识别到明确的健康状态字段）"),
                     sample);
         }
 
@@ -502,7 +518,13 @@ public class ProjectOnboardingService {
             if (matchesCanary) {
                 return new ProbeEvaluation(
                         new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
-                                "HTTP " + code + "（返回与不存在路径相同的兜底文本，不是日志接口）"),
+                                "HTTP " + code + "（返回与不存在路径相同的兜底内容，不是日志接口）"),
+                        sample);
+            }
+            if (matchesRoot) {
+                return new ProbeEvaluation(
+                        new UrlProbePathResult(spec.kind(), url, code, false, false, false, false, raw.latencyMs(),
+                                "HTTP " + code + "（返回与首页相同内容，不是日志接口）"),
                         sample);
             }
             if (code >= 200 && code < 300 && looksLikeLogPayload(trimmed)) {
@@ -594,7 +616,7 @@ public class ProjectOnboardingService {
                 if (r.statusCode() > 0 && !isHtmlResponse(r.contentType(), r.body())) {
                     String bTrim = r.body() == null ? "" : r.body().strip();
                     boolean isJson = bTrim.startsWith("{");
-                    if (!isJson && canaryBody != null && canaryBody.equals(bTrim)) {
+                    if (canaryBody != null && canaryBody.equals(bTrim)) {
                         continue;
                     }
                     String st = detectHealthStatus(r.body(), r.statusCode(), path);
@@ -684,7 +706,7 @@ public class ProjectOnboardingService {
                 "HTTP",
                 primaryEndpoint,
                 null,
-                true,
+                false,
                 List.of(),
                 ""
         ));
@@ -844,6 +866,13 @@ public class ProjectOnboardingService {
         return out.toByteArray();
     }
 
+    private static final Pattern HEALTH_STATUS_TOKEN_PATTERN = Pattern.compile(
+            "(?i)^(ok|up|down|degraded|healthy|unhealthy|out_of_service|pass|passing|warn|warning|serving|alive|error|ready)$");
+    private static final Pattern JSON_LOG_KEY_PATTERN = Pattern.compile(
+            "(?i)\"(logs|lines|entries|events|level|severity|logger|traceback|exception|stacktrace|log)\"\\s*:");
+    private static final Pattern LOG_LEVEL_OR_TIME_PATTERN = Pattern.compile(
+            "(?i)\\b(INFO|WARN|WARNING|ERROR|FATAL|DEBUG|TRACE|EXCEPTION|TRACEBACK)\\b|\\d{4}-\\d{2}-\\d{2}|\\d{2}:\\d{2}:\\d{2}");
+
     private String detectHealthStatus(String body, int statusCode, String path) {
         if (body == null || body.isBlank()) {
             return null;
@@ -857,16 +886,23 @@ public class ProjectOnboardingService {
                 }
                 if (root.has("status") && root.get("status").isTextual()) {
                     String st = root.get("status").asText().trim();
-                    if (!st.isEmpty() && (statusCode >= 200 && statusCode < 400 || statusCode == 503)) {
+                    if (HEALTH_STATUS_TOKEN_PATTERN.matcher(st).matches()
+                            && (statusCode >= 200 && statusCode < 400 || statusCode == 503)) {
                         return st;
                     }
                 }
-                if (statusCode == 200 && (root.has("healthy") || root.has("ok") || root.has("components"))) {
-                    return root.has("healthy") && !root.get("healthy").asBoolean(true) ? "DOWN" : "UP";
+                if (statusCode == 200 || statusCode == 503) {
+                    if (root.has("healthy") && root.get("healthy").isBoolean()) {
+                        return root.get("healthy").asBoolean() ? "UP" : "DOWN";
+                    }
+                    if (root.has("ok") && root.get("ok").isBoolean()) {
+                        return root.get("ok").asBoolean() ? "UP" : "DOWN";
+                    }
+                    if (root.has("components") && root.get("components").isObject()) {
+                        return statusCode == 503 ? "DOWN" : "UP";
+                    }
                 }
-                if (statusCode == 200 && (path.equals("/health") || path.equals("/healthz") || path.equals("/actuator/health"))) {
-                    return "OK";
-                }
+                return null;
             } catch (Exception ignored) {
                 return null;
             }
@@ -878,20 +914,15 @@ public class ProjectOnboardingService {
     }
 
     static boolean looksLikeLogPayload(String trimmed) {
-        if (trimmed == null || trimmed.isBlank()) {
+        if (trimmed == null || trimmed.isBlank() || trimmed.length() < 8) {
             return false;
         }
-        if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-            return trimmed.length() >= 8;
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            return JSON_LOG_KEY_PATTERN.matcher(trimmed).find()
+                    || LOG_LEVEL_OR_TIME_PATTERN.matcher(trimmed).find();
         }
-        if (trimmed.length() < 8) {
-            return false;
-        }
-        boolean hasMarker = Pattern.compile("(?i)\\b(INFO|WARN|WARNING|ERROR|FATAL|DEBUG|TRACE|EXCEPTION|TRACEBACK)\\b")
-                .matcher(trimmed).find();
-        boolean hasTimestamp = Pattern.compile("\\d{4}-\\d{2}-\\d{2}|\\d{2}:\\d{2}:\\d{2}")
-                .matcher(trimmed).find();
-        return hasMarker || hasTimestamp || trimmed.split("\\R").length >= 2;
+        return LOG_LEVEL_OR_TIME_PATTERN.matcher(trimmed).find()
+                || trimmed.split("\\R").length >= 2;
     }
 
     static boolean isPrometheusMetrics(String body) {

@@ -70,7 +70,12 @@ public interface ProjectProbePort {
              * 项目档案中预登记的白名单远端自愈 Webhook 摘要（绝不含 URL、bodyTemplate 或鉴权变量）。
              * 仅用于供诊断 Agent 在定位到可自愈故障时发起 HITL 提案，由人工确认后才调用。
              */
-            List<RemediationWebhookSummary> remediationWebhooks
+            List<RemediationWebhookSummary> remediationWebhooks,
+            /**
+             * 一级根因节点 ID -> 最近一次探测详情（如 "服务在线但健康检查返回 HTTP 503（database timeout）"），
+             * 用于无 LLM 规则兜底时保留真实 HTTP 状态与报错摘要，避免误报"不可达"。
+             */
+            Map<String, String> rootCauseNodeDetails
     ) {
         public ProjectTopologyEvidence(
                 Long projectId,
@@ -84,7 +89,7 @@ public interface ProjectProbePort {
                 List<String> cascadingNodeSummaries,
                 String checkedAt) {
             this(projectId, projectKey, displayName, overallStatus, upCount, totalCount,
-                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt, Map.of(), List.of());
+                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt, Map.of(), List.of(), Map.of());
         }
 
         public ProjectTopologyEvidence(
@@ -101,7 +106,25 @@ public interface ProjectProbePort {
                 Map<String, String> containerNamesByNodeId) {
             this(projectId, projectKey, displayName, overallStatus, upCount, totalCount,
                     rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt,
-                    containerNamesByNodeId, List.of());
+                    containerNamesByNodeId, List.of(), Map.of());
+        }
+
+        public ProjectTopologyEvidence(
+                Long projectId,
+                String projectKey,
+                String displayName,
+                String overallStatus,
+                int upCount,
+                int totalCount,
+                List<String> rootCauseNodeIds,
+                List<String> rootCauseNodeNames,
+                List<String> cascadingNodeSummaries,
+                String checkedAt,
+                Map<String, String> containerNamesByNodeId,
+                List<RemediationWebhookSummary> remediationWebhooks) {
+            this(projectId, projectKey, displayName, overallStatus, upCount, totalCount,
+                    rootCauseNodeIds, rootCauseNodeNames, cascadingNodeSummaries, checkedAt,
+                    containerNamesByNodeId, remediationWebhooks, Map.of());
         }
     }
 

@@ -185,7 +185,7 @@ export function TicketQueuePanel({
               ? '当前条件下暂无匹配工单，可调整筛选或一键重置。'
               : isDemoMode
                 ? '点下面按钮模拟一次故障，30 秒看完 AI 怎么排查、怎么等你确认。'
-                : '真实后端暂未收到匹配工单。可前往「项目接入与通知」检查监控状态，或等待新告警触发。'
+                : '接入服务并开启自动盯梢后，发现异常会自动在这里建单；也可以去「项目接入与通知」检查监控状态。'
           }
           actionLabel={
             hasActiveFilter && onResetFilters

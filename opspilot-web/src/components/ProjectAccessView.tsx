@@ -74,6 +74,7 @@ interface ProjectAccessViewProps {
   onDiagnoseProject: (projectId: number) => void;
   onOpenTicket: (ticketId: number) => void;
   autoOpenCreateSignal?: number;
+  autoOpenRequest?: { seq: number; tab?: 'probe' | 'discover'; initialUrl?: string } | null;
 }
 
 const PROJECT_TYPE_LABELS: Record<string, string> = {
@@ -185,6 +186,7 @@ export function ProjectAccessView({
   onDiagnoseProject,
   onOpenTicket,
   autoOpenCreateSignal = 0,
+  autoOpenRequest = null,
 }: ProjectAccessViewProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -254,14 +256,27 @@ export function ProjectAccessView({
     }
   }, [modalOpen]);
 
-  const openCreateModal = (env: 'local' | 'remote' = 'remote') => {
+  const [autoProbeUrl, setAutoProbeUrl] = useState('');
+  const [autoProbeSeq, setAutoProbeSeq] = useState(0);
+
+  const openCreateModal = (
+    env: 'local' | 'remote' = 'remote',
+    tab: 'probe' | 'discover' | 'manual' = 'probe',
+    initialUrl?: string,
+  ) => {
     if (mode === 'demo') {
       setWalkthroughOpen(true);
       return;
     }
     setEditingId(null);
     setDeployEnv(env);
-    setOnboardTab('probe');
+    setOnboardTab(tab);
+    if (initialUrl && initialUrl.trim()) {
+      setAutoProbeUrl(initialUrl.trim());
+      setAutoProbeSeq((s) => s + 1);
+    } else {
+      setAutoProbeUrl('');
+    }
     setForm(
       env === 'remote'
         ? {
@@ -275,7 +290,7 @@ export function ProjectAccessView({
                 protocol: 'HTTP',
                 endpoint: 'https://你的域名或服务器IP/health',
                 containerName: null,
-                accept4xxAsAlive: true,
+                accept4xxAsAlive: false,
                 dependsOn: [],
                 dockerHint: '',
               },
@@ -322,7 +337,7 @@ export function ProjectAccessView({
                   protocol: 'HTTP',
                   endpoint: 'https://你的域名或服务器IP/health',
                   containerName: null,
-                  accept4xxAsAlive: true,
+                  accept4xxAsAlive: false,
                   dependsOn: [],
                   dockerHint: '',
                 },
@@ -339,15 +354,16 @@ export function ProjectAccessView({
 
   const lastAutoOpenRef = useRef(0);
   useEffect(() => {
-    if (autoOpenCreateSignal > lastAutoOpenRef.current) {
-      lastAutoOpenRef.current = autoOpenCreateSignal;
+    const seq = autoOpenRequest?.seq ?? autoOpenCreateSignal;
+    if (seq > lastAutoOpenRef.current) {
+      lastAutoOpenRef.current = seq;
       if (mode === 'demo') {
         setWalkthroughOpen(true);
       } else {
-        openCreateModal('local');
+        openCreateModal('local', autoOpenRequest?.tab ?? 'probe', autoOpenRequest?.initialUrl);
       }
     }
-  }, [autoOpenCreateSignal, mode]);
+  }, [autoOpenCreateSignal, autoOpenRequest, mode]);
 
   const handleQuickSaveFromOnboarding = async (payload: ProjectUpsertRequest) => {
     await onSaveProject(null, payload);
@@ -485,7 +501,7 @@ export function ProjectAccessView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.projectKey.trim() || !form.displayName.trim()) {
-      setFormError('projectKey 和项目名称不能为空');
+      setFormError('请填写项目代号和项目名称');
       return;
     }
     setSaving(true);
@@ -543,7 +559,7 @@ export function ProjectAccessView({
       protocol: 'HTTP',
       endpoint: 'http://127.0.0.1:8080/actuator/health',
       containerName: '',
-      accept4xxAsAlive: true,
+      accept4xxAsAlive: false,
       dependsOn: [],
       dockerHint: '',
     };
@@ -1777,6 +1793,8 @@ export function ProjectAccessView({
                   onQuickSave={handleQuickSaveFromOnboarding}
                   onApplyDraftToManual={handleApplyProbeDraftToManual}
                   onSwitchToManual={() => setOnboardTab('manual')}
+                  initialUrl={autoProbeUrl}
+                  autoProbeSeq={autoProbeSeq}
                 />
               </div>
             )}
@@ -1900,7 +1918,7 @@ export function ProjectAccessView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
               <div className="ops-field">
                 <label className="ops-field-label" htmlFor="proj-key">
-                  项目英文代号 (projectKey) *
+                  项目代号 *
                 </label>
                 <Input
                   id="proj-key"
@@ -1914,7 +1932,7 @@ export function ProjectAccessView({
 
               <div className="ops-field">
                 <label className="ops-field-label" htmlFor="proj-name">
-                  项目中文名称 *
+                  项目名称 *
                 </label>
                 <Input
                   id="proj-name"
@@ -1927,7 +1945,7 @@ export function ProjectAccessView({
 
               <div className="ops-field">
                 <label className="ops-field-label" htmlFor="proj-type">
-                  项目开发语言 (技术栈)
+                  服务语言
                 </label>
                 <Select
                   id="proj-type"
@@ -1948,7 +1966,7 @@ export function ProjectAccessView({
 
               <div className="ops-field">
                 <label className="ops-field-label" htmlFor="proj-source-mode">
-                  要不要关联代码 (源码定位方式)
+                  关联代码（可选，用于定位报错行）
                 </label>
                 <Select
                   id="proj-source-mode"
@@ -1957,9 +1975,9 @@ export function ProjectAccessView({
                   value={form.sourceMode}
                   onChange={(val) => setForm((p) => ({ ...p, sourceMode: val }))}
                   options={[
-                    { value: 'NONE', label: '不关联代码 (NONE · 纯远端黑盒探测)' },
-                    { value: 'REMOTE_GIT', label: '关联远端 Git 仓库 (REMOTE_GIT · 只读浅克隆)' },
-                    { value: 'LOCAL_PATH', label: '关联本机文件夹 (LOCAL_PATH · 白名单目录)' },
+                    { value: 'NONE', label: '不关联代码（只看运行状态和日志）' },
+                    { value: 'REMOTE_GIT', label: '关联 Git 仓库（只读拉取）' },
+                    { value: 'LOCAL_PATH', label: '关联本机代码文件夹' },
                   ]}
                 />
               </div>
@@ -1967,7 +1985,7 @@ export function ProjectAccessView({
               {form.sourceMode === 'LOCAL_PATH' && (
                 <div className="ops-field">
                   <label className="ops-field-label" htmlFor="proj-repo-root">
-                    本机代码文件夹路径 (repoRoot)
+                    本机代码文件夹
                   </label>
                   <Input
                     id="proj-repo-root"
@@ -1994,7 +2012,7 @@ export function ProjectAccessView({
                   </div>
                   <div className="ops-field">
                     <label className="ops-field-label" htmlFor="proj-git-branch">
-                      代码分支 (gitBranch)
+                      分支名称
                     </label>
                     <Input
                       id="proj-git-branch"
@@ -2005,7 +2023,7 @@ export function ProjectAccessView({
                   </div>
                   <div className="ops-field">
                     <label className="ops-field-label" htmlFor="proj-git-token">
-                      私有仓库只读令牌 (gitAccessToken · 公开仓库留空)
+                      私有仓库只读令牌（公开仓库留空）
                     </label>
                     <Input.Password
                       id="proj-git-token"
@@ -2014,13 +2032,13 @@ export function ProjectAccessView({
                       placeholder={
                         editingProject?.gitTokenConfigured
                           ? '已保存令牌（留空不修改，填新值则替换）'
-                          : '如 GitHub fine-grained PAT，只给该仓库 Contents 只读权限'
+                          : '如 GitHub 只读访问令牌，只给该仓库读取权限'
                       }
                       value={form.gitAccessToken ?? ''}
                       onChange={(e) => setForm((p) => ({ ...p, gitAccessToken: e.target.value }))}
                     />
                     <span className="text-xs text-ink-3">
-                      令牌以 AES-256-GCM 密文存服务端，永不回显、不进日志与证据链；克隆时经环境变量注入，不出现在命令参数里。请用最小只读权限、可随时撤销的专用令牌，不要填账号密码。
+                      令牌加密保存，不会回显、不进日志；请使用最小只读权限的专用令牌，不要填账号密码。
                     </span>
                     {editingProject?.gitTokenConfigured && (
                       <Checkbox
@@ -2038,7 +2056,7 @@ export function ProjectAccessView({
 
               <div className="ops-field">
                 <label className="ops-field-label" htmlFor="proj-base-pkg">
-                  代码包名或目录前缀 (basePackage · 选填)
+                  代码目录前缀（可选）
                 </label>
                 <Input
                   id="proj-base-pkg"
@@ -2075,78 +2093,81 @@ export function ProjectAccessView({
               </div>
             </div>
 
-            {/* 服务器信号配置：health/logs/metrics 地址 + 采集方式 */}
-            <div className="flex flex-col gap-3 p-3 rounded-[10px] bg-code border border-line-1">
-              <span className="ops-field-label text-ink-2">
-                服务器信号配置（选填）：填了 health/metrics 后巡检与深度检查自动拉取；logs 地址自动登记为远端日志源
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="proj-signal-server">服务器地址 (serverBaseUrl)</label>
-                  <Input id="proj-signal-server" className="ops-mono" placeholder="https://你的服务器域名 或 http://IP:端口"
-                    value={form.signalConfig?.serverBaseUrl ?? ''}
-                    onChange={(e) => updateSignalConfig({ serverBaseUrl: e.target.value })} />
-                </div>
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="proj-signal-health">健康检查地址 (healthUrl)</label>
-                  <Input id="proj-signal-health" className="ops-mono" placeholder="https://…/actuator/health 或 /health"
-                    value={form.signalConfig?.healthUrl ?? ''}
-                    onChange={(e) => updateSignalConfig({ healthUrl: e.target.value })} />
-                </div>
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="proj-signal-logs">日志地址 (logsUrl)</label>
-                  <Input id="proj-signal-logs" className="ops-mono" placeholder="https://…/logs/tail（返回最近日志文本）"
-                    value={form.signalConfig?.logsUrl ?? ''}
-                    onChange={(e) => updateSignalConfig({ logsUrl: e.target.value })} />
-                </div>
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="proj-signal-metrics">指标地址 (metricsUrl)</label>
-                  <Input id="proj-signal-metrics" className="ops-mono" placeholder="https://…/actuator/prometheus 或 /metrics"
-                    value={form.signalConfig?.metricsUrl ?? ''}
-                    onChange={(e) => updateSignalConfig({ metricsUrl: e.target.value })} />
-                </div>
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="proj-signal-mode">采集方式</label>
-                  <Select id="proj-signal-mode" className="w-full"
-                    getPopupContainer={(node) => node.parentElement ?? document.body}
-                    value={form.signalConfig?.collectMode ?? 'PULL'}
-                    onChange={(val) => updateSignalConfig({ collectMode: val })}
-                    options={[
-                      { value: 'PULL', label: 'OpsPilot 定时拉取 (PULL · 上面三个地址)' },
-                      { value: 'PUSH', label: '服务器定时转发 (PUSH · POST 到 OpsPilot /api/ingest)' },
-                    ]} />
-                </div>
-                <div className="ops-field">
-                  <label className="ops-field-label" htmlFor="proj-signal-source">转发格式 (ingestSource · PUSH 时用)</label>
-                  <Select id="proj-signal-source" className="w-full"
-                    getPopupContainer={(node) => node.parentElement ?? document.body}
-                    value={form.signalConfig?.ingestSource ?? 'health'}
-                    onChange={(val) => updateSignalConfig({ ingestSource: val })}
-                    options={[
-                      { value: 'health', label: 'health（健康状态）' },
-                      { value: 'jsonlog', label: 'jsonlog（JSON 日志）' },
-                      { value: 'prometheus', label: 'prometheus（指标文本）' },
-                      { value: 'docker', label: 'docker（容器事件）' },
-                      { value: 'change', label: 'change（发布/变更）' },
-                      { value: 'k8s', label: 'k8s（K8s 事件）' },
-                      { value: 'otlp', label: 'otlp（OpenTelemetry）' },
-                    ]} />
-                </div>
-              </div>
-              <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-xs text-ink-3">采集间隔（秒）：</span>
-                <InputNumber min={15} max={3600} size="small" className="ops-mono w-24"
-                  value={form.signalConfig?.intervalSec ?? 60}
-                  onChange={(val) => updateSignalConfig({ intervalSec: Number(val) || 60 })} />
-                <Button size="small" loading={signalChecking} onClick={() => void handleSignalSelfCheck()}>
-                  连通性自检
-                </Button>
+            {/* 高级：服务器信号配置折叠区 */}
+            <details className="ops-disclosure">
+              <summary>高级：监控地址与信号上报方式（选填）</summary>
+              <div className="ops-disclosure-body flex flex-col gap-3">
                 <span className="text-xs text-ink-3">
-                  PUSH 需在「通用信号接入」签发 API Key，服务器带 X-OpsPilot-Api-Key 定时转发（见 docs/云端部署.md）。
+                  填写健康检查或指标地址后，巡检与排查会自动拉取；日志地址会自动登记为远端日志源。
                 </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-signal-server">服务根地址</label>
+                    <Input id="proj-signal-server" className="ops-mono" placeholder="https://你的域名 或 http://IP:端口"
+                      value={form.signalConfig?.serverBaseUrl ?? ''}
+                      onChange={(e) => updateSignalConfig({ serverBaseUrl: e.target.value })} />
+                  </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-signal-health">健康检查地址</label>
+                    <Input id="proj-signal-health" className="ops-mono" placeholder="https://…/actuator/health 或 /health"
+                      value={form.signalConfig?.healthUrl ?? ''}
+                      onChange={(e) => updateSignalConfig({ healthUrl: e.target.value })} />
+                  </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-signal-logs">日志读取地址</label>
+                    <Input id="proj-signal-logs" className="ops-mono" placeholder="https://…/logs/tail（返回最近日志文本）"
+                      value={form.signalConfig?.logsUrl ?? ''}
+                      onChange={(e) => updateSignalConfig({ logsUrl: e.target.value })} />
+                  </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-signal-metrics">监控指标地址</label>
+                    <Input id="proj-signal-metrics" className="ops-mono" placeholder="https://…/actuator/prometheus 或 /metrics"
+                      value={form.signalConfig?.metricsUrl ?? ''}
+                      onChange={(e) => updateSignalConfig({ metricsUrl: e.target.value })} />
+                  </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-signal-mode">采集方式</label>
+                    <Select id="proj-signal-mode" className="w-full"
+                      getPopupContainer={(node) => node.parentElement ?? document.body}
+                      value={form.signalConfig?.collectMode ?? 'PULL'}
+                      onChange={(val) => updateSignalConfig({ collectMode: val })}
+                      options={[
+                        { value: 'PULL', label: '定时去查（主动拉取上面地址）' },
+                        { value: 'PUSH', label: '由服务主动发过来（推送上报）' },
+                      ]} />
+                  </div>
+                  <div className="ops-field">
+                    <label className="ops-field-label" htmlFor="proj-signal-source">推送数据格式（主动上报时用）</label>
+                    <Select id="proj-signal-source" className="w-full"
+                      getPopupContainer={(node) => node.parentElement ?? document.body}
+                      value={form.signalConfig?.ingestSource ?? 'health'}
+                      onChange={(val) => updateSignalConfig({ ingestSource: val })}
+                      options={[
+                        { value: 'health', label: '健康状态' },
+                        { value: 'jsonlog', label: 'JSON 日志' },
+                        { value: 'prometheus', label: '监控指标文本' },
+                        { value: 'docker', label: '容器事件' },
+                        { value: 'change', label: '发布/变更记录' },
+                        { value: 'k8s', label: 'Kubernetes 事件' },
+                        { value: 'otlp', label: '链路追踪（OTLP）' },
+                      ]} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="text-xs text-ink-3">采集间隔（秒）：</span>
+                  <InputNumber min={15} max={3600} size="small" className="ops-mono w-24"
+                    value={form.signalConfig?.intervalSec ?? 60}
+                    onChange={(val) => updateSignalConfig({ intervalSec: Number(val) || 60 })} />
+                  <Button size="small" loading={signalChecking} onClick={() => void handleSignalSelfCheck()}>
+                    连通性自检
+                  </Button>
+                  <span className="text-xs text-ink-3">
+                    主动上报需先在「AI 凭证与审计」签发凭证。
+                  </span>
+                </div>
+                {signalCheck && <span className="text-xs text-ink-2">{signalCheck}</span>}
               </div>
-              {signalCheck && <span className="text-xs text-ink-2">{signalCheck}</span>}
-            </div>
+            </details>
 
             {/* 服务列表编辑器 */}
             <div className="flex flex-col gap-2">
@@ -2265,8 +2286,7 @@ export function ProjectAccessView({
             {/* 高级配置折叠区：日志源 & 远端自愈 Webhook */}
             <details className="ops-disclosure">
               <summary>
-                高级配置（选填）：配置报错日志来源（{form.logSources.length}）与服务器一键恢复接口（白名单恢复接口（需你确认） ·{' '}
-                {form.remediationWebhooks.length}）
+                高级：报错日志来源（{form.logSources.length}）与一键恢复接口（{form.remediationWebhooks.length}，需你确认）
               </summary>
               <div className="ops-disclosure-body flex flex-col gap-4">
                 <div className="flex flex-col gap-2">

@@ -130,6 +130,12 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                 containerNamesByNodeId.put(comp.id(), comp.containerName().trim());
             }
         }
+        Map<String, String> rootCauseNodeDetails = new LinkedHashMap<>();
+        for (ComponentHealthStatus comp : snap.rootCauseCandidates()) {
+            if (comp.id() != null && comp.detail() != null && !comp.detail().isBlank()) {
+                rootCauseNodeDetails.put(comp.id(), comp.detail().trim());
+            }
+        }
         ProjectProfileDto profile = projectService.getProject(projectId);
         List<RemediationWebhookSummary> webhooks = profile.remediationWebhooks() == null
                 ? List.of()
@@ -155,7 +161,8 @@ public class ProjectProbeAdapter implements ProjectProbePort {
                 cascadingSummaries,
                 snap.checkedAt(),
                 containerNamesByNodeId,
-                webhooks
+                webhooks,
+                rootCauseNodeDetails
         );
     }
 

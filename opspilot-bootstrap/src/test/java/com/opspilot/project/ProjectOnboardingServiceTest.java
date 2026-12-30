@@ -432,6 +432,62 @@ class ProjectOnboardingServiceTest {
         assertThat(safeHeaders).containsOnlyKeys("server");
     }
 
+    @Test
+    void probeUrlShouldRejectCatchAll200JsonAndSameRootLogsAndDefaultAccept4xxFalse() throws Exception {
+        HttpServer catchAllJson = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int jsonPort = catchAllJson.getAddress().getPort();
+        HttpServer fakeHome = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int homePort = fakeHome.getAddress().getPort();
+        try {
+            catchAllJson.createContext("/", ex -> {
+                byte[] body = "{\"service\":\"spa\",\"ok\":true,\"message\":\"hello\"}".getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, body.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+            catchAllJson.start();
+
+            fakeHome.createContext("/", ex -> {
+                String path = ex.getRequestURI().getPath();
+                int code = 404;
+                byte[] body = "{\"detail\":\"Not Found\"}".getBytes(StandardCharsets.UTF_8);
+                if ("/".equals(path) || "/actuator/health".equals(path) || "/health".equals(path) || "/logs/tail".equals(path)) {
+                    code = 200;
+                    body = "{\"page\":\"home\",\"routes\":[\"/health\"]}".getBytes(StandardCharsets.UTF_8);
+                }
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(code, body.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+            fakeHome.start();
+
+            ProjectOnboardingService service = new ProjectOnboardingService(
+                    securityValidator, new SafeCommandRunner(), objectMapper);
+
+            UrlProbeResponse catchRes = service.probeUrl("http://127.0.0.1:" + jsonPort);
+            assertThat(catchRes.reachable()).isTrue();
+            assertThat(catchRes.overallVerdict()).isEqualTo("PARTIAL");
+            assertThat(catchRes.probedPaths()).allMatch(p -> !p.matched());
+            assertThat(catchRes.draft().signalConfig().healthUrl()).isNull();
+            assertThat(catchRes.draft().signalConfig().logsUrl()).isNull();
+            assertThat(catchRes.draft().topology()).hasSize(1);
+            assertThat(catchRes.draft().topology().get(0).accept4xxAsAlive()).isFalse();
+
+            UrlProbeResponse homeRes = service.probeUrl("http://127.0.0.1:" + homePort);
+            assertThat(homeRes.reachable()).isTrue();
+            assertThat(homeRes.overallVerdict()).isEqualTo("PARTIAL");
+            assertThat(homeRes.probedPaths()).allMatch(p -> !p.matched());
+            assertThat(homeRes.draft().topology().get(0).accept4xxAsAlive()).isFalse();
+        } finally {
+            catchAllJson.stop(0);
+            fakeHome.stop(0);
+        }
+    }
+
     private static boolean pathContains(UrlProbePathResult p, String token) {
         return p.url() != null && p.url().contains(token);
     }

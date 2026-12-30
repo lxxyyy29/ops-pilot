@@ -254,12 +254,25 @@ public class RcaVerdictSynthesizer {
                 && hasDownRootNodes
                 && metrics != null
                 && metrics.actuatorReachable();
+        String rootProbeDetail = joinRootNodeDetails(topology);
+        boolean topologyShowsHttpError = primaryDownContainer == null
+                && hasDownRootNodes
+                && looksLikeReachableHttpError(rootProbeDetail);
         boolean faultFlagOn = metrics != null && metrics.keyMetrics() != null
                 && metrics.keyMetrics().entrySet().stream()
                 .anyMatch(e -> (e.getKey().equals("fault_enabled") || e.getKey().endsWith("_fault_enabled"))
                         && "1".equals(e.getValue() != null ? e.getValue().trim() : ""));
 
-        if (healthReachableButDown) {
+        if (healthReachableButDown || topologyShowsHttpError) {
+            String probeHttpLabel = extractHttpErrorLabel(rootProbeDetail);
+            String httpErrorStatus;
+            if (metrics != null && metrics.actuatorReachable() && metrics.actuatorStatus() != null) {
+                httpErrorStatus = !"异常".equals(probeHttpLabel) && !metrics.actuatorStatus().contains(probeHttpLabel.replace("HTTP ", ""))
+                        ? probeHttpLabel + "（" + metrics.actuatorStatus() + "）"
+                        : metrics.actuatorStatus();
+            } else {
+                httpErrorStatus = probeHttpLabel;
+            }
             if (topException != null) {
                 if (isLikelyConfigError(topException)) {
                     lockLevel = RcaVerdict.LEVEL_CONFIG;
@@ -282,18 +295,20 @@ public class RcaVerdictSynthesizer {
                         : RcaVerdict.CONF_MEDIUM;
                 target = topException.sourceFile() != null && !topException.sourceFile().isBlank()
                         ? topException.sourceFile() + (topException.lineNumber() != null ? ":" + topException.lineNumber() : "")
-                        : String.join("、", topology.rootCauseNodeNames()) + " (" + topException.exceptionType() + ")";
+                        : String.join("、", topology.rootCauseNodeNames()) + "（" + topException.exceptionType() + "）";
                 StringBuilder s = new StringBuilder();
-                s.append("服务端口可达，但健康检查返回 ").append(metrics.actuatorStatus() != null ? metrics.actuatorStatus() : "DOWN")
+                s.append("服务端口可达，但健康检查返回 ").append(httpErrorStatus)
                         .append("（非容器停止或端口不可达");
-                if (metricsEvId != null) s.append("，依据 [").append(metricsEvId).append("]");
+                if (!rootProbeDetail.isBlank() && metricsEvId == null) {
+                    s.append("：").append(truncate(rootProbeDetail, 120));
+                }
+                String primaryEv = metricsEvId != null ? metricsEvId : topologyEvId;
+                if (primaryEv != null) s.append("，依据 [").append(primaryEv).append("]");
                 s.append("）");
                 if (faultFlagOn) {
-                    s.append("，且指标 fault_enabled=1");
+                    s.append("，且检测到 fault_enabled=1");
                 }
-                s.append("；日志源 ").append(topException.sourceName())
-                        .append("（").append(topException.language()).append("）捕获根异常 ")
-                        .append(topException.exceptionType());
+                s.append("；日志中捕获报错 ").append(topException.exceptionType());
                 if (topException.rootMessage() != null && !topException.rootMessage().isBlank()) {
                     s.append("：").append(truncate(topException.rootMessage(), 140));
                 }
@@ -306,29 +321,32 @@ public class RcaVerdictSynthesizer {
                 summary = s.toString();
                 actionSummary = switch (actionType) {
                     case RcaVerdict.ACTION_CODE_FIX ->
-                            "请核查 " + target + " 处理根异常 `" + topException.exceptionType() + "`（系统严禁自动改盘，仅提供只读定位建议）。";
+                            "请核查 " + target + " 处理报错 " + topException.exceptionType() + "（系统只读定位，不会自动修改代码）。";
                     case RcaVerdict.ACTION_CONFIG_FIX ->
-                            "请检查故障开关 fault_enabled 或相关配置项，修复/复位后重新执行巡检确认恢复。";
+                            "请检查相关配置项，修复或复位后重新检查是否恢复。";
                     default ->
-                            "进程存活但应用自检异常，请优先排查日志指出的数据库/锁/连接池问题"
-                                    + (faultFlagOn ? "并确认 fault_enabled=1 是否为演练注入" : "") + "。";
+                            "服务进程还在运行但返回异常，请优先排查上述报错涉及的数据库、超时或依赖问题"
+                                    + (faultFlagOn ? "，并确认故障开关是否已复位" : "") + "。";
                 };
             } else {
                 lockLevel = faultFlagOn ? RcaVerdict.LEVEL_CONFIG : RcaVerdict.LEVEL_RESOURCE;
                 confidence = RcaVerdict.CONF_MEDIUM;
                 target = String.join("、", topology.rootCauseNodeNames());
                 StringBuilder s = new StringBuilder();
-                s.append("服务端口可达，但健康检查返回 ").append(metrics.actuatorStatus() != null ? metrics.actuatorStatus() : "DOWN")
+                s.append("服务端口可达，但健康检查返回 ").append(httpErrorStatus)
                         .append("（在线 ").append(topology.upCount()).append("/").append(topology.totalCount());
+                if (!rootProbeDetail.isBlank()) {
+                    s.append("，").append(truncate(rootProbeDetail, 140));
+                }
                 if (topologyEvId != null) s.append("，依据 [").append(topologyEvId).append("]");
-                if (metricsEvId != null) s.append("、[") .append(metricsEvId).append("]");
+                if (metricsEvId != null) s.append("、[").append(metricsEvId).append("]");
                 s.append("）");
-                if (faultFlagOn) s.append("，指标 fault_enabled=1");
+                if (faultFlagOn) s.append("，且检测到 fault_enabled=1");
                 s.append("，非端口不可达或容器停止。");
                 summary = s.toString();
                 actionType = faultFlagOn ? RcaVerdict.ACTION_CONFIG_FIX : RcaVerdict.ACTION_MANUAL_CHECK;
-                actionSummary = "请排查应用健康检查组件状态"
-                        + (faultFlagOn ? "并确认故障开关 fault_enabled=1" : "") + "，修复后复查。";
+                actionSummary = "服务进程在线但自检报错，请结合上方返回内容排查依赖或配置"
+                        + (faultFlagOn ? "并确认故障开关是否已复位" : "") + "，修复后复查。";
                 codeLoc = null;
             }
         } else if (primaryDownContainer != null || hasDownRootNodes) {
@@ -405,18 +423,54 @@ public class RcaVerdictSynthesizer {
                                 : "建议核对容器退出日志后，通过 HITL 审批启动容器 `" + primaryDownContainer.containerName() + "` 并由 VerifierAgent 复查翻绿。");
             } else {
                 target = String.join("、", topology.rootCauseNodeNames());
-                StringBuilder s = new StringBuilder();
-                s.append("拓扑依赖归约锁定一级根因节点为 ").append(target)
-                        .append(" 不可达（在线 ").append(topology.upCount()).append("/").append(topology.totalCount())
-                        .append("，依据 [").append(topologyEvId).append("]）");
-                if (supportingException != null && exceptionEvId != null) {
-                    s.append("，同时提取到根异常 ").append(supportingException.exceptionType())
-                            .append("（依据 [").append(exceptionEvId).append("]）");
+                RootExceptionEvidence fallbackEx = supportingException != null ? supportingException : topException;
+                boolean exShowsHttpOrTimeout = fallbackEx != null && exceptionShowsServiceResponded(fallbackEx);
+                if (exShowsHttpOrTimeout) {
+                    if (isLikelyConfigError(fallbackEx)) {
+                        lockLevel = RcaVerdict.LEVEL_CONFIG;
+                        actionType = RcaVerdict.ACTION_CONFIG_FIX;
+                    } else if (isLikelyResourceError(fallbackEx)) {
+                        lockLevel = RcaVerdict.LEVEL_RESOURCE;
+                        actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                    } else {
+                        lockLevel = RcaVerdict.LEVEL_EXTERNAL_DEP;
+                        actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                    }
+                    StringBuilder s = new StringBuilder();
+                    s.append(target).append(" 状态异常（在线 ").append(topology.upCount()).append("/").append(topology.totalCount())
+                            .append("，依据 [").append(topologyEvId).append("]），日志捕获报错 ")
+                            .append(fallbackEx.exceptionType());
+                    if (fallbackEx.rootMessage() != null && !fallbackEx.rootMessage().isBlank()) {
+                        s.append("：").append(truncate(fallbackEx.rootMessage(), 140));
+                    }
+                    if (exceptionEvId != null) {
+                        s.append("（依据 [").append(exceptionEvId).append("]）");
+                    }
+                    s.append("，请优先排查该报错原因（非单纯端口未启动）。");
+                    summary = s.toString();
+                    actionSummary = "请根据日志报错优先检查对应的数据库、超时或依赖问题，修复后重新检查。";
+                } else {
+                    StringBuilder s = new StringBuilder();
+                    s.append("排查确认主要异常节点为 ").append(target);
+                    if (!rootProbeDetail.isBlank()) {
+                        s.append("（").append(truncate(rootProbeDetail, 120)).append("，");
+                    } else {
+                        s.append(" 不可达（");
+                    }
+                    s.append("在线 ").append(topology.upCount()).append("/").append(topology.totalCount())
+                            .append("，依据 [").append(topologyEvId).append("]）");
+                    if (supportingException != null && exceptionEvId != null) {
+                        s.append("，同时捕获报错 ").append(supportingException.exceptionType());
+                        if (supportingException.rootMessage() != null && !supportingException.rootMessage().isBlank()) {
+                            s.append("：").append(truncate(supportingException.rootMessage(), 120));
+                        }
+                        s.append("（依据 [").append(exceptionEvId).append("]）");
+                    }
+                    s.append("。");
+                    summary = s.toString();
+                    actionType = RcaVerdict.ACTION_MANUAL_CHECK;
+                    actionSummary = "优先检查并恢复 " + target + " 的进程或端口监听，再复查受影响的上游服务。";
                 }
-                s.append("。");
-                summary = s.toString();
-                actionType = RcaVerdict.ACTION_MANUAL_CHECK;
-                actionSummary = "优先检查并恢复一级根因节点 " + target + " 的进程/端口监听，再复查受阻塞的上游服务。";
             }
         } else if (topException != null) {
             boolean isConfigError = isLikelyConfigError(topException);
@@ -499,24 +553,25 @@ public class RcaVerdictSynthesizer {
 
         StringBuilder report = new StringBuilder();
         if (triggerReason != null && !triggerReason.isBlank()) {
-            report.append("【规则引擎深度锁定降级报告（RULE_DEGRADED）】\n");
-            report.append("- 降级原因：").append(triggerReason).append("\n");
+            report.append("【规则排查结论（未用 AI）】\n");
+            report.append("- 说明：").append(humanizeTriggerReason(triggerReason)).append("\n");
         } else {
-            report.append("【通用项目深度故障锁定报告】\n");
+            report.append("【项目排查结论】\n");
         }
-        report.append("- 锁定层级：").append(lockLevel).append("（置信度：").append(confidence).append("）\n");
-        report.append("- 一级根因对象：").append(target).append("\n");
+        report.append("- 问题类型：").append(humanizeLockLevel(lockLevel))
+                .append("（把握程度：").append(humanizeConfidence(confidence)).append("）\n");
+        report.append("- 主要故障对象：").append(target).append("\n");
         report.append("- 核心结论：").append(summary).append("\n");
         if (!cascading.isEmpty()) {
-            report.append("- 连带受影响节点（").append(cascading.size()).append(" 个）：")
+            report.append("- 受连带影响的服务（").append(cascading.size()).append(" 个）：")
                     .append(String.join("；", cascading)).append("\n");
         }
         if (codeLoc != null && codeLoc.file() != null) {
-            report.append("- 源码/配置定位：").append(codeLoc.file())
+            report.append("- 代码/配置位置：").append(codeLoc.file())
                     .append(codeLoc.line() != null ? ":" + codeLoc.line() : "")
                     .append("（").append(codeLoc.language()).append("）\n");
         }
-        report.append("- 最小修复建议：[").append(actionType).append("] ").append(actionSummary);
+        report.append("- 建议操作：").append(humanizeActionType(actionType)).append(" · ").append(actionSummary);
 
         return new DeterministicProjectDiagnosis(verdict, toJson(verdict), report.toString());
     }
@@ -842,6 +897,106 @@ public class RcaVerdictSynthesizer {
 
     private static String blankToNull(String val) {
         return (val == null || val.isBlank()) ? null : val.trim();
+    }
+
+    public static String humanizeTriggerReason(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "未填 AI Key（去设置填，可选）";
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.contains("opspilot_llm_api_key") || lower.contains("未填 ai key") || lower.contains("未配置密钥") || lower.contains("api key")) {
+            return "未填 AI Key（去设置填，可选）";
+        }
+        if (lower.contains("circuit") || lower.contains("熔断") || lower.contains("open 态")) {
+            return "AI 服务暂时不可用，已自动改用本地规则排查";
+        }
+        if (lower.contains("http 401") || lower.contains("401")) {
+            return "AI Key 无效或已过期，请到设置里检查";
+        }
+        if (lower.contains("http 429") || lower.contains("429") || lower.contains("限流")) {
+            return "AI 服务请求太频繁，已自动改用本地规则排查";
+        }
+        return raw.replace("OPSPILOT_LLM_API_KEY", "AI Key")
+                .replace("RULE_DEGRADED", "规则兜底");
+    }
+
+    private static String humanizeLockLevel(String level) {
+        if (level == null) return "待进一步确认";
+        return switch (level) {
+            case RcaVerdict.LEVEL_INFRA_CONTAINER -> "底层服务或容器异常";
+            case RcaVerdict.LEVEL_CONFIG -> "配置问题";
+            case RcaVerdict.LEVEL_CODE_LINE -> "代码报错";
+            case RcaVerdict.LEVEL_RESOURCE -> "资源或依赖响应异常";
+            case RcaVerdict.LEVEL_EXTERNAL_DEP -> "外部依赖异常";
+            default -> "暂未发现明显硬故障";
+        };
+    }
+
+    private static String humanizeConfidence(String confidence) {
+        if (confidence == null) return "待确认";
+        return switch (confidence) {
+            case RcaVerdict.CONF_HIGH -> "比较确定";
+            case RcaVerdict.CONF_MEDIUM -> "较可能";
+            default -> "待进一步确认";
+        };
+    }
+
+    private static String humanizeActionType(String actionType) {
+        if (actionType == null) return "建议人工检查";
+        return switch (actionType) {
+            case RcaVerdict.ACTION_HITL_CONTAINER_START -> "建议启动容器（需你确认）";
+            case RcaVerdict.ACTION_HITL_REMOTE_WEBHOOK -> "建议执行恢复接口（需你确认）";
+            case RcaVerdict.ACTION_CODE_FIX -> "需要修改代码";
+            case RcaVerdict.ACTION_CONFIG_FIX -> "需要检查配置";
+            default -> "建议人工检查";
+        };
+    }
+
+    private static String joinRootNodeDetails(ProjectTopologyEvidence topology) {
+        if (topology == null || topology.rootCauseNodeDetails() == null || topology.rootCauseNodeDetails().isEmpty()) {
+            return "";
+        }
+        List<String> list = new ArrayList<>();
+        for (String v : topology.rootCauseNodeDetails().values()) {
+            if (v != null && !v.isBlank()) {
+                list.add(v.trim());
+            }
+        }
+        return String.join("；", list);
+    }
+
+    private static boolean looksLikeReachableHttpError(String detail) {
+        if (detail == null || detail.isBlank()) return false;
+        return detail.contains("服务在线但")
+                || detail.contains("健康检查返回 HTTP")
+                || detail.contains("响应异常（HTTP")
+                || detail.contains("HTTP 503")
+                || detail.contains("HTTP 500")
+                || detail.contains("HTTP 502")
+                || detail.contains("HTTP 504");
+    }
+
+    private static String extractHttpErrorLabel(String detail) {
+        if (detail == null || detail.isBlank()) return "异常";
+        Matcher m = Pattern.compile("HTTP\\s*(\\d{3})").matcher(detail);
+        if (m.find()) {
+            return "HTTP " + m.group(1);
+        }
+        return "异常";
+    }
+
+    private static boolean exceptionShowsServiceResponded(RootExceptionEvidence ex) {
+        String combined = ((ex.exceptionType() != null ? ex.exceptionType() : "") + " "
+                + (ex.rootMessage() != null ? ex.rootMessage() : "")).toLowerCase(Locale.ROOT);
+        return combined.contains("503")
+                || combined.contains("500")
+                || combined.contains("502")
+                || combined.contains("504")
+                || combined.contains("timeout")
+                || combined.contains("timed out")
+                || combined.contains("database")
+                || combined.contains("sql")
+                || combined.contains("pool exhausted");
     }
 
     private static String truncate(String s, int maxLen) {

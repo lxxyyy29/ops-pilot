@@ -67,7 +67,7 @@ function buildDraftRequestFromDiscovered(
         protocol: item.protocol || 'HTTP',
         endpoint,
         containerName: item.containerName,
-        accept4xxAsAlive: true,
+        accept4xxAsAlive: false,
         dependsOn: [],
         dockerHint: item.containerName ? `docker start ${item.containerName}` : '',
       },
@@ -363,6 +363,8 @@ interface SmartProbePanelProps {
   onQuickSave: (payload: ProjectUpsertRequest) => Promise<void>;
   onApplyDraftToManual: (res: UrlProbeResponse, overrideProjectType?: string) => void;
   onSwitchToManual: () => void;
+  initialUrl?: string;
+  autoProbeSeq?: number;
 }
 
 function summarizeProbeRow(
@@ -406,8 +408,10 @@ export function SmartProbePanel({
   onQuickSave,
   onApplyDraftToManual,
   onSwitchToManual,
+  initialUrl = '',
+  autoProbeSeq = 0,
 }: SmartProbePanelProps) {
-  const [urlInput, setUrlInput] = useState('');
+  const [urlInput, setUrlInput] = useState(initialUrl);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -421,10 +425,10 @@ export function SmartProbePanel({
 
   const isTypeConfident = Boolean(result && (result.typeConfident ?? result.inferredProjectType !== 'GENERIC'));
 
-  const handleProbe = async () => {
-    const trimmed = urlInput.trim();
+  const runProbeFor = useCallback(async (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
     if (!trimmed) {
-      setUrlError('请先粘贴服务地址，例如 https://api.example.com 或 http://demo-service:18080');
+      setUrlError('请先粘贴服务地址，例如 https://api.example.com 或 http://127.0.0.1:8080');
       return;
     }
     setUrlError(null);
@@ -446,7 +450,18 @@ export function SmartProbePanel({
     } finally {
       setProbing(false);
     }
+  }, [onProbeUrl]);
+
+  const handleProbe = async () => {
+    await runProbeFor(urlInput);
   };
+
+  useEffect(() => {
+    if (autoProbeSeq > 0 && initialUrl.trim()) {
+      setUrlInput(initialUrl);
+      void runProbeFor(initialUrl);
+    }
+  }, [autoProbeSeq, initialUrl, runProbeFor]);
 
   const handleConfirmProbe = async () => {
     if (!result?.draft) return;
@@ -538,7 +553,7 @@ export function SmartProbePanel({
             </button>
           </div>
           <span id="smart-probe-help" className="text-[11.5px] text-ink-3">
-            填一个地址即可自动识别类型、健康、指标与日志；容器内访问宿主机可用 <code className="ops-mono text-ink-2">host.docker.internal</code>。
+            填一个地址即可自动识别服务状态、指标与日志。
           </span>
         </div>
         {urlError && <div role="alert" className="text-xs text-flame">{urlError}</div>}
