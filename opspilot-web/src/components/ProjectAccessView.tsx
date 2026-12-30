@@ -120,7 +120,7 @@ const EMPTY_FORM: ProjectUpsertRequest = {
   topology: [],
   logSources: [],
   probeConfig: { actuatorHealthUrl: '', metricsUrl: '' },
-  patrolEnabled: false,
+  patrolEnabled: true,
   patrolIntervalSec: 60,
   remediationWebhooks: [],
   enabled: true,

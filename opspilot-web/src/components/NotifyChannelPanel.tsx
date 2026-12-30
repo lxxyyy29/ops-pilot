@@ -382,7 +382,7 @@ export function NotifyChannelPanel({ mode, authUser }: NotifyChannelPanelProps) 
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-slate-400">绑定项目标识（留空=全部项目）</label>
             <Input
-              placeholder="可选 projectKey，如 ragent-local"
+              placeholder="可选 projectKey，如 my-api"
               value={projectKey}
               onChange={(e) => setProjectKey(e.target.value)}
             />

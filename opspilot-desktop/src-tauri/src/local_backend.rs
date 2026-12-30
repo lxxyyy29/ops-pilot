@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const DEFAULT_PROJECT_DIR: &str = r"D:\personal projuct\ops-pilot";
+pub const DEFAULT_PROJECT_DIR: &str = "";
 const CONFIG_FILE_NAME: &str = "local-backend.json";
 const PROGRESS_EVENT: &str = "local-backend://progress";
 const MAX_COMPOSE_BYTES: u64 = 64 * 1024;
@@ -146,6 +146,16 @@ pub fn resolve_project_dir(configured: Option<&str>, default_path: &str) -> Back
                 };
             }
         }
+    }
+    if default_path.trim().is_empty() {
+        return BackendDirStatus {
+            path: String::new(),
+            configured: false,
+            valid: false,
+            has_demo_compose: false,
+            default_path: String::new(),
+            reason: Some("尚未选择 OpsPilot 项目目录".to_string()),
+        };
     }
     match validate_project_dir(Path::new(default_path)) {
         Ok(has_demo) => BackendDirStatus {
@@ -653,5 +663,14 @@ mod tests {
         let (k3, m3, _) = classify_compose_error("ports are not available: bind: 127.0.0.1:18088 address already in use");
         assert_eq!(k3, "START_FAILED");
         assert!(m3.contains("18088"));
+    }
+
+    #[test]
+    fn resolve_project_dir_handles_empty_default_without_author_path() {
+        let status = resolve_project_dir(None, DEFAULT_PROJECT_DIR);
+        assert!(!status.configured);
+        assert!(!status.valid);
+        assert!(status.path.is_empty());
+        assert!(status.default_path.is_empty());
     }
 }

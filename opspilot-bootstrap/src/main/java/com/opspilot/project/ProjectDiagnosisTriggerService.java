@@ -173,6 +173,10 @@ public class ProjectDiagnosisTriggerService {
                 profile.id()
         );
 
+        if (!created.deduplicated() && triggerInvestigateMq && !mqConsumersEnabled) {
+            orchestrator.investigateAsync(created.ticket().getId());
+        }
+
         log.info("定时巡检建单/收敛完成: projectKey={}, fingerprint={}, ticketNo={}, deduplicated={}, alertCount={}",
                 profile.projectKey(), fingerprint, created.ticket().getTicketNo(),
                 created.deduplicated(), created.ticket().getAlertCount());

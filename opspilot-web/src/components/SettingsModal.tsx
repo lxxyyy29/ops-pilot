@@ -17,12 +17,14 @@ import {
   REPO_URL,
   checkForUpdates,
   getLocalBackendConfig,
+  getStandaloneStatus,
   installUpdate,
   isDesktopApp,
   openExternalUrl,
   pickLocalBackendDir,
   resetLocalBackendDir,
   type BackendDirStatus,
+  type StandaloneStatus,
   type UpdateInfo,
 } from '../api/desktopBridge';
 import { getApiBaseUrl, probeBackendHealth, setApiBaseUrl } from '../api/opspilotApi';
@@ -42,6 +44,12 @@ interface SettingsModalProps {
 }
 
 const QUICK_START_COMMAND = 'docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build';
+
+function isStandaloneLoopbackUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^http:\/\/(127\.0\.0\.1|localhost):(18089|1809\d|1810\d)(\/|$)/i.test(trimmed);
+}
 
 export function SettingsModal({
   open,
@@ -66,7 +74,12 @@ export function SettingsModal({
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState(false);
   const [projectDirStatus, setProjectDirStatus] = useState<BackendDirStatus | null>(null);
+  const [standaloneStatus, setStandaloneStatus] = useState<StandaloneStatus | null>(null);
   const [pickingDir, setPickingDir] = useState(false);
+
+  const hideDockerOnlySections = Boolean(
+    isDesktopApp() && standaloneStatus?.available && isStandaloneLoopbackUrl(baseUrl || getApiBaseUrl()),
+  );
 
   useEffect(() => {
     if (open) {
@@ -76,6 +89,9 @@ export function SettingsModal({
       setUpdateError(null);
       setCopiedCommand(false);
       if (isDesktopApp()) {
+        getStandaloneStatus()
+          .then((st) => setStandaloneStatus(st))
+          .catch(() => setStandaloneStatus(null));
         getLocalBackendConfig()
           .then((cfg) => setProjectDirStatus(cfg))
           .catch(() => setProjectDirStatus(null));
@@ -202,10 +218,16 @@ export function SettingsModal({
     >
       <div className="ops-settings-body scroller">
         <p className="text-[13px] leading-relaxed text-ink-3 m-0">
-          {onSwitchToStandalone ? '本机已内置单机服务，点下方「本机单机服务」即可免 Docker 一键切换。' : ''}
-          端口口径：演示栈填 <code>http://127.0.0.1:18088</code>（桌面端未配置时自动探测 18088 → 8080 → 80）；
-          <code>8080</code> 仅本机直跑后端（mvn spring-boot:run）时可用，Docker 部署不映射该端口；
-          标准栈为 <code>http://127.0.0.1:80</code>；云端填 <code>https://你的域名</code>。留空=同源反代（浏览器打开 Web 版时用）。
+          {hideDockerOnlySections
+            ? '当前运行于免 Docker 单机版，无需安装 Docker 或填写项目目录。如需连接团队 Docker/云端服务器，在下方填入地址保存即可。'
+            : (
+                <>
+                  {onSwitchToStandalone ? '本机已内置单机服务，点下方「本机单机服务」即可免 Docker 一键切换。' : ''}
+                  端口口径：演示栈填 <code>http://127.0.0.1:18088</code>（桌面端未配置时自动探测 18088 → 8080 → 80）；
+                  <code>8080</code> 仅本机直跑后端（mvn spring-boot:run）时可用，Docker 部署不映射该端口；
+                  标准栈为 <code>http://127.0.0.1:80</code>；云端填 <code>https://你的域名</code>。留空=同源反代（浏览器打开 Web 版时用）。
+                </>
+              )}
         </p>
 
         <div className="flex flex-col gap-3">
@@ -379,28 +401,32 @@ export function SettingsModal({
             <Alert type="warning" showIcon message={`检查更新失败：${updateError}`} />
           )}
 
-          <div className="ops-settings-snippet">
-            <code className="ops-mono">{QUICK_START_COMMAND}</code>
-            <Button
-              size="small"
-              icon={copiedCommand ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-              onClick={() => {
-                void handleCopyCommand();
-              }}
-            >
-              {copiedCommand ? '已复制' : '复制本地后端启动命令'}
-            </Button>
-          </div>
-          <p className="ops-settings-desc m-0">
-            在仓库根目录执行上面演示栈命令可避开 80 端口冲突并预置演示数据（地址填 <code>http://127.0.0.1:18088</code>）；标准生产部署用 <code>docker compose up -d --build</code>。
-          </p>
+          {!hideDockerOnlySections && (
+            <>
+              <div className="ops-settings-snippet">
+                <code className="ops-mono">{QUICK_START_COMMAND}</code>
+                <Button
+                  size="small"
+                  icon={copiedCommand ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                  onClick={() => {
+                    void handleCopyCommand();
+                  }}
+                >
+                  {copiedCommand ? '已复制' : '复制本地后端启动命令'}
+                </Button>
+              </div>
+              <p className="ops-settings-desc m-0">
+                在仓库根目录执行上面演示栈命令可避开 80 端口冲突并预置演示数据（地址填 <code>http://127.0.0.1:18088</code>）；标准生产部署用 <code>docker compose up -d --build</code>。
+              </p>
+            </>
+          )}
 
-          {isDesktopApp() && (
-            <div className="ops-settings-snippet">
+          {isDesktopApp() && !hideDockerOnlySections && (
+            <div className="ops-settings-snippet" data-testid="docker-project-dir-section">
               <div className="min-w-0 flex-1">
                 <div className="text-[12px] text-ink-2 font-medium">一键启动项目目录</div>
                 <div className="ops-mono text-[11px] text-ink-3 truncate" title={projectDirStatus?.path || ''}>
-                  {projectDirStatus ? projectDirStatus.path : '未检测'}
+                  {projectDirStatus?.path ? projectDirStatus.path : '未选择项目目录'}
                 </div>
                 {projectDirStatus && !projectDirStatus.valid && (
                   <div className="text-[11px] text-flame mt-0.5">{projectDirStatus.reason || '未找到 docker-compose.yml'}</div>

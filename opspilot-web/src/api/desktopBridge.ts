@@ -517,3 +517,28 @@ export async function clearLlmApiKey(): Promise<LlmSettingsView> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<LlmSettingsView>('clear_llm_api_key');
 }
+
+export async function setDesktopNotifyEnabled(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('set_notify_enabled', { enabled });
+  } catch {
+    // 忽略旧版桌面壳不支持的命令
+  }
+}
+
+export async function listenStandaloneTicketsChanged(onChanged: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen('standalone://tickets-changed', () => {
+      onChanged();
+    });
+    return () => {
+      unlisten();
+    };
+  } catch {
+    return () => {};
+  }
+}

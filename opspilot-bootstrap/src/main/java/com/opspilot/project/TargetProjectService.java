@@ -21,6 +21,7 @@ import com.opspilot.project.probe.SafeCommandRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -66,6 +67,7 @@ public class TargetProjectService {
     private final SafeCommandRunner commandRunner;
     private final NotifyCrypto secretCrypto;
     private final String defaultRagentRootDir;
+    private final boolean standaloneEnabled;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(1200))
@@ -86,6 +88,21 @@ public class TargetProjectService {
             SafeCommandRunner commandRunner,
             NotifyCrypto secretCrypto,
             @Value("${opspilot.targets.ragent.root-dir:}") String defaultRagentRootDir) {
+        this(projectMapper, opspilotJdbcTemplate, securityValidator, rootCauseReducer,
+                objectMapper, commandRunner, secretCrypto, defaultRagentRootDir, false);
+    }
+
+    @Autowired
+    public TargetProjectService(
+            OpsTargetProjectMapper projectMapper,
+            @Qualifier("opspilotJdbcTemplate") JdbcTemplate opspilotJdbcTemplate,
+            ProjectSecurityValidator securityValidator,
+            TopologyRootCauseReducer rootCauseReducer,
+            ObjectMapper objectMapper,
+            SafeCommandRunner commandRunner,
+            NotifyCrypto secretCrypto,
+            @Value("${opspilot.targets.ragent.root-dir:}") String defaultRagentRootDir,
+            @Value("${opspilot.standalone.enabled:false}") boolean standaloneEnabled) {
         this.projectMapper = projectMapper;
         this.opspilotJdbcTemplate = opspilotJdbcTemplate;
         this.securityValidator = securityValidator;
@@ -94,13 +111,18 @@ public class TargetProjectService {
         this.commandRunner = commandRunner;
         this.secretCrypto = secretCrypto;
         this.defaultRagentRootDir = defaultRagentRootDir;
+        this.standaloneEnabled = standaloneEnabled;
     }
 
     @PostConstruct
     public void initializeSchemaAndDefaultProfiles() {
         ensureSchemaExists();
-        seedDefaultRagentProfileIfAbsent();
-        migrateLegacyRagentProfileIfNeeded();
+        if (!standaloneEnabled) {
+            seedDefaultRagentProfileIfAbsent();
+            migrateLegacyRagentProfileIfNeeded();
+        } else {
+            log.info("Standalone 模式：跳过预置 ragent-local 示例项目档案（保留已有用户数据）");
+        }
     }
 
     public List<ProjectProfileDto> listProjects() {

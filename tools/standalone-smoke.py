@@ -128,10 +128,16 @@ def main():
                 if info["data"].get("backupCount", 0) >= 1 and backup_zips:
                     break
                 time.sleep(0.5)
+            assert info and info["data"].get("patrolEnabled") is True, f"expected patrolEnabled=True, got {info}"
             assert info and info["data"].get("backupCount", 0) >= 1, f"expected backupCount>=1, got {info}"
             assert info["data"].get("lastBackupAt"), f"expected lastBackupAt, got {info}"
             assert info["data"].get("lastBackupError") is None, f"unexpected lastBackupError: {info}"
             assert backup_zips, f"expected backup zip in {backups_dir}, found {backup_zips}"
+
+            # 2b. 空库不得预置作者开发项目 ragent-local
+            st, initial_projects = req_json(base, "GET", "/api/projects", headers=auth)
+            assert st == 200 and initial_projects.get("code") == 0, initial_projects
+            assert initial_projects["data"] == [], f"expected empty initial projects in standalone, got {initial_projects['data']}"
 
             # 3. 建项目
             st, prj = req_json(base, "POST", "/api/projects", {

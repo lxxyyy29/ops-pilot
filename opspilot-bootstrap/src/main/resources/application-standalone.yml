@@ -21,7 +21,7 @@ opspilot:
     consumers:
       enabled: false
   patrol:
-    enabled: ${OPSPILOT_PATROL_ENABLED:false}
+    enabled: ${OPSPILOT_PATROL_ENABLED:true}
   demo:
     enabled: false
   simulator:

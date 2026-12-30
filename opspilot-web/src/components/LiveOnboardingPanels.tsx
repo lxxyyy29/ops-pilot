@@ -1,4 +1,4 @@
-import { Input } from 'antd';
+import { Checkbox, Input } from 'antd';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -46,6 +46,7 @@ function buildDraftRequestFromDiscovered(
   item: LocalDiscoveredService,
   customName: string,
   customKey: string,
+  patrolEnabled = true,
 ): ProjectUpsertRequest {
   const endpoint = item.healthFound && item.healthUrl ? item.healthUrl : item.endpoint;
   const baseUrl = item.protocol === 'HTTP' ? item.endpoint.replace(/\/+$/, '') : null;
@@ -79,7 +80,7 @@ function buildDraftRequestFromDiscovered(
             metricsUrl: item.metricsUrl,
           }
         : null,
-    patrolEnabled: false,
+    patrolEnabled,
     patrolIntervalSec: 60,
     remediationWebhooks: [],
     enabled: true,
@@ -132,6 +133,7 @@ export function AutoDiscoverPanel({
   const [picked, setPicked] = useState<LocalDiscoveredService | null>(null);
   const [customName, setCustomName] = useState('');
   const [customKey, setCustomKey] = useState('');
+  const [patrolEnabled, setPatrolEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const runScan = useCallback(async () => {
@@ -165,7 +167,7 @@ export function AutoDiscoverPanel({
     setSaving(true);
     setError(null);
     try {
-      await onQuickSave(buildDraftRequestFromDiscovered(picked, customName, customKey));
+      await onQuickSave(buildDraftRequestFromDiscovered(picked, customName, customKey, patrolEnabled));
       setPicked(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -224,6 +226,14 @@ export function AutoDiscoverPanel({
               {picked.metricsFound ? '指标 ✓' : '指标 · 可稍后补'}
             </span>
           </div>
+          <label className="flex items-center gap-2 text-xs text-ink-2 select-none cursor-pointer">
+            <Checkbox
+              data-testid="discover-patrol-checkbox"
+              checked={patrolEnabled}
+              onChange={(e) => setPatrolEnabled(e.target.checked)}
+            />
+            <span>同时开启自动盯梢（每 60 秒检查一次，可随时关闭）</span>
+          </label>
           <div className="flex items-center gap-2 flex-wrap">
             <button type="button" className="ops-btn-volt !min-h-[34px] !text-xs" disabled={saving} onClick={() => void handleConfirmPicked()}>
               {saving ? '接入中...' : '确认接入'}
@@ -232,7 +242,7 @@ export function AutoDiscoverPanel({
               <button
                 type="button"
                 className="ops-btn-ghost !min-h-[34px] !text-xs"
-                onClick={() => onApplyToManual(buildDraftRequestFromDiscovered(picked, customName, customKey))}
+                onClick={() => onApplyToManual(buildDraftRequestFromDiscovered(picked, customName, customKey, patrolEnabled))}
               >
                 <SlidersHorizontal size={12} aria-hidden="true" />
                 <span>手动调整</span>
@@ -406,6 +416,7 @@ export function SmartProbePanel({
   const [typeError, setTypeError] = useState<string | null>(null);
   const [customName, setCustomName] = useState('');
   const [customKey, setCustomKey] = useState('');
+  const [patrolEnabled, setPatrolEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const isTypeConfident = Boolean(result && (result.typeConfident ?? result.inferredProjectType !== 'GENERIC'));
@@ -466,7 +477,7 @@ export function SmartProbePanel({
                 metricsUrl: d.signalConfig?.metricsUrl ?? null,
               }
             : null,
-        patrolEnabled: false,
+        patrolEnabled,
         patrolIntervalSec: 60,
         remediationWebhooks: [],
         enabled: true,
@@ -639,25 +650,35 @@ export function SmartProbePanel({
           )}
 
           {result.draft ? (
-            <div className="flex items-center gap-2.5 flex-wrap pt-0.5">
-              <button
-                type="button"
-                className="ops-btn-volt !min-h-[38px] !px-5 !rounded-[12px] !text-[13px]"
-                disabled={saving}
-                data-testid="probe-confirm-btn"
-                onClick={() => void handleConfirmProbe()}
-              >
-                {saving ? '接入中...' : '确认接入'}
-              </button>
-              <button
-                type="button"
-                className="ops-btn-ghost !min-h-[38px] !px-4 !rounded-[12px] !text-[13px]"
-                data-testid="probe-manual-btn"
-                onClick={() => onApplyDraftToManual(result, chosenType || undefined)}
-              >
-                <SlidersHorizontal size={13} aria-hidden="true" />
-                <span>手动调整</span>
-              </button>
+            <div className="flex flex-col gap-2.5 pt-0.5">
+              <label className="flex items-center gap-2 text-xs text-ink-2 select-none cursor-pointer">
+                <Checkbox
+                  data-testid="probe-patrol-checkbox"
+                  checked={patrolEnabled}
+                  onChange={(e) => setPatrolEnabled(e.target.checked)}
+                />
+                <span>同时开启自动盯梢（每 60 秒检查一次，可随时关闭）</span>
+              </label>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  className="ops-btn-volt !min-h-[38px] !px-5 !rounded-[12px] !text-[13px]"
+                  disabled={saving}
+                  data-testid="probe-confirm-btn"
+                  onClick={() => void handleConfirmProbe()}
+                >
+                  {saving ? '接入中...' : '确认接入'}
+                </button>
+                <button
+                  type="button"
+                  className="ops-btn-ghost !min-h-[38px] !px-4 !rounded-[12px] !text-[13px]"
+                  data-testid="probe-manual-btn"
+                  onClick={() => onApplyDraftToManual(result, chosenType || undefined)}
+                >
+                  <SlidersHorizontal size={13} aria-hidden="true" />
+                  <span>手动调整</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex items-center gap-2.5 flex-wrap">

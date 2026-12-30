@@ -32,11 +32,13 @@ import {
   installUpdate,
   isDesktopApp,
   listenLocalBackendProgress,
+  listenStandaloneTicketsChanged,
   openExternalUrl,
   pickLocalBackendDir,
   requestNotificationPermission,
   restartStandaloneBackend,
   sendSystemNotification,
+  setDesktopNotifyEnabled,
   startLocalBackend,
   startStandaloneBackend,
   type UpdateInfo,
@@ -557,6 +559,7 @@ export default function App() {
   const notifyOnRef = useRef(notifyOn);
   useEffect(() => {
     notifyOnRef.current = notifyOn;
+    void setDesktopNotifyEnabled(notifyOn);
     try {
       window.localStorage.setItem('opspilot.notify', notifyOn ? '1' : '0');
     } catch {
@@ -613,6 +616,7 @@ export default function App() {
   const backendOnlineNotifiedRef = useRef(false);
   const modeRef = useRef<'live' | 'demo'>(mode);
   const liveRequestSeqRef = useRef(0);
+  const livePollInFlightRef = useRef(false);
   modeRef.current = mode;
 
   const clearScheduledTimers = useCallback(() => {
@@ -660,10 +664,16 @@ export default function App() {
     setTicketSearch('');
   }, [clearScheduledTimers]);
 
-  const refreshLiveData = useCallback(async (scopeOverride?: TicketDataScope) => {
+  const refreshLiveData = useCallback(async (
+    scopeOverride?: TicketDataScope,
+    options?: { silent?: boolean },
+  ) => {
     const reqId = ++liveRequestSeqRef.current;
     const effectiveScope = scopeOverride ?? liveTicketScope;
-    setRefreshing(true);
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setRefreshing(true);
+    }
     try {
       const [sim, rawList, stats, gov, projList] = await Promise.all([
         liveApi.getSimulatorStatus(),
@@ -678,7 +688,8 @@ export default function App() {
       const list = rawList.filter((t) => !isDemoTicketRecord(t));
       setSimStatus(sim);
       const known = knownTicketIdsRef.current;
-      if (known.size > 0) {
+      const handledByRustWatcher = isDesktopApp() && standaloneAvailableRef.current && !getSavedApiBaseUrl();
+      if (known.size > 0 && !handledByRustWatcher) {
         const fresh = list.filter((t) => !known.has(t.id));
         if (fresh.length > 0) {
           const first = fresh[0];
@@ -703,7 +714,7 @@ export default function App() {
         list.length === 0 ? null : prev && list.some((t) => t.id === prev) ? prev : list[0].id,
       );
     } finally {
-      if (reqId === liveRequestSeqRef.current) {
+      if (!silent && reqId === liveRequestSeqRef.current) {
         setRefreshing(false);
       }
     }
@@ -1220,6 +1231,39 @@ export default function App() {
       unsubscribe?.();
     };
   }, [mode, selectedTicketId, isSelectedTicketTerminal, authUser, refreshLiveData, refreshLiveActions, pushNotification]);
+
+  // Live 模式下定时静默刷新工单列表，并响应桌面端 Rust 巡检建单事件（新单免手动刷新即出现）
+  useEffect(() => {
+    if (mode !== 'live' || !authUser) return;
+    const pollSilent = () => {
+      if (livePollInFlightRef.current) return;
+      livePollInFlightRef.current = true;
+      refreshLiveData(undefined, { silent: true })
+        .catch(() => {})
+        .finally(() => {
+          livePollInFlightRef.current = false;
+        });
+    };
+    const intervalId = window.setInterval(pollSilent, 8000);
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listenStandaloneTicketsChanged(() => {
+      if (!disposed) {
+        pollSilent();
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      unlisten?.();
+    };
+  }, [mode, authUser, refreshLiveData]);
 
   // Live 模式下在治理视图定时拉取遥测
   useEffect(() => {

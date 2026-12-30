@@ -72,6 +72,7 @@ pub fn run() {
             standalone_jvm::get_llm_settings,
             standalone_jvm::save_llm_settings,
             standalone_jvm::clear_llm_api_key,
+            standalone_jvm::set_notify_enabled,
         ])
         .setup(|app| {
             // 注册全局快捷键；被其它软件占用时静默忽略，不影响启动

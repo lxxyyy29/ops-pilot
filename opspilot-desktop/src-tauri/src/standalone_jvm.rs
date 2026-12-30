@@ -8,21 +8,29 @@
 use crate::dpapi_secrets::{self, LlmSettingsView};
 use crate::windows_job;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 
 const PROGRESS_EVENT: &str = "local-backend://progress";
+const TICKETS_CHANGED_EVENT: &str = "standalone://tickets-changed";
 const PORT_START: u16 = 18089;
 const PORT_END: u16 = 18109;
 const HEALTH_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_NOTIFY_LOG_BYTES: u64 = 512 * 1024;
+const MAX_TICKET_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
+const TICKET_WATCH_INTERVAL_MS: u64 = 4000;
+const TICKET_WATCH_STEP_MS: u64 = 500;
 
 struct RunningJvm {
     child: Child,
@@ -31,6 +39,8 @@ struct RunningJvm {
 
 static RUNNING_JVM: OnceLock<Mutex<Option<RunningJvm>>> = OnceLock::new();
 static START_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
+static NOTIFY_ENABLED: AtomicBool = AtomicBool::new(true);
 
 fn jvm_slot() -> &'static Mutex<Option<RunningJvm>> {
     RUNNING_JVM.get_or_init(|| Mutex::new(None))
@@ -223,27 +233,56 @@ fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn parse_local_login_response(raw: &[u8], port: u16) -> Result<StandaloneSession, String> {
+enum HttpFetchError {
+    Unauthorized,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TicketSummary {
+    id: i64,
+    ticket_no: String,
+    service_name: String,
+    severity: String,
+    fault_domain: String,
+}
+
+fn parse_http_json_body(raw: &[u8]) -> Result<serde_json::Value, HttpFetchError> {
     let Some(header_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Err("本地会话接口未返回有效 HTTP 响应".to_string());
+        return Err(HttpFetchError::Other("本地接口未返回有效 HTTP 响应".to_string()));
     };
     let head = std::str::from_utf8(&raw[..header_end])
-        .map_err(|_| "本地会话响应头编码异常".to_string())?;
+        .map_err(|_| HttpFetchError::Other("本地响应头编码异常".to_string()))?;
     let status_line = head.lines().next().unwrap_or("");
-    if !status_line.contains(" 200 ") && !status_line.ends_with(" 200") {
-        return Err("本地自动登录被拒绝".to_string());
+    if status_line.contains(" 401 ")
+        || status_line.ends_with(" 401")
+        || status_line.contains(" 403 ")
+        || status_line.ends_with(" 403")
+    {
+        return Err(HttpFetchError::Unauthorized);
     }
-    let is_chunked = head
-        .lines()
-        .any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
+    if !status_line.contains(" 200 ") && !status_line.ends_with(" 200") {
+        return Err(HttpFetchError::Other("本地接口返回非 200 状态".to_string()));
+    }
+    let is_chunked = head.lines().any(|l| {
+        let low = l.to_ascii_lowercase();
+        low.starts_with("transfer-encoding:") && low.contains("chunked")
+    });
     let body_raw = &raw[header_end + 4..];
     let body_bytes = if is_chunked {
-        decode_chunked_body(body_raw)?
+        decode_chunked_body(body_raw).map_err(HttpFetchError::Other)?
     } else {
         body_raw.to_vec()
     };
-    let parsed: serde_json::Value =
-        serde_json::from_slice(&body_bytes).map_err(|_| "本地会话 JSON 解析失败".to_string())?;
+    serde_json::from_slice(&body_bytes)
+        .map_err(|_| HttpFetchError::Other("本地响应 JSON 解析失败".to_string()))
+}
+
+fn parse_local_login_response(raw: &[u8], port: u16) -> Result<StandaloneSession, String> {
+    let parsed = parse_http_json_body(raw).map_err(|e| match e {
+        HttpFetchError::Unauthorized => "本地自动登录被拒绝".to_string(),
+        HttpFetchError::Other(msg) => msg,
+    })?;
     if parsed.get("code").and_then(|v| v.as_i64()) != Some(0) {
         return Err("本地自动登录未通过校验".to_string());
     }
@@ -276,6 +315,76 @@ fn parse_local_login_response(raw: &[u8], port: u16) -> Result<StandaloneSession
     })
 }
 
+fn parse_tickets_response(raw: &[u8]) -> Result<Vec<TicketSummary>, HttpFetchError> {
+    let parsed = parse_http_json_body(raw)?;
+    if parsed.get("code").and_then(|v| v.as_i64()) != Some(0) {
+        return Err(HttpFetchError::Other("工单列表响应码异常".to_string()));
+    }
+    let items = parsed
+        .get("data")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| HttpFetchError::Other("工单列表缺少 data 数组".to_string()))?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        let ticket_no = item
+            .get("ticketNo")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let service_name = item
+            .get("serviceName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知服务")
+            .to_string();
+        let severity = item
+            .get("severity")
+            .and_then(|v| v.as_str())
+            .unwrap_or("P1")
+            .to_string();
+        let fault_domain = item
+            .get("faultDomain")
+            .and_then(|v| v.as_str())
+            .unwrap_or("APP")
+            .to_string();
+        out.push(TicketSummary {
+            id,
+            ticket_no,
+            service_name,
+            severity,
+            fault_domain,
+        });
+    }
+    Ok(out)
+}
+
+fn diff_new_tickets(known: &mut HashSet<i64>, current: &[TicketSummary]) -> Vec<TicketSummary> {
+    let mut fresh = Vec::new();
+    for item in current {
+        if known.insert(item.id) {
+            fresh.push(item.clone());
+        }
+    }
+    fresh
+}
+
+fn format_ticket_notification(fresh: &[TicketSummary]) -> (String, String) {
+    let first = &fresh[0];
+    let title = if fresh.len() == 1 {
+        "OpsPilot · 发现新故障工单".to_string()
+    } else {
+        format!("OpsPilot · 发现 {} 张新故障工单", fresh.len())
+    };
+    let suffix = if fresh.len() == 1 { "已进入排障队列" } else { "等已进入排障队列" };
+    let body = format!(
+        "{} · {}（{} / {}）{}",
+        first.ticket_no, first.service_name, first.severity, first.fault_domain, suffix
+    );
+    (title, body)
+}
+
 fn exchange_local_admin_session(port: u16, username: &str, password: &str) -> Result<StandaloneSession, String> {
     if password.trim().is_empty() {
         return Err("本地随机凭据未初始化".to_string());
@@ -306,6 +415,132 @@ fn exchange_local_admin_session(port: u16, username: &str, password: &str) -> Re
         .read_to_end(&mut resp)
         .map_err(|_| "读取本地会话响应失败".to_string())?;
     parse_local_login_response(&resp, port)
+}
+
+fn fetch_recent_tickets(port: u16, token: &str) -> Result<Vec<TicketSummary>, HttpFetchError> {
+    if token.trim().is_empty() {
+        return Err(HttpFetchError::Unauthorized);
+    }
+    let addr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|_| HttpFetchError::Other("本地服务端口无效".to_string()))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|_| HttpFetchError::Other("无法连接本地服务轮询工单".to_string()))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let req = format!(
+        "GET /api/tickets?scope=real&limit=20 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|_| HttpFetchError::Other("发送工单轮询请求失败".to_string()))?;
+    let mut resp = Vec::new();
+    stream
+        .take(MAX_TICKET_RESPONSE_BYTES)
+        .read_to_end(&mut resp)
+        .map_err(|_| HttpFetchError::Other("读取工单轮询响应失败".to_string()))?;
+    parse_tickets_response(&resp)
+}
+
+fn append_notify_log(root: &Path, message: &str) {
+    let logs_dir = root.join("logs");
+    let _ = fs::create_dir_all(&logs_dir);
+    let log_path = logs_dir.join("desktop-notify.log");
+    if let Ok(meta) = fs::metadata(&log_path) {
+        if meta.len() >= MAX_NOTIFY_LOG_BYTES {
+            let bak = logs_dir.join("desktop-notify.log.1");
+            let _ = fs::remove_file(&bak);
+            let _ = fs::rename(&log_path, &bak);
+        }
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path) {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let safe = crate::local_backend::sanitize_output(message);
+        let _ = writeln!(f, "[{ts}] {safe}");
+    }
+}
+
+fn spawn_ticket_watcher(
+    app: AppHandle,
+    port: u16,
+    root: PathBuf,
+    admin_password: String,
+    initial_token: String,
+) {
+    let gen = WATCHER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = thread::Builder::new()
+        .name("opspilot-ticket-watcher".to_string())
+        .spawn(move || {
+            let mut token = initial_token;
+            let mut known_ids: HashSet<i64> = HashSet::new();
+            let mut seeded = false;
+            let mut last_relogin = Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap_or_else(Instant::now);
+
+            while WATCHER_GEN.load(Ordering::SeqCst) == gen {
+                if cleanup_if_exited() != Some(port) {
+                    break;
+                }
+                match fetch_recent_tickets(port, &token) {
+                    Ok(tickets) => {
+                        if !seeded {
+                            for item in &tickets {
+                                known_ids.insert(item.id);
+                            }
+                            seeded = true;
+                        } else {
+                            let fresh = diff_new_tickets(&mut known_ids, &tickets);
+                            if !fresh.is_empty() {
+                                let _ = app.emit(TICKETS_CHANGED_EVENT, fresh.len());
+                                let first_no = fresh[0].ticket_no.clone();
+                                if NOTIFY_ENABLED.load(Ordering::SeqCst) {
+                                    let (title, body) = format_ticket_notification(&fresh);
+                                    match app.notification().builder().title(&title).body(&body).show() {
+                                        Ok(()) => append_notify_log(
+                                            &root,
+                                            &format!("ticket={first_no} count={} notify=ok", fresh.len()),
+                                        ),
+                                        Err(err) => append_notify_log(
+                                            &root,
+                                            &format!("ticket={first_no} count={} notify=err({err})", fresh.len()),
+                                        ),
+                                    }
+                                } else {
+                                    append_notify_log(
+                                        &root,
+                                        &format!("ticket={first_no} count={} notify=muted", fresh.len()),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(HttpFetchError::Unauthorized) => {
+                        if !admin_password.trim().is_empty()
+                            && last_relogin.elapsed() >= Duration::from_secs(5)
+                        {
+                            last_relogin = Instant::now();
+                            if let Ok(sess) = exchange_local_admin_session(port, "admin", &admin_password) {
+                                token = sess.token;
+                            }
+                        }
+                    }
+                    Err(HttpFetchError::Other(_)) => {}
+                }
+
+                let mut waited = 0u64;
+                while waited < TICKET_WATCH_INTERVAL_MS {
+                    if WATCHER_GEN.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(TICKET_WATCH_STEP_MS));
+                    waited += TICKET_WATCH_STEP_MS;
+                }
+            }
+        });
 }
 
 fn rotate_log_if_large(log_file: &Path) {
@@ -414,6 +649,7 @@ fn apply_no_window(cmd: &mut Command) {
 fn apply_no_window(_cmd: &mut Command) {}
 
 pub fn stop_sidecar_jvm() {
+    WATCHER_GEN.fetch_add(1, Ordering::SeqCst);
     let taken = jvm_slot().lock().ok().and_then(|mut g| g.take());
     if let Some(mut proc_info) = taken {
         let _ = proc_info.child.kill();
@@ -483,11 +719,16 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
 
     if let Some(port) = cleanup_if_exited() {
         if check_health_tcp(port) {
-            let session = dpapi_secrets::ensure_local_secrets(&root)
+            let admin_pw = dpapi_secrets::ensure_local_secrets(&root)
                 .ok()
-                .and_then(|s| s.local_admin_password)
-                .and_then(|pw| exchange_local_admin_session(port, "admin", &pw).ok());
+                .and_then(|s| s.local_admin_password);
+            let session = admin_pw
+                .as_deref()
+                .and_then(|pw| exchange_local_admin_session(port, "admin", pw).ok());
             if let Some(sess) = session {
+                if let Some(pw) = admin_pw {
+                    spawn_ticket_watcher(app.clone(), port, root.clone(), pw, sess.token.clone());
+                }
                 return StandaloneStartResult {
                     ok: true,
                     already_running: true,
@@ -559,6 +800,7 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
     .current_dir(&data_dir)
     .env("OPSPILOT_SERVER_PORT", port.to_string())
     .env("OPSPILOT_DATA_DIR", &data_dir_str)
+    .env("OPSPILOT_PATROL_ENABLED", "true")
     .env("OPSPILOT_JWT_SECRET", secrets.jwt_secret.unwrap_or_default())
     .env("OPSPILOT_ADMIN_USERNAME", "admin")
     .env("OPSPILOT_ADMIN_PASSWORD", &local_admin_password)
@@ -601,6 +843,13 @@ fn start_standalone_sync(app: AppHandle) -> StandaloneStartResult {
                     );
                 }
             };
+            spawn_ticket_watcher(
+                app.clone(),
+                port,
+                root.clone(),
+                local_admin_password.clone(),
+                sess.token.clone(),
+            );
             return StandaloneStartResult {
                 ok: true,
                 already_running: false,
@@ -705,6 +954,11 @@ pub fn clear_llm_api_key() -> Result<LlmSettingsView, String> {
     dpapi_secrets::clear_api_key(&app_data_root())
 }
 
+#[tauri::command]
+pub fn set_notify_enabled(enabled: bool) {
+    NOTIFY_ENABLED.store(enabled, Ordering::SeqCst);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,5 +1031,27 @@ mod tests {
 
         let denied = b"HTTP/1.1 403 Forbidden\r\n\r\n{\"code\":10003,\"message\":\"bad\"}";
         assert!(parse_local_login_response(denied, 18089).is_err());
+    }
+
+    #[test]
+    fn parse_diff_and_format_ticket_notifications() {
+        let body = r#"{"code":0,"data":[{"id":10,"ticketNo":"OPS-10","serviceName":"api-a","severity":"P0","faultDomain":"APP"},{"id":11,"ticketNo":"OPS-11","serviceName":"api-b","severity":"P1","faultDomain":"DB"}]}"#;
+        let raw = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{body}");
+        let list = parse_tickets_response(raw.as_bytes()).expect("tickets parsed");
+        assert_eq!(list.len(), 2);
+
+        let mut known = HashSet::from([10i64]);
+        let fresh = diff_new_tickets(&mut known, &list);
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].ticket_no, "OPS-11");
+        let (title, msg) = format_ticket_notification(&fresh);
+        assert!(title.contains("发现新故障工单"));
+        assert!(msg.contains("OPS-11") && msg.contains("api-b"));
+
+        let empty = diff_new_tickets(&mut known, &list);
+        assert!(empty.is_empty());
+
+        let unauth = b"HTTP/1.1 401 Unauthorized\r\n\r\n{\"code\":10003}";
+        assert!(matches!(parse_tickets_response(unauth), Err(HttpFetchError::Unauthorized)));
     }
 }
