@@ -233,6 +233,7 @@ fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+#[derive(Debug)]
 enum HttpFetchError {
     Unauthorized,
     Other(String),
